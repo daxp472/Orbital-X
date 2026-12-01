@@ -260,7 +260,7 @@ pub fn get_available_tool_schemas() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "patch_file",
-                "description": "Edit a specific line range in an existing file WITHOUT rewriting the whole file. This is the preferred tool for modifying functions, fixing bugs, or updating specific sections in large files. Replaces lines [start_line..end_line] with new_content.",
+                "description": "Surgically edit an existing file WITHOUT rewriting the whole file. Supports either targeted search-and-replace ('old_text' + 'new_content') or 1-indexed line range ('start_line' + 'end_line' + 'new_content').",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -268,17 +268,21 @@ pub fn get_available_tool_schemas() -> serde_json::Value {
                             "type": "string",
                             "description": "Relative path from workspace root"
                         },
+                        "old_text": {
+                            "type": "string",
+                            "description": "Exact or whitespace-tolerant snippet to replace (preferred over raw line numbers when known)"
+                        },
                         "start_line": {
                             "type": "integer",
-                            "description": "First line to replace (1-indexed)"
+                            "description": "First line to replace (1-indexed, required if old_text is omitted)"
                         },
                         "end_line": {
                             "type": "integer",
-                            "description": "Last line to replace (1-indexed, inclusive)"
+                            "description": "Last line to replace (1-indexed, inclusive, required if old_text is omitted)"
                         },
                         "new_content": {
                             "type": "string",
-                            "description": "Replacement content for the specified line range"
+                            "description": "Replacement content for the matched block or line range"
                         },
                         "description": {
                             "type": "string",

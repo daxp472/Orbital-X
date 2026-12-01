@@ -5113,3 +5113,737 @@ body.density-compact .agent-composer {
   outline: 2px solid var(--accent-primary, #39c5bb);
   outline-offset: 2px;
 }
+
+/* ==========================================================================
+   Orbital X — Modular Agent UI (Claude Code & Cursor Parity)
+   Light & Dark Theme Parity via Semantic CSS Tokens
+   ========================================================================== */
+
+.ox-branch-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-full, 9999px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.ox-branch-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.ox-branch-btn:hover {
+  color: var(--accent-primary, var(--accent-cyan));
+}
+
+.ox-stream-tool-previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.ox-stream-tool-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full, 9999px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.ox-pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-primary, var(--accent-cyan));
+  animation: oxPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes oxPulse {
+  0%, 100% { opacity: 0.4; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+.ox-recon-cluster {
+  margin: 4px 0;
+}
+
+.ox-recon-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full, 9999px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--trans-fast), border-color var(--trans-fast);
+}
+
+.ox-recon-pill:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-color);
+  color: var(--text-primary-bright);
+}
+
+.ox-recon-details {
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ox-recon-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.ox-recon-tool {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent-primary, var(--accent-cyan));
+  min-width: 90px;
+}
+
+.ox-bash-card {
+  margin: 6px 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: var(--bg-code, var(--bg-surface));
+  overflow: hidden;
+}
+
+.ox-bash-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11px;
+}
+
+.ox-bash-prompt {
+  color: var(--accent-primary, var(--accent-cyan));
+  font-weight: 700;
+  font-family: var(--font-mono);
+}
+
+.ox-bash-cmd {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--text-primary-bright);
+}
+
+.ox-bash-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.ox-exit-badge {
+  padding: 1px 6px;
+  border-radius: var(--radius-full, 9999px);
+  font-weight: 600;
+  font-size: 10px;
+}
+
+.ox-exit-badge.ok {
+  background: rgba(48, 209, 88, 0.16);
+  color: var(--accent-green);
+}
+
+.ox-exit-badge.err {
+  background: rgba(255, 69, 58, 0.16);
+  color: var(--accent-red);
+}
+
+.ox-bash-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ox-bash-btn {
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font-size: 10px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.ox-bash-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary-bright);
+}
+
+.ox-bash-btn.danger:hover {
+  border-color: var(--accent-red);
+  color: var(--accent-red);
+}
+
+.ox-bash-output {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 220px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ox-todo-card {
+  margin: 6px 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.ox-todo-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary-bright);
+  margin-bottom: 6px;
+}
+
+.ox-todo-progress {
+  font-size: 10.5px;
+  color: var(--accent-primary, var(--accent-cyan));
+}
+
+.ox-todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ox-todo-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.ox-todo-row.completed {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.ox-todo-row.in_progress {
+  color: var(--text-primary-bright);
+  font-weight: 600;
+}
+
+.ox-todo-mark {
+  width: 14px;
+  text-align: center;
+  color: var(--accent-primary, var(--accent-cyan));
+}
+
+.ox-diff-add { color: var(--accent-green); font-weight: 600; margin-left: 6px; }
+.ox-diff-del { color: var(--accent-red); font-weight: 600; margin-left: 4px; }
+
+/* ==========================================================================
+   Claude Code & Cursor Parity: Editorial Chat, File Chips, Tool Rows, Dock
+   (Semantic CSS variables ensure full Dark & Light/White theme parity)
+   ========================================================================== */
+
+/* De-boxed editorial assistant message */
+.timeline-card.ox-assistant-editorial {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 6px 2px 10px 2px;
+  border-radius: 0;
+}
+
+.timeline-card.ox-assistant-editorial .timeline-card-header {
+  margin-bottom: 6px;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.timeline-card.ox-assistant-editorial .timeline-card-body {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  letter-spacing: -0.005em;
+}
+
+.ox-provider-meta {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-weight: 400;
+  margin-left: 4px;
+}
+
+.ox-md-h3 {
+  font-size: 14.5px;
+  font-weight: 650;
+  margin: 10px 0 4px 0;
+  color: var(--text-primary-bright, var(--text-primary));
+}
+
+.ox-md-h4 {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin: 8px 0 3px 0;
+  color: var(--text-primary-bright, var(--text-primary));
+}
+
+.ox-blockquote {
+  border-left: 2px solid var(--border-color, var(--border-subtle));
+  margin: 6px 0;
+  padding: 2px 10px;
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+.ox-inline-code {
+  background: var(--bg-surface);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent-cyan);
+  border: 1px solid var(--border-subtle);
+}
+
+/* Hairline code blocks with hover-revealed actions */
+.ox-assistant-editorial .code-block-wrapper,
+.code-block-wrapper {
+  margin: 8px 0;
+  background: var(--bg-activity);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.code-block-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 10px;
+  background: var(--bg-surface);
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.code-block-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.72;
+  transition: opacity 0.15s ease;
+}
+
+.code-block-wrapper:hover .code-block-actions {
+  opacity: 1;
+}
+
+.code-block-actions .btn {
+  padding: 1px 7px;
+  font-size: 10px;
+  height: 20px;
+  border-radius: 4px;
+}
+
+.code-block-pre {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  background: transparent;
+  border: none;
+}
+
+/* Sleek compact user message pill */
+.timeline-card.ox-user-pill {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 9px 12px;
+  margin: 6px 0;
+  box-shadow: none;
+}
+
+.timeline-card.ox-user-pill .timeline-card-body {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.timeline-card.ox-user-pill .btn-restore-checkpoint {
+  opacity: 0;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.timeline-card.ox-user-pill:hover .btn-restore-checkpoint {
+  opacity: 1;
+}
+
+.timeline-card.ox-user-pill .btn-restore-checkpoint:hover {
+  color: var(--text-primary);
+  border-color: var(--border-color, var(--border-subtle));
+}
+
+.timeline-card.ox-user-pill .msg-action-bar,
+.timeline-card.ox-assistant-editorial .msg-action-bar {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.timeline-card.ox-user-pill:hover .msg-action-bar,
+.timeline-card.ox-assistant-editorial:hover .msg-action-bar {
+  opacity: 1;
+}
+
+/* Claude-style extended thinking drawer */
+.ox-think-drawer {
+  margin: 6px 0 8px 0;
+  border-left: 2px solid var(--border-subtle);
+  padding-left: 10px;
+  background: transparent;
+}
+
+.ox-think-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.ox-think-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ox-think-chevron {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.ox-think-body {
+  margin-top: 6px;
+  padding: 6px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  font-style: italic;
+  color: var(--text-muted);
+  max-height: 200px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+/* Activity tray */
+.ox-activity-tray {
+  margin: 6px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.ox-activity-tray .turn-activity-summary {
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+  color: var(--text-secondary);
+}
+
+.ox-activity-tray .turn-activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px 6px 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Clickable file path & line number chips */
+.ox-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  margin: 0 1px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.35;
+  cursor: pointer;
+  vertical-align: baseline;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ox-file-chip:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent-cyan);
+}
+
+.ox-file-chip-icon {
+  font-size: 10.5px;
+  opacity: 0.85;
+}
+
+.ox-file-chip-line {
+  color: var(--accent-cyan);
+  font-weight: 600;
+}
+
+/* Minimalist single-line Claude Code tool row */
+.ox-tool-row {
+  margin: 2px 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ox-tool-row:not(.collapsed) {
+  background: var(--bg-app);
+  border-color: var(--border-subtle);
+}
+
+.ox-tool-row-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 6px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 11.5px;
+}
+
+.ox-tool-row-header:hover {
+  background: var(--bg-hover);
+  border-radius: 6px;
+}
+
+.ox-tool-row-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ox-tool-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ox-tool-dot.running {
+  background: var(--accent-cyan);
+  animation: oxPulseDot 1.2s ease-in-out infinite;
+}
+
+.ox-tool-dot.ok { background: var(--accent-green); }
+.ox-tool-dot.err { background: var(--accent-red); }
+.ox-tool-dot.denied { background: var(--accent-orange); }
+
+.ox-tool-name {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ox-tool-target {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ox-tool-row-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.ox-tool-row-right .tool-status-badge.ok { color: var(--accent-green); }
+.ox-tool-row-right .tool-status-badge.err { color: var(--accent-red); }
+.ox-tool-row-right .tool-status-badge.denied { color: var(--accent-orange); }
+
+.ox-tool-row-body {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  padding: 6px 8px;
+  max-height: 110px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-subtle);
+  white-space: pre-wrap;
+}
+
+.ox-tool-row.collapsed .ox-tool-row-body {
+  display: none;
+}
+
+.ox-bash-output {
+  max-height: 180px;
+}
+
+/* Cursor-Style Sticky Review Changes Dock */
+.ox-review-dock {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+
+.ox-review-dock-left,
+.ox-review-dock-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ox-diff-file-select {
+  max-width: 150px;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.ox-dock-btn {
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ox-dock-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.ox-dock-btn.danger:hover {
+  border-color: var(--accent-red);
+  color: var(--accent-red);
+}
+
+.ox-dock-btn.primary {
+  background: var(--accent-cyan);
+  border-color: var(--accent-cyan);
+  color: #091017;
+  font-weight: 600;
+}
+
+.ox-dock-btn.primary:hover {
+  filter: brightness(1.08);
+}
+
+/* Cursor-Grade Unified Composer Card */
+.ox-composer-card {
+  border-radius: 12px !important;
+  border: 1px solid var(--border-subtle) !important;
+  background: var(--bg-surface) !important;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.ox-composer-card:focus-within {
+  border-color: var(--accent-cyan) !important;
+  box-shadow: 0 0 0 2px rgba(57, 197, 187, 0.12);
+}
+
+.ox-stop-circle-btn {
+  background: var(--accent-red) !important;
+  color: #ffffff !important;
+  border-color: var(--accent-red) !important;
+}

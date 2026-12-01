@@ -1579,6 +1579,11 @@ pub async fn stream_ollama_turn(
                     }
                 }
                 for call in parse_ollama_tool_calls(msg) {
+                    on_event(serde_json::json!({
+                        "type": "tool_arg_delta",
+                        "name": call.name,
+                        "arguments": call.arguments
+                    }));
                     // Later chunks may repeat the full call list; replace in order.
                     if !tool_calls.iter().any(|c| c.name == call.name) {
                         tool_calls.push(call);

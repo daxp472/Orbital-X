@@ -1,13 +1,13 @@
 {
-  "version": "2.4.8",
-  "tag": "v2.4.8",
-  "release_date": "2026-11-28",
-  "download_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.8/Orbital.X_2.4.8_x64-setup.exe",
-  "portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.8/Orbital-X-Portable.zip",
-  "standalone_exe_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.8/orbital-x.exe",
-  "macos_dmg_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.8/Orbital.X_2.4.8_aarch64.dmg",
-  "macos_tar_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.8/Orbital.X_aarch64.app.tar.gz",
-  "linux_appimage_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.8/Orbital.X_2.4.8_amd64.AppImage",
-  "linux_deb_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.8/Orbital.X_2.4.8_amd64.deb",
-  "changelog": "v2.4.8: 30+ tok/s Ollama dynamic VRAM/batch tuning, Universal GitHub SKILL.md & npx skills add installer, event-driven PTY streaming, real-time workspace file watcher, zero-freeze native dialogs, and flagship website refresh."
+  "version": "2.4.9",
+  "tag": "v2.4.9",
+  "release_date": "2026-12-01",
+  "download_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_2.4.9_x64-setup.exe",
+  "portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital-X-Portable.zip",
+  "standalone_exe_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/orbital-x.exe",
+  "macos_dmg_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_2.4.9_aarch64.dmg",
+  "macos_tar_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_aarch64.app.tar.gz",
+  "linux_appimage_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_2.4.9_amd64.AppImage",
+  "linux_deb_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_2.4.9_amd64.deb",
+  "changelog": "v2.4.9: Claude Code & Cursor parity chat UI overhaul, clickable file-path chips, live line-by-line bash streaming, sticky VFS review dock, and modular agent architecture."
 }

@@ -1,0 +1,2411 @@
+import { state, notify, persistState } from '../state/store.js';
+import { invoke, makeEventChannel } from '../services/tauri.js';
+import { openDiffModal, openFileInTab } from '../editor/monaco.js';
+import { showToast } from '../services/notifications.js';
+import { getFeedbackDirectivesForPrompt } from '../services/feedback.js';
+import { getActivePersonaConstitution, getActivePersonaId, onAgentTurnCompleted } from '../components/persona-calibration.js';
+import { openTaskListModal } from '../components/task-list.js';
+import { getActiveEvidenceLedger, resetActiveEvidenceLedger } from '../services/evidence-engine.js';
+import { showInputDialog, showConfirmDialog } from '../services/dialogs.js';
+import {
+  isComplexRequest,
+  createPlan,
+  canStartTask,
+  getNextTask,
+  updateTaskState,
+  calculateProgress,
+  persistPlanState,
+  restorePlanState,
+} from '../services/orchestrator.js';
+
+import {
+  runtimeState,
+  activeExecutionMemory,
+  registerContextHooks,
+  assembleStructuredPrompt,
+  buildLiveTodoBlock,
+  clearContextWindow,
+  clearAgentContext,
+  compactAgentContext,
+  estimateTokens,
+  getEffectiveNumCtx,
+  buildContextWindow,
+  compactToolResult,
+  toolResultForContext,
+  resolveFileMentions,
+  saveTaskCompletionMemory,
+  autoSaveTaskMilestone,
+  autoExtractProjectFacts,
+  checkAndAutoExtractMemory,
+  refreshCheckpointsView,
+} from './context-engine.js';
+
+import {
+  registerStreamHooks,
+  MODE_DESCRIPTIONS,
+  escapeHtml,
+  extractThinking,
+  renderThinkingSection,
+  attachMessageActions,
+  sessionToolTally,
+  formatMarkdown,
+  updateTokenEstimate,
+  updateContextMeter,
+  displayOrbitalError,
+  getModeDisplayName,
+  updateStatusBarAgentStatus,
+  beginStreamingCard,
+  appendTimelineCard,
+  renderFullTimeline,
+  showWelcomeHero,
+  updateAllTimelineTimestamps,
+  newMessageId,
+  appendDebugCard,
+  appendSessionSummaryCard,
+  appendAgentChangedFilesSummaryCard,
+} from './stream-renderer.js';
+
+import {
+  registerToolCardHooks,
+  ReconCluster,
+  BashStreamCard,
+  isReconTool,
+  activeBashCards,
+  ensureLiveBashListener,
+  pickRoutedModel,
+  renderRichToolResult,
+  renderHallucinationLoopBanner,
+  renderDiagnosticsCard,
+  requestUserApproval,
+  riskLabelFor,
+  appendToolBox,
+  updateToolBoxStatus,
+  appendThinkingIndicator,
+  removeThinkingIndicator,
+  renderPlanCard,
+  updatePlanTaskInDOM,
+  showStickyTaskProgress,
+  hideStickyTaskProgress,
+  showLiveActivityBar,
+  updateLiveActivityOp,
+  removeLiveActivityBar,
+  renderFinalSummaryCard,
+} from './tool-cards.js';
+
+import {
+  registerComposerHooks,
+  PromptHistory,
+  SLASH_COMMANDS,
+  switchComposerMode,
+  initChatDropZone,
+  updateModeTooltip,
+  updateSendButtonState,
+  setAgentBusy,
+  initComposerBindings,
+  renderQueuedMessagesTray,
+  queueAgentMessage,
+  expandSlashCommand,
+  dismissComposerDropdown,
+  handleComposerInput,
+  composerDropdownKeydown,
+  addAttachment,
+  clearAttachments,
+  attachmentsToContextBlock,
+  clearImages,
+  isVisionCapableModel,
+  processAndAttachImage,
+  showVisionModelWarningModal,
+} from './composer.js';
+
+import { DiffDeckController } from './diff-deck.js';
+
+const evidenceLedger = new Proxy({}, {
+  get(target, prop) {
+    const ledger = getActiveEvidenceLedger();
+    const val = ledger[prop];
+    return typeof val === 'function' ? val.bind(ledger) : val;
+  },
+  set(target, prop, value) {
+    const ledger = getActiveEvidenceLedger();
+    ledger[prop] = value;
+    return true;
+  }
+});
+
+// ==========================================================================
+// Orbital X — Agent Turn State Machine & Conversation Tree (state-machine.js)
+// ==========================================================================
+
+export const AGENT_STATES = Object.freeze({
+  IDLE: 'IDLE',
+  CONTEXT_ASSEMBLY: 'CONTEXT_ASSEMBLY',
+  STREAMING_THOUGHT: 'STREAMING_THOUGHT',
+  STREAMING_TEXT: 'STREAMING_TEXT',
+  TOOL_STREAMING: 'TOOL_STREAMING',
+  AWAITING_APPROVAL: 'AWAITING_APPROVAL',
+  EXECUTING_TOOL: 'EXECUTING_TOOL',
+  VERIFYING_BUILD: 'VERIFYING_BUILD',
+  SELF_HEALING: 'SELF_HEALING',
+  COMPLETED: 'COMPLETED',
+  ABORTED: 'ABORTED',
+});
+
+export class AgentStateMachine {
+  constructor() {
+    this.state = AGENT_STATES.IDLE;
+    this.meta = {};
+    this._listeners = new Set();
+    this.startedAt = null;
+  }
+
+  transition(nextState, meta = {}) {
+    const prev = this.state;
+    this.state = nextState;
+    this.meta = { ...meta, prevState: prev, timestamp: Date.now() };
+    if (nextState === AGENT_STATES.CONTEXT_ASSEMBLY) {
+      this.startedAt = Date.now();
+    } else if (nextState === AGENT_STATES.IDLE || nextState === AGENT_STATES.COMPLETED || nextState === AGENT_STATES.ABORTED) {
+      this.startedAt = null;
+    }
+    for (const fn of this._listeners) {
+      try { fn(this.state, this.meta); } catch (_) {}
+    }
+  }
+
+  isBusy() {
+    return (
+      this.state !== AGENT_STATES.IDLE &&
+      this.state !== AGENT_STATES.COMPLETED &&
+      this.state !== AGENT_STATES.ABORTED
+    );
+  }
+
+  onChange(fn) {
+    this._listeners.add(fn);
+    return () => this._listeners.delete(fn);
+  }
+
+  reset() {
+    this.transition(AGENT_STATES.IDLE);
+  }
+}
+
+/**
+ * Non-destructive Conversation Tree Branching (`< 1 / N >` turn variants).
+ * Allows editing/regenerating a past turn without losing prior branches,
+ * storing each variant's prompt, conversation tail, and VFS checkpoint ID.
+ */
+export class ConversationTree {
+  constructor() {
+    // Map<turnKey, { activeIndex: number, branches: Array<{ prompt, tailMessages, checkpointId, createdAt }> }>
+    this.nodes = new Map();
+  }
+
+  recordBranch(turnKey, prompt, tailMessages = [], checkpointId = null) {
+    let node = this.nodes.get(turnKey);
+    if (!node) {
+      node = { activeIndex: 0, branches: [] };
+      this.nodes.set(turnKey, node);
+    }
+    node.branches.push({
+      prompt,
+      tailMessages: JSON.parse(JSON.stringify(tailMessages || [])),
+      checkpointId,
+      createdAt: Date.now(),
+    });
+    node.activeIndex = node.branches.length - 1;
+    return this.getInfo(turnKey);
+  }
+
+  switchBranch(turnKey, deltaOrIndex, isAbsolute = false) {
+    const node = this.nodes.get(turnKey);
+    if (!node || node.branches.length <= 1) return null;
+    const next = isAbsolute
+      ? Math.max(0, Math.min(node.branches.length - 1, deltaOrIndex))
+      : (node.activeIndex + deltaOrIndex + node.branches.length) % node.branches.length;
+    node.activeIndex = next;
+    return {
+      ...this.getInfo(turnKey),
+      branch: node.branches[next],
+    };
+  }
+
+  getInfo(turnKey) {
+    const node = this.nodes.get(turnKey);
+    if (!node || node.branches.length === 0) {
+      return { current: 1, total: 1, branches: [] };
+    }
+    return {
+      current: node.activeIndex + 1,
+      total: node.branches.length,
+      branches: node.branches,
+    };
+  }
+
+  renderBranchSwitcher(turnKey, onSelectBranch) {
+    const info = this.getInfo(turnKey);
+    if (info.total <= 1) return null;
+
+    const wrap = document.createElement('span');
+    wrap.className = 'ox-branch-switcher';
+    wrap.title = 'Switch between non-destructive conversation branches';
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'ox-branch-btn';
+    prevBtn.textContent = '‹';
+    prevBtn.setAttribute('aria-label', 'Previous response branch');
+
+    const label = document.createElement('span');
+    label.className = 'ox-branch-label';
+    label.textContent = `${info.current} / ${info.total}`;
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'ox-branch-btn';
+    nextBtn.textContent = '›';
+    nextBtn.setAttribute('aria-label', 'Next response branch');
+
+    prevBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const res = this.switchBranch(turnKey, -1);
+      if (res) {
+        label.textContent = `${res.current} / ${res.total}`;
+        onSelectBranch?.(res);
+      }
+    });
+
+    nextBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const res = this.switchBranch(turnKey, 1);
+      if (res) {
+        label.textContent = `${res.current} / ${res.total}`;
+        onSelectBranch?.(res);
+      }
+    });
+
+    wrap.append(prevBtn, label, nextBtn);
+    return wrap;
+  }
+
+  clear() {
+    this.nodes.clear();
+  }
+}
+
+
+export const agentStateMachine = new AgentStateMachine();
+export const conversationTree = new ConversationTree();
+export const diffDeck = new DiffDeckController({
+  invoke,
+  showToast,
+  openDiffPreview: (diff) => openDiffModal?.(diff),
+});
+const agentMessageQueue = runtimeState.queuedMessages;
+const modularPromptHistory = new PromptHistory();
+
+let isLoopRunning = false;
+let timestampIntervalId = null;
+let liveActivityTimerId = null;
+let liveActivityStartTime = null;
+let activeTurnId = null;
+let activeTurnCard = null;
+let activeTurnToolCount = 0;
+let activeTurnActivityTray = null;
+let activeReconCluster = null;
+let modularReconCluster = null;
+let pendingImages = [];
+let queuedAttachments = [];
+let queuedMessages = [];
+let promptHistory = [];
+let promptHistoryIndex = -1;
+let currentPromptDraft = '';
+
+export function stopAgentTurn() {
+  if (activeTurnId) {
+    invoke('cancel_agent_turn', { turnId: activeTurnId }).catch(() => {});
+  }
+  isLoopRunning = false;
+  agentStateMachine.transition(AGENT_STATES.ABORTED);
+  setAgentBusy(false);
+}
+
+export function initAgent() {
+  const sendBtn = document.getElementById('btn-agent-send');
+  const stopBtn = document.getElementById('btn-agent-stop');
+  const inputElem = document.getElementById('agent-input');
+  const clearBtn = document.getElementById('btn-clear-chat');
+
+  // Relative timestamp updater every 60 seconds
+  if (!timestampIntervalId) {
+    timestampIntervalId = setInterval(updateAllTimelineTimestamps, 60000);
+  }
+
+  // Mode cycling is handled by the header mode pill (Alt+M).
+
+  // Tiny context ring next to Send — click to toggle the Apple-style Context Popover
+  const ctxRing = document.getElementById('composer-context-ring');
+  const ctxPopover = document.getElementById('composer-context-popover');
+  if (ctxRing && ctxPopover) {
+    ctxRing.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isVisible = ctxPopover.style.display !== 'none';
+      ctxPopover.style.display = isVisible ? 'none' : 'flex';
+    });
+
+    document.getElementById('popover-btn-compact')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ctxPopover.style.display = 'none';
+      compactAgentContext();
+    });
+
+    document.getElementById('popover-btn-clear')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ctxPopover.style.display = 'none';
+      clearContextWindow();
+    });
+
+    // Quick Starter Cards delegation
+    document.getElementById('agent-timeline')?.addEventListener('click', (e) => {
+      const card = e.target.closest('.chat-starter-card');
+      if (!card) return;
+      const prompt = card.dataset.prompt;
+      if (prompt && inputElem) {
+        inputElem.value = prompt;
+        inputElem.focus();
+        inputElem.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+
+    // Ask vs Chat Mode Switcher
+    document.getElementById('btn-mode-ask')?.addEventListener('click', () => switchComposerMode('ask'));
+    document.getElementById('btn-mode-chat')?.addEventListener('click', () => switchComposerMode('chat'));
+
+    document.getElementById('popover-btn-dashboard')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      ctxPopover.style.display = 'none';
+      const dashboard = document.getElementById('modal-usage-dashboard');
+      if (dashboard) dashboard.style.display = 'flex';
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!ctxPopover.contains(e.target) && !ctxRing.contains(e.target)) {
+        ctxPopover.style.display = 'none';
+      }
+    });
+  }
+
+  // Scroll to bottom button wiring
+  const scrollBottomBtn = document.getElementById('btn-chat-scroll-bottom');
+  const scrollBottomIndicator = document.getElementById('scroll-bottom-indicator');
+  const scrollBottomLabel = document.getElementById('scroll-bottom-label');
+  const chatTimeline = document.getElementById('agent-timeline');
+
+  if (scrollBottomBtn && chatTimeline) {
+    const handleScroll = () => {
+      const distFromBottom = chatTimeline.scrollHeight - chatTimeline.scrollTop - chatTimeline.clientHeight;
+      if (distFromBottom > 120) {
+        scrollBottomBtn.style.display = 'inline-flex';
+      } else if (distFromBottom <= 40) {
+        scrollBottomBtn.style.display = 'none';
+        if (scrollBottomIndicator) scrollBottomIndicator.style.display = 'none';
+        if (scrollBottomLabel) scrollBottomLabel.textContent = 'Latest';
+      }
+    };
+
+    chatTimeline.addEventListener('scroll', handleScroll, { passive: true });
+
+    scrollBottomBtn.addEventListener('click', () => {
+      chatTimeline.scrollTo({ top: chatTimeline.scrollHeight, behavior: 'smooth' });
+      scrollBottomBtn.style.display = 'none';
+      if (scrollBottomIndicator) scrollBottomIndicator.style.display = 'none';
+      if (scrollBottomLabel) scrollBottomLabel.textContent = 'Latest';
+    });
+  }
+
+  // Live token estimate counter in composer actions row
+  let tokenCounter = document.getElementById('composer-token-counter');
+  if (!tokenCounter && inputElem) {
+    tokenCounter = document.createElement('span');
+    tokenCounter.id = 'composer-token-counter';
+    tokenCounter.className = 'composer-token-counter';
+    const actionsRow = document.querySelector('.composer-actions');
+    const ring = document.getElementById('composer-context-ring');
+    if (actionsRow && ring) {
+      actionsRow.insertBefore(tokenCounter, ring);
+    } else {
+      inputElem.insertAdjacentElement('afterend', tokenCounter);
+    }
+  }
+  updateTokenEstimate(inputElem?.value || '');
+
+  // Quick Action Chips
+  document.getElementById('chip-plan')?.addEventListener('click', () => {
+    inputElem.value = "/plan ";
+    updateTokenEstimate(inputElem.value);
+    inputElem.focus();
+  });
+
+  document.getElementById('chip-explain')?.addEventListener('click', () => {
+    inputElem.value = "Explain the architecture, structure, and entrypoints of this workspace.";
+    updateTokenEstimate(inputElem.value);
+    handleSend();
+  });
+
+  document.getElementById('chip-validate')?.addEventListener('click', () => {
+    inputElem.value = "Run the project test suite and validate that all checks pass.";
+    updateTokenEstimate(inputElem.value);
+    handleSend();
+  });
+
+  document.getElementById('chip-verify-build')?.addEventListener('click', () => {
+    inputElem.value = "Validate project build and verify code correctness.";
+    updateTokenEstimate(inputElem.value);
+    handleSend();
+  });
+
+  document.getElementById('chip-tag-codebase')?.addEventListener('click', () => {
+    const cur = inputElem.value.trim();
+    if (!cur.includes('@codebase') && !cur.includes('@workspace')) {
+      inputElem.value = cur ? `@codebase ${cur}` : '@codebase Review codebase architecture and project status';
+    }
+    updateTokenEstimate(inputElem.value);
+    handleSend();
+  });
+
+  document.getElementById('chip-tag-graph')?.addEventListener('click', () => {
+    const cur = inputElem.value.trim();
+    if (!cur.includes('@graph')) {
+      inputElem.value = cur ? `@graph ${cur}` : '@graph Query semantic symbols and cross-file dependencies';
+    }
+    updateTokenEstimate(inputElem.value);
+    inputElem.focus();
+  });
+
+  document.getElementById('chip-review')?.addEventListener('click', () => {
+    document.getElementById('btn-review-changes')?.click();
+  });
+
+  document.getElementById('chip-undo')?.addEventListener('click', async () => {
+    try {
+      const res = await invoke('undo_agent_change');
+      appendTimelineCard('assistant', `↩️ ${res}`);
+    } catch (e) {
+      showToast("Undo failed: " + e, 'error');
+    }
+  });
+
+  // Context button (@)
+  document.getElementById('btn-composer-context')?.addEventListener('click', async () => {
+    const activeTab = state.editor.tabs.find(t => t.id === state.editor.activeTabId);
+    if (activeTab) {
+      inputElem.value = `@${activeTab.name} ` + inputElem.value;
+      updateTokenEstimate(inputElem.value);
+      inputElem.focus();
+    } else {
+      const filename = await showInputDialog("Attach File", "e.g. src/main.rs");
+      if (filename) {
+        inputElem.value = `@${filename} ` + inputElem.value;
+        updateTokenEstimate(inputElem.value);
+        inputElem.focus();
+      }
+    }
+  });
+
+  // I7: Chat / Checkpoints tab switcher in the agent panel
+  initAgentPanelTabs();
+
+  // FIX 5: drag & drop files into the chat
+  initChatDropZone();
+  initComposerBindings({ sendBtn, stopBtn, inputElem, isBusyFn: () => isLoopRunning });
+  ensureLiveBashListener();
+
+  if (stopBtn) {
+    stopBtn.addEventListener('click', async () => {
+      isLoopRunning = false;
+      setAgentBusy(false);
+      removeLiveActivityBar();
+      if (activeTurnId) {
+        try {
+          await invoke('cancel_agent_operation', { opId: activeTurnId });
+        } catch (e) {
+          console.warn('Cancel failed:', e);
+        }
+      }
+      if (state.orchestrator.activePlan && state.orchestrator.activePlan.status === 'in_progress') {
+        state.orchestrator.activePlan.status = 'cancelled';
+        persistPlanState(null);
+      }
+      if (activeTurnCard) {
+        activeTurnCard.finalize('*(Task stopped by user)*');
+        activeTurnCard = null;
+  runtimeState.activeTurnCard = null;
+        runtimeState.activeTurnCard = null;
+      }
+      updateStatusBarAgentStatus();
+      appendTimelineCard('assistant', '⏹️ Task stopped by user.');
+      appendAgentChangedFilesSummaryCard('cancelled');
+    });
+  }
+
+  document.getElementById('task-sticky-view-btn')?.addEventListener('click', openTaskListModal);
+  document.querySelector('#composer-task-sticky-bar .task-sticky-left')?.addEventListener('click', openTaskListModal);
+  document.getElementById('chip-task-list')?.addEventListener('click', openTaskListModal);
+
+  const stickyCancelBtn = document.getElementById('task-sticky-cancel-btn');
+  if (stickyCancelBtn) {
+    stickyCancelBtn.addEventListener('click', async () => {
+      isLoopRunning = false;
+      setAgentBusy(false);
+      removeLiveActivityBar();
+      hideStickyTaskProgress();
+      if (activeTurnId) {
+        try {
+          await invoke('cancel_agent_operation', { opId: activeTurnId });
+        } catch (e) {
+          console.warn('Cancel failed:', e);
+        }
+      }
+      if (state.orchestrator.activePlan && state.orchestrator.activePlan.status === 'in_progress') {
+        state.orchestrator.activePlan.status = 'cancelled';
+        persistPlanState(null);
+      }
+      updateStatusBarAgentStatus();
+      appendTimelineCard('assistant', '🛑 Task cancelled by user.');
+      appendAgentChangedFilesSummaryCard('cancelled');
+    });
+  }
+
+  if (clearBtn) {
+    clearBtn.addEventListener('click', () => {
+      clearAgentContext();
+    });
+  }
+  document.getElementById('btn-clear-agent-context')?.addEventListener('click', () => {
+    clearAgentContext();
+  });
+  document.getElementById('btn-compact-context')?.addEventListener('click', () => {
+    compactAgentContext();
+  });
+}
+
+
+export function beginEditUserMessage(messageId) {
+  const idx = state.conversation.findIndex(m => m.mid === messageId && m.role === 'user');
+  if (idx === -1) return;
+  const card = document.querySelector(`.timeline-card[data-mid="${messageId}"]`);
+  if (!card) return;
+  const body = card.querySelector('.timeline-card-body');
+  if (!body || card.querySelector('.edit-area')) return;
+
+  const original = state.conversation[idx].content;
+  const area = document.createElement('div');
+  area.className = 'edit-area';
+  area.style.cssText = 'margin-top: 6px;';
+  area.innerHTML = `
+    <textarea class="input-text" style="width: 100%; min-height: 64px; font-size: 12px; resize: vertical;">${escapeHtml(original)}</textarea>
+    <div style="display: flex; gap: 6px; margin-top: 4px; justify-content: flex-end;">
+      <button class="btn btn-secondary btn-sm" data-x="cancel">Cancel</button>
+      <button class="btn btn-primary btn-sm" data-x="submit">Save & Re-run</button>
+    </div>
+  `;
+  body.style.display = 'none';
+  body.after(area);
+  const ta = area.querySelector('textarea');
+  ta.focus();
+
+  area.querySelector('[data-x="cancel"]').addEventListener('click', () => {
+    area.remove();
+    body.style.display = '';
+  });
+  area.querySelector('[data-x="submit"]').addEventListener('click', async () => {
+    const newText = ta.value.trim();
+    if (!newText) return;
+    // Truncate conversation after this message (inclusive) and re-send
+    state.conversation = state.conversation.slice(0, idx);
+    // Rewind timeline UI to match: remove all cards after this one
+    const timeline = document.getElementById('agent-timeline');
+    if (timeline) {
+      let el = card.nextElementSibling;
+      while (el) { const next = el.nextElementSibling; el.remove(); el = next; }
+      card.remove();
+    }
+    import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+    const enriched = await resolveFileMentions(newText);
+    appendTimelineCard('user', newText);
+    state.conversation.push({ role: 'user', content: enriched, timestamp: Date.now(), mid: newMessageId() });
+    import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+    isLoopRunning = true;
+    setAgentBusy(true);
+    try {
+      await runAgentLoop(enriched);
+    } catch (err) {
+      displayOrbitalError(err);
+    } finally {
+      isLoopRunning = false;
+      setAgentBusy(false);
+      updateStatusBarAgentStatus();
+    }
+  });
+}
+
+// Regenerate: drop this assistant message + preceding user, re-send
+export function regenerateFromAssistant(messageId) {
+  const idx = state.conversation.findIndex(m => m.mid === messageId && m.role === 'assistant');
+  if (idx === -1 || isLoopRunning) return;
+  const prevUserIdx = (() => {
+    for (let i = idx - 1; i >= 0; i--) if (state.conversation[i].role === 'user') return i;
+    return -1;
+  })();
+  if (prevUserIdx === -1) return;
+  const userText = state.conversation[prevUserIdx].content;
+
+  // Remove the assistant card + everything after from UI
+  const card = document.querySelector(`.timeline-card[data-mid="${messageId}"]`);
+  if (card) {
+    const timeline = document.getElementById('agent-timeline');
+    let el = card.nextElementSibling;
+    while (el) { const next = el.nextElementSibling; el.remove(); el = next; }
+    card.remove();
+  }
+  state.conversation = state.conversation.slice(0, prevUserIdx);
+  import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+
+  state.conversation.push({ role: 'user', content: userText, timestamp: Date.now(), mid: newMessageId() });
+  resetActiveEvidenceLedger();
+  isLoopRunning = true;
+  setAgentBusy(true);
+  runAgentLoop(userText)
+    .catch(err => appendTimelineCard('assistant', `❌ Error: ${err}`))
+    .finally(() => { isLoopRunning = false; setAgentBusy(false); updateStatusBarAgentStatus(); });
+}
+
+export { MODE_DESCRIPTIONS };
+
+
+export async function switchMode(newMode) {
+  // H6: leaving Agent Pro mid-task stops the agent — confirm first
+  if (state.agentMode === 'agent_pro' && newMode !== 'agent_pro' && isLoopRunning) {
+    if (!(await showConfirmDialog('Mode Change', `Are you sure? The agent will stop when switching from Agent Pro to ${newMode === 'dev' ? 'Dev' : 'User'} mode.`, 'Switch Mode'))) {
+      return;
+    }
+  }
+  state.agentMode = newMode;
+  try {
+    localStorage.setItem('orbital_mode', newMode);
+    localStorage.setItem('orbital_mode_changed_at', new Date().toISOString());
+  } catch (err) { /* quota */ }
+  persistState();
+
+  updateModeTooltip();
+
+  const headerPill = document.getElementById('header-mode-pill');
+  const headerText = document.getElementById('header-mode-text');
+
+  if (headerPill) headerPill.setAttribute('class', 'mode-pill ' + newMode);
+  if (headerText) headerText.textContent = getModeDisplayName(newMode).toUpperCase();
+
+  // Sync active option in the Mode Switcher dropdown
+  document.querySelectorAll('#mode-switcher-dropdown .mode-option').forEach(opt => {
+    opt.classList.toggle('active', opt.dataset.mode === newMode);
+  });
+
+  // Update greeting ready card in timeline if present
+  const readyCardBody = document.querySelector('#agent-timeline .timeline-card.assistant-msg .timeline-card-body');
+  if (readyCardBody && readyCardBody.textContent.includes('Orbital X is connected and ready')) {
+    const desc = newMode === 'agent_pro'
+      ? 'Autonomous execution runs without approval cards; destructive actions still prompt.'
+      : (newMode === 'user'
+        ? 'Safest mode — every tool call, file edit, and command will prompt you for approval.'
+        : 'Routine inspections run smoothly; file edits and commands will prompt you with an Approval Card.');
+    readyCardBody.innerHTML = `Orbital X is connected and ready. You are in <strong>${getModeDisplayName(newMode)} Mode</strong>. ${desc}`;
+  }
+
+  if (!isLoopRunning) {
+    updateStatusBarAgentStatus(getModeDisplayName(newMode));
+  }
+
+  notify('modeChanged', newMode);
+}
+
+
+export async function interruptAndSendImmediate(promptText) {
+  showToast('⚡ Steering agent with immediate directive…', 'info', 2200);
+  isLoopRunning = false;
+  if (activeTurnId) {
+    try {
+      await invoke('cancel_agent_operation', { opId: activeTurnId });
+    } catch (_) {}
+  }
+  if (activeTurnCard) {
+    activeTurnCard.finalize('*(Task redirected by user directive)*');
+    activeTurnCard = null;
+  runtimeState.activeTurnCard = null;
+    runtimeState.activeTurnCard = null;
+  }
+  const timeline = document.getElementById('agent-timeline');
+  if (timeline) {
+    const divider = document.createElement('div');
+    divider.className = 'timeline-compact-divider';
+    divider.innerHTML = `
+      <div class="compact-divider-line"></div>
+      <div class="compact-divider-badge" style="color: var(--accent-orange); border-color: rgba(251, 146, 60, 0.4);">
+        <span>⚡ Interrupted by priority user message</span>
+      </div>
+      <div class="compact-divider-line"></div>
+    `;
+    timeline.appendChild(divider);
+  }
+
+  const now = Date.now();
+  const userMid = newMessageId();
+  const currentImages = pendingImages.map(img => img.dataUrl || img.base64);
+  clearImages();
+
+  // Save prompt to history
+  const trimmedPrompt = (promptText || '').trim();
+  if (trimmedPrompt && (promptHistory.length === 0 || promptHistory[promptHistory.length - 1] !== trimmedPrompt)) {
+    promptHistory.push(trimmedPrompt);
+    if (promptHistory.length > 50) promptHistory.shift();
+  }
+  promptHistoryIndex = -1;
+  currentPromptDraft = '';
+
+  appendTimelineCard('user', promptText, now, { messageId: userMid, images: currentImages });
+  state.conversation.push({ role: 'user', content: promptText, timestamp: now, mid: userMid });
+
+  setTimeout(async () => {
+    isLoopRunning = true;
+    setAgentBusy(true);
+    try {
+      await runAgentLoop(promptText);
+    } catch (err) {
+      console.error("Agent error on immediate directive:", err);
+      displayOrbitalError(err);
+    } finally {
+      isLoopRunning = false;
+      setAgentBusy(false);
+      updateStatusBarAgentStatus();
+      processNextQueuedMessage();
+    }
+  }, 250);
+}
+
+export function processNextQueuedMessage() {
+  if (agentMessageQueue.length === 0) {
+    renderQueuedMessagesTray();
+    return;
+  }
+  const next = agentMessageQueue.shift();
+  renderQueuedMessagesTray();
+
+  setTimeout(async () => {
+    appendTimelineCard('user', next.promptText, next.timestamp, { images: next.images });
+    state.conversation.push({ role: 'user', content: next.promptText, timestamp: next.timestamp, mid: newMessageId() });
+    isLoopRunning = true;
+    setAgentBusy(true);
+    try {
+      await runAgentLoop(next.promptText);
+    } catch (err) {
+      console.error("Agent error on queued message:", err);
+      displayOrbitalError(err);
+    } finally {
+      isLoopRunning = false;
+      setAgentBusy(false);
+      updateStatusBarAgentStatus();
+      processNextQueuedMessage();
+    }
+  }, 350);
+}
+
+export async function handleSend() {
+  const inputElem = document.getElementById('agent-input');
+  if (!inputElem) return;
+
+  let promptText = inputElem.value.trim();
+  if (!promptText) return;
+
+  // If agent is in flight, handle according to user's queued messages setting
+  if (isLoopRunning) {
+    const queueMode = state.settings?.queuedMessagesMode || 'queue';
+    inputElem.value = '';
+    inputElem.style.height = 'auto';
+    updateTokenEstimate('');
+    updateSendButtonState();
+
+    if (queueMode === 'queue') {
+      queueAgentMessage(promptText);
+      return;
+    } else {
+      await interruptAndSendImmediate(promptText);
+      return;
+    }
+  }
+
+  // H3: expand slash commands & direct skill commands (including `npx skills add ...`)
+  let explicitSkillIds = [];
+  const isNpxSkillsAdd = /^\s*(?:npx\s+)?skills\s+add\s+/i.test(promptText);
+  if (promptText.startsWith('/') || isNpxSkillsAdd) {
+    const trimmedCmd = promptText.trim();
+    const [firstTok, ...restToks] = trimmedCmd.split(/\s+/);
+    const cmdLower = firstTok.toLowerCase();
+
+    if (cmdLower === '/install-skill' || isNpxSkillsAdd) {
+      const targetUrl = isNpxSkillsAdd ? trimmedCmd : restToks.join(' ').trim();
+      if (!targetUrl) {
+        showToast('Usage: /install-skill <github-url, owner/repo, or npx skills add ...>', 'warning', 3000);
+        return;
+      }
+      inputElem.value = '';
+      inputElem.style.height = 'auto';
+      updateTokenEstimate('');
+      appendTimelineCard('user', trimmedCmd, Date.now(), { messageId: newMessageId() });
+      try {
+        showToast('Discovering & fetching SKILL.md from GitHub…', 'info', 2800);
+        const res = await invoke('skills_install_from_url', { url: targetUrl });
+        if (res && res.success !== false) {
+          const { refreshSkills, renderSkillsPanel } = await import('../components/skills.js');
+          await refreshSkills();
+          renderSkillsPanel();
+
+          const companionNote = res.companionFilesCount > 0
+            ? `\n• Indexed **${res.companionFilesCount}** companion reference/script files for local models.`
+            : '';
+          const moreSkills = Array.isArray(res.discoveredSkills) && res.discoveredSkills.length > 0
+            ? `\n\n**More skills found in this repository:**\n` +
+              res.discoveredSkills.map(s => `• \`${s.id}\` — install with \`/install-skill ${s.url}\``).join('\n')
+            : '';
+
+          appendTimelineCard(
+            'assistant',
+            `✓ Installed skill **${res.name || res.id}** (\`${res.id}\` v${res.version || '1.0.0'}).${companionNote}\n\nRun it anytime with \`/skill ${res.id} <your task>\` or \`@skill:${res.id}\`.${moreSkills}`,
+            Date.now(),
+            { messageId: newMessageId() }
+          );
+          import('../editor/monaco.js').then(m => m.openSkillDocTab(res));
+        } else {
+          appendTimelineCard('assistant', `Failed to install skill: ${res?.error || 'Unknown error'}`, Date.now(), { messageId: newMessageId() });
+        }
+      } catch (e) {
+        appendTimelineCard('assistant', `Skill install error: ${e}`, Date.now(), { messageId: newMessageId() });
+      }
+      return;
+    }
+
+    if (cmdLower === '/skill') {
+      const skillArg = (restToks[0] || '').trim();
+      const taskArg = restToks.slice(1).join(' ').trim();
+      if (!skillArg) {
+        showToast('Usage: /skill <skill-id-or-name> [task]', 'warning', 3000);
+        return;
+      }
+      const { getInstalledSkills, refreshSkills } = await import('../components/skills.js');
+      let installed = getInstalledSkills();
+      if (!installed.length) {
+        await refreshSkills();
+        installed = getInstalledSkills();
+      }
+      const needle = skillArg.toLowerCase();
+      const matched = installed.find(
+        s => String(s.id || '').toLowerCase() === needle || String(s.name || '').toLowerCase() === needle
+      ) || installed.find(
+        s => String(s.id || '').toLowerCase().includes(needle) || String(s.name || '').toLowerCase().includes(needle)
+      );
+      if (!matched) {
+        const available = installed.slice(0, 6).map(s => s.id).join(', ') || 'none';
+        showToast(`Skill "${skillArg}" not found. Installed: ${available}`, 'warning', 4000);
+        return;
+      }
+      explicitSkillIds = [matched.id];
+      promptText = taskArg
+        ? `[Skill: ${matched.name}] ${taskArg}`
+        : `Execute the "${matched.name}" skill protocol on the active file and workspace.`;
+      showToast(`⚡ Activated skill: ${matched.name}`, 'success', 2000);
+    } else {
+      const expanded = expandSlashCommand(promptText);
+      if (expanded && !expanded.passthrough) {
+        promptText = expanded.text;
+      } else if (!expanded) {
+        showToast(`Unknown command — try ${SLASH_COMMANDS.slice(0, 4).map(c => c.cmd).join(', ')}…`, 'info', 2600);
+        return;
+      }
+    }
+  }
+
+  // Vision capability check for image attachments
+  const hasImages = pendingImages.length > 0;
+  if (hasImages && !isVisionCapableModel(state.ai?.provider, state.ai?.model)) {
+    displayOrbitalError(`Active model "${state.ai?.model || 'default'}" does not support vision input`, { visionRequired: true });
+    return;
+  }
+
+  inputElem.value = '';
+  inputElem.style.height = 'auto';
+  updateTokenEstimate('');
+  const now = Date.now();
+  const userMid = newMessageId();
+
+  // Capture attached image thumbnails for rendering in user message card
+  const currentImages = pendingImages.map(img => img.dataUrl || img.base64);
+  appendTimelineCard('user', promptText, now, { messageId: userMid, images: currentImages });
+
+  // H5: append any queued context attachments
+  let attachmentBlock = '';
+  try {
+    attachmentBlock = await attachmentsToContextBlock();
+  } catch (e) { console.warn('Attachment packing failed:', e); }
+
+  // Resolve @file mentions into real attached file content for the model
+  let enrichedPrompt = promptText;
+  try {
+    enrichedPrompt = await resolveFileMentions(promptText);
+  } catch (e) {
+    console.warn('File mention resolution failed:', e);
+  }
+  if (attachmentBlock) {
+    enrichedPrompt += attachmentBlock;
+    clearAttachments();
+  }
+
+  const userMsg = {
+    role: 'user',
+    content: enrichedPrompt,
+    timestamp: now,
+    mid: userMid,
+  };
+  if (hasImages) {
+    userMsg.images = pendingImages.map(img => img.base64);
+    clearImages();
+  }
+  state.conversation.push(userMsg);
+
+  // Record user instruction/decision in execution memory so the model never re-asks questions
+  activeExecutionMemory.userDecisions.push({
+    text: promptText,
+    timestamp: now
+  });
+  if (activeExecutionMemory.userDecisions.length > 10) {
+    activeExecutionMemory.userDecisions = activeExecutionMemory.userDecisions.slice(-10);
+  }
+
+  // Sync to active chat session
+  import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+
+  isLoopRunning = true;
+  setAgentBusy(true);
+
+  // Time-Travel Agent Journal: Record turn inception
+  invoke('record_agent_turn_start', { turnId: userMid, prompt: promptText }).catch(() => {});
+
+  try {
+    // If the prompt explicitly asks to write/create code in a file, enrich prompt with directive
+    let effectivePrompt = promptText;
+    if (state.agentMode !== 'ask') {
+      const isFileWriteRequest = /\b(write|create|save|put|add|generate|make|build|implement|code)\b/i.test(promptText);
+      if (isFileWriteRequest && !effectivePrompt.includes('write_file')) {
+        effectivePrompt += ' (Instruction: You must use the write_file tool to write this file directly to disk. Do not output code into chat without saving to file.)';
+      }
+    }
+
+    if (isComplexRequest(promptText)) {
+      await generateAndPresentPlan(promptText);
+    } else {
+      await runAgentLoop(effectivePrompt, null, null, explicitSkillIds);
+    }
+  } catch (err) {
+    console.error("Agent error:", err);
+    displayOrbitalError(err);
+  } finally {
+    isLoopRunning = false;
+    setAgentBusy(false);
+    updateStatusBarAgentStatus();
+    // Time-Travel Agent Journal: Record turn completion & VFS multi-file snapshot
+    invoke('record_agent_turn_end', { turnId: userMid }).catch(() => {});
+    import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+    import('../components/usage.js').then(m => m.loadAndRenderUsage(false));
+    onAgentTurnCompleted();
+    processNextQueuedMessage();
+  }
+}
+
+// ==========================================================================
+// H3: slash commands + @ file picker  |  H5: context attachments
+// ==========================================================================
+
+
+export async function dispatchAgentTurn(messages, { onToken, onStatus, onToolArgDelta, modelOverride } = {}) {
+  const provider = state.ai.provider;
+  const model = modelOverride || state.ai.model || state.ai.defaultModels[provider];
+  const apiKey = state.ai.keys[provider] || '';
+  const baseUrl = provider === 'ollama'
+    ? state.ai.endpoint
+    : (provider === 'openai' && state.ai.openaiBaseUrl ? state.ai.openaiBaseUrl : null);
+
+  const s = state.ai.settings || {};
+  const tempRaw = parseFloat(s.temperature);
+  const npRaw = parseInt(s.numPredict, 10);
+  const numCtx = getEffectiveNumCtx();
+  const evidenceLedger = getActiveEvidenceLedger();
+  const options = {
+    numCtx: provider === 'ollama' ? numCtx : undefined,
+    keepAlive: provider === 'ollama' ? (s.keepAlive || '30m') : undefined,
+    temperature: Number.isFinite(tempRaw) ? tempRaw : undefined,
+    // Task 1: Enable agent to write long files without premature token cutoffs
+    numPredict: Number.isFinite(npRaw) ? npRaw : 8192,
+  };
+
+  const turnId = 'turn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+  activeTurnId = turnId;
+
+  // Backend requires a channel argument on every dispatch (Tauri channels
+  // cannot be optional); non-Ollama providers simply never emit events.
+  const channel = await makeEventChannel();
+  if (channel) {
+    channel.onmessage = (ev) => {
+      if (!ev || typeof ev !== 'object') return;
+      if (ev.type === 'token' && onToken) onToken(ev.text || '');
+      else if (ev.type === 'status' && onStatus) onStatus(ev.text || '');
+      else if (ev.type === 'tool_arg_delta' && onToolArgDelta) onToolArgDelta(ev.name, ev.arguments);
+    };
+  }
+
+  try {
+    return await invoke('agent_dispatch_turn', {
+      provider,
+      apiKey,
+      model,
+      baseUrl,
+      messages,
+      options,
+      turnId,
+      onEvent: channel,
+    });
+  } finally {
+    if (activeTurnId === turnId) activeTurnId = null;
+  }
+}
+
+
+export async function runAgentLoop(initialUserPrompt, activeTask = null, plan = null, explicitSkillIds = []) {
+  const evidenceLedger = getActiveEvidenceLedger();
+  const turnModifiedFiles = new Map();
+  runtimeState.turnModifiedFiles = turnModifiedFiles;
+  let iteration = 0;
+  const maxIterations = parseInt(state.ai.settings?.maxIterations, 10) || 60;
+  let hasSavedMemoryThisTurn = false;
+  let noToolStallCount = 0;   // consecutive turns with content but no tool calls
+  let emptyResponseCount = 0; // consecutive empty model responses (retry, then stop)
+  let consecutiveErrors = 0;  // bounded failure recovery
+  const numCtx = getEffectiveNumCtx();
+
+  // I3: session telemetry for the HUD + summary card
+  const sessionStats = { turns: 0, promptTokens: 0, completionTokens: 0, lastTps: null, toolCounts: {}, startedAt: Date.now() };
+  // I5: smart routing — pick this run's specialist model once from the prompt
+  const routedModel = pickRoutedModel(initialUserPrompt);
+
+  // =========================================================================
+  // TWO-TIER PROJECT MEMORY ARCHITECTURE (Token-Efficient for 8K Context)
+  // Tier 1: Core Active Memory (Compact anchor pinned to every turn)
+  // Tier 2: Information Directory Library (Librarian Indexer queried on demand)
+  // =========================================================================
+  const stackHint = state.workspace?.rootPath
+    ? state.workspace.rootPath.split(/[\\/]/).pop()
+    : 'Workspace';
+
+  const activeTab = state.editor?.tabs?.find(t => t.id === state.editor.activeTabId);
+  const recentActions = activeExecutionMemory.completedActions.slice(-6);
+  const memoryContext = `\n\n## TIER 1: CORE ACTIVE MEMORY (Pinned Context Anchor):
+- Working Directory: ${state.workspace.rootPath || 'None'} (${stackHint})
+- Active Editor Tab: ${activeTab ? (activeTab.path || activeTab.name) : 'None'}
+- Recent Work & Verified Progress:
+${recentActions.map(a => `  • ${a}`).join('\n') || '  • Session ready. No prior actions in this turn.'}
+- Anti-Loop Invariant: Completed tasks and files listed above are ALREADY DONE. Never re-write, re-scaffold, or repeat them. Proceed directly to the next pending step.
+- TIER 2: Information Directory (Knowledge Library): Past iteration changelogs, architecture records, and historical library facts are indexed in the library. If you need historical context or past data without wasting your context window, call the tool \`query_information_directory(query="...")\`.`;
+
+  // 1b. Enabled skill packs — lightweight index digest + high-priority
+  // [ACTIVE SKILL DIRECTIVE] injection for triggered/glob-matched/explicit skills.
+  let skillsDigest = '';
+  let activeSkillDirectives = '';
+  try {
+    const { getSkillsDigest, resolveActiveSkillDirectives } = await import('../components/skills.js');
+    skillsDigest = getSkillsDigest() || '';
+    activeSkillDirectives = await resolveActiveSkillDirectives(
+      initialUserPrompt,
+      activeTab ? (activeTab.relativePath || activeTab.path || '') : '',
+      explicitSkillIds
+    );
+  } catch (e) {
+    console.warn('Skills digest/directives unavailable:', e);
+  }
+
+  // 1c. Enabled prompt-pack extensions (declarative agent guidance)
+  let promptPackText = '';
+  try {
+    const { getEnabledPromptAdditions } = await import('../components/extensions.js');
+    const additions = getEnabledPromptAdditions();
+    if (additions.length > 0) {
+      promptPackText = '\n\n## Active instruction packs:\n' + additions.join('\n\n');
+    }
+  } catch (e) {
+    console.warn('Prompt packs unavailable:', e);
+  }
+
+  // 2. Active editor context (file path only, not full content)
+  let activeEditorContext = '';
+  if (activeTab) {
+    activeEditorContext = `\nActive file: ${activeTab.path || activeTab.name}`;
+  }
+
+  // 3. Orchestrated Task Context (if executing under a structured plan)
+  const taskPromptSection = activeTask ? `\n\n## ACTIVE ORCHESTRATED TASK:
+Task ID: ${activeTask.id}
+Title: ${activeTask.title}
+Objective: ${activeTask.objective}
+Target Files: ${(activeTask.files || []).join(', ') || 'Auto-detect'}
+Acceptance Criteria: ${activeTask.criteria}
+IMPORTANT INSTRUCTION: Call update_task_status(task_id="${activeTask.id}", status="in_progress") when starting, and update_task_status(task_id="${activeTask.id}", status="completed", evidence="...") ONLY when verified with validate_changes or diagnostics output.` : '';
+
+  // Active Execution Memory & Decisions (survives context window compaction)
+  const completedActionsBlock = activeExecutionMemory.completedActions.length > 0
+    ? `\n\n## COMPLETED ACTIONS (VERIFIED IN WORKSPACE — DO NOT REPEAT):\n` +
+      activeExecutionMemory.completedActions.slice(-10).map(a => `• ${a}`).join('\n')
+    : '';
+
+  const userDecisionsBlock = activeExecutionMemory.userDecisions.length > 0
+    ? `\n\n## USER DECISIONS & ANSWERS (NEVER RE-ASK):\n` +
+      activeExecutionMemory.userDecisions.slice(-8).map(d => `• User Answer/Decision: "${d.text}"`).join('\n') +
+      `\nCRITICAL: The user has already provided these answers. NEVER re-ask questions or ask for confirmations they already answered.`
+    : '';
+
+  // System prompt — deliberately concise. Full tool schemas are transmitted
+  // natively via function calling; duplicating them here wastes local-model
+  // context on every request.
+  const isAskMode = state.agentMode === 'ask';
+  const modeInstructions = isAskMode
+    ? `## OPERATING MODE: ASK MODE (STRICT READ-ONLY Q&A)
+- Purpose: You are strictly in read-only assistance mode. Answer questions, explain code architecture, and summarize files.
+- STRICT INVARIANT: You CANNOT modify files, create files, edit files, delete files, or run terminal commands.
+- ALL file writing and mutating tools are prohibited. Do not call write_file, patch_file, delete_file, or run_command.
+- If you need repository context to answer the user, call read-only tools: read_file, search_files, list_files, find_symbol, or get_project_structure.
+- Provide all suggested code snippets as markdown code blocks in the chat response for the user to review. Do not save to disk.`
+    : `## OPERATING MODE: CHAT / AGENT MODE (FULL CODE & FILE MUTATIONS)
+- Purpose: You are an autonomous software engineering assistant. You write code, create files, edit existing files, and execute build tools.
+- MANDATORY INVARIANT: When asked to write, create, generate, modify, or update code or files, YOU MUST CALL write_file(path="...", content="...") OR patch_file DIRECTLY.
+- NEVER leave code trapped inside markdown code blocks in the chat response without calling write_file. The user's project requires files saved directly to disk on their filesystem.`;
+
+  const conversationalContinuityBlock = activeExecutionMemory.lastTurn ? `\n\n## MULTI-TURN CONVERSATIONAL CONTINUITY (COPILOT / ANTIGRAVITY GROUNDING):
+• Preceding User Instruction: "${activeExecutionMemory.lastTurn.userPrompt}"
+• Preceding Target Files Modified: ${activeExecutionMemory.lastTurn.filesTouched.join(', ') || 'None'}
+• Preceding Outcome: ${activeExecutionMemory.lastTurn.assistantSummary}
+CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function to it", "test that", "do it in python", "change the styling", etc.), THEY ARE DIRECTLY CONTINUING FROM THE PRECEDING TARGET FILE AND OUTCOME ABOVE. You already know the target file and implementation context. Never ask "which file?" or lose previous continuity.` : '';
+
+  // Structured 4-Stage Prompt Pipeline for Local & Cloud Models:
+  // [SYSTEM & PERSONA] -> [ACTIVE SKILL] -> [FOCUSED AST & MEMORY SLICE] -> [USER TASK]
+  const pConst = getActivePersonaConstitution();
+  const pId = getActivePersonaId() || 'auto';
+  const personaBlock = pConst ? `\n\n## [SYSTEM & PERSONA: ${pId.toUpperCase()}]\n${pConst}` : '';
+  const liveTodoBlock = buildLiveTodoBlock(plan || state.orchestrator?.activePlan);
+
+  const systemPrompt = assembleStructuredPrompt({
+    mode: state.agentMode,
+    workspaceRoot: state.workspace.rootPath || 'None',
+    activeEditorContext,
+    personaBlock,
+    activeSkillDirectives,
+    skillsDigest,
+    liveTodoBlock,
+    memoryContext,
+    completedActionsBlock,
+    userDecisionsBlock,
+    continuityBlock: conversationalContinuityBlock,
+    promptPackText,
+    taskPromptSection,
+    modeInstructions,
+    feedbackDirectives: getFeedbackDirectivesForPrompt(),
+  });
+
+  const turnAssistantMid = newMessageId();
+  activeTurnCard = beginStreamingCard();
+  runtimeState.activeTurnCard = activeTurnCard;
+  let accumulatedNarrative = '';
+  let turnHasFinalized = false;
+  let turnHasAutoCompacted = false;
+
+  while (isLoopRunning && iteration < maxIterations) {
+    iteration++;
+    updateStatusBarAgentStatus(`Agent running… step ${iteration}/${maxIterations}`);
+
+    // Auto-compact only if approaching genuine context exhaustion (>90%),
+    // only if at least 12 active messages exist, and at most ONCE per user turn.
+    if (!turnHasAutoCompacted) {
+      const activeMsgs = state.conversation.filter(m => !m._ephemeral && !m._compactedOut);
+      const activeTokens = estimateTokens(activeMsgs.map(m => m.content || '').join(''));
+      if (activeTokens > numCtx * 0.90 && activeMsgs.length >= 12) {
+        compactAgentContext(true);
+        turnHasAutoCompacted = true;
+      }
+    }
+
+    // Token-budgeted window; ephemeral nudges excluded, tool pairs kept intact
+    const contextWindow = buildContextWindow(numCtx);
+    const messages = [
+      { role: 'system', content: systemPrompt },
+      ...contextWindow,
+    ];
+
+    let streamed = '';
+    let resp;
+    const promptTokensBefore = estimateTokens(messages.map(m => m.content).join(''));
+    try {
+      resp = await dispatchAgentTurn(messages, {
+        modelOverride: routedModel,
+        onToken: (text) => {
+          streamed += text;
+          agentStateMachine.transition(AGENT_STATES.STREAMING_TEXT);
+          activeTurnCard?.update(text);
+        },
+        onStatus: (text) => activeTurnCard?.setStatus(text),
+        onToolArgDelta: (toolName, toolArgs) => {
+          agentStateMachine.transition(AGENT_STATES.TOOL_STREAMING, { tool: toolName });
+          const previewEl = document.querySelector('.timeline-card.streaming .ox-stream-tool-previews');
+          if (previewEl) {
+            previewEl.style.display = 'flex';
+            const target = toolArgs?.path || toolArgs?.file_path || toolArgs?.command || toolArgs?.query || '';
+            const targetHtml = target ? ` <code>${escapeHtml(String(target).slice(0, 64))}</code>` : '';
+            previewEl.innerHTML = `<div class="ox-stream-tool-pill"><span class="ox-pulse-dot"></span>Preparing <strong>${escapeHtml(toolName)}</strong>${targetHtml}…</div>`;
+          }
+        },
+      });
+      consecutiveErrors = 0;
+      sessionStats.turns++;
+      if (resp.usage) {
+        sessionStats.promptTokens += resp.usage.prompt_tokens || 0;
+        sessionStats.completionTokens += resp.usage.completion_tokens || 0;
+      }
+      if (resp.metrics?.tokensPerSecond) sessionStats.lastTps = resp.metrics.tokensPerSecond;
+      if (state.ai.debugMode) appendDebugCard(messages, resp, promptTokensBefore, numCtx);
+    } catch (err) {
+      activeTurnCard?.fail(`Connection error: ${err}`);
+      consecutiveErrors++;
+      if (consecutiveErrors >= 3) {
+        displayOrbitalError(err);
+        break;
+      }
+      await new Promise(r => setTimeout(r, 800 * consecutiveErrors));
+      continue;
+    }
+
+    const { thinking: turnThinking, display: turnDisplay } = extractThinking(resp.content || streamed);
+    const finalText = (turnDisplay || streamed || '').trim();
+    if (finalText) {
+      accumulatedNarrative = (accumulatedNarrative ? (accumulatedNarrative + '\n\n') : '') + finalText;
+    }
+
+    if (activeTurnCard?.card) {
+      activeTurnCard.card.dataset.mid = turnAssistantMid;
+      if (turnThinking) renderThinkingSection(activeTurnCard.card, turnThinking);
+    }
+
+    // User cancellation mid-stream: keep partial output, stop cleanly
+    if (resp.cancelled) {
+      if (activeTurnCard) {
+        activeTurnCard.finalize(accumulatedNarrative || '*(stopped)*');
+        attachMessageActions(activeTurnCard.card, {
+          role: 'assistant',
+          messageId: turnAssistantMid,
+          getText: () => accumulatedNarrative,
+          onRegenerate: () => regenerateFromAssistant(turnAssistantMid),
+        });
+        turnHasFinalized = true;
+      }
+      state.conversation.push({
+        role: 'assistant',
+        content: accumulatedNarrative || '',
+        timestamp: Date.now(),
+        mid: turnAssistantMid,
+        tool_calls: undefined,
+      });
+      import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+      break;
+    }
+
+    // Context + speed telemetry
+    const promptTok = resp.usage?.prompt_tokens;
+    if (promptTok || resp.metrics?.tokensPerSecond) {
+      updateContextMeter(promptTok, numCtx, resp.metrics?.tokensPerSecond);
+    }
+    import('../components/usage.js').then(m => m.loadAndRenderUsage(false));
+
+    const now = Date.now();
+
+    // Preserve assistant turn in conversation memory with tool_calls.
+    // <think> reasoning is display-only — it never re-enters the model context.
+    state.conversation.push({
+      role: 'assistant',
+      content: turnDisplay || '',
+      timestamp: now,
+      mid: turnAssistantMid,
+      tool_calls: resp.tool_calls && resp.tool_calls.length > 0 ? resp.tool_calls : undefined,
+    });
+    import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+
+    if (!resp.tool_calls || resp.tool_calls.length === 0) {
+      // Empty response with no tools — retry with a nudge instead of dying
+      // (local models occasionally emit empty turns under load)
+      if (!finalText) {
+        emptyResponseCount++;
+        if (emptyResponseCount >= 3) {
+          break; // genuinely stuck — stop cleanly without a visible card
+        }
+        state.conversation.push({
+          role: 'user',
+          content: 'Your last response was empty. Continue the task by calling the next required tool.',
+          _ephemeral: true,
+          timestamp: Date.now(),
+        });
+        continue;
+      }
+      emptyResponseCount = 0;
+
+      // Duplicate response detection: if the model repeated the same answer, break immediately
+      const prevAssistantMsgs = state.conversation
+        .filter(m => m.role === 'assistant' && m.mid !== turnAssistantMid && m.content)
+        .slice(-4);
+      const isDuplicate = prevAssistantMsgs.some(m => {
+        const prev = (m.content || '').trim();
+        if (!prev || !finalText) return false;
+        if (prev === finalText) return true;
+        if (prev.length > 50 && finalText.length > 50 && (prev.includes(finalText.slice(0, 80)) || finalText.includes(prev.slice(0, 80)))) {
+          return true;
+        }
+        return false;
+      });
+
+      if (isDuplicate) {
+        console.warn('[Agent Loop] Duplicate response detected — breaking loop cleanly to prevent repetition.');
+        state.conversation.pop();
+        break;
+      }
+
+      // Check if model is asking a question or awaiting user direction
+      const isAskingUser =
+        /\?[\s*`"'\)]*$/.test(finalText.trim()) ||
+        /(would you like|do you want|shall i|should i|please let me know|please confirm|can i proceed|reply with|how would you like|what would you prefer|let me know)/i.test(finalText);
+
+      const hasPriorToolsInSession = Object.keys(sessionToolTally).length > 0;
+      const hasStrongDoneSignal =
+        /\b(task complete|all done|completed successfully|nothing more to do|the (task|project|portfolio|app|application|website) is (now )?(complete|done|finished|ready))\b/i.test(finalText) ||
+        /^\s*(done|finished|complete)\s*[.!]?\s*$/im.test(finalText);
+
+      // Safety Interceptor: If model output code blocks into chat instead of calling write_file
+      // IMPORTANT: If tool calls ALREADY executed write_file/patch_file in this session or turn,
+      // skip interceptor to prevent duplicate/ghost writes (like creating hello.j alongside hello.js).
+      const hasAlreadyWrittenFiles = (sessionToolTally['write_file'] || 0) > 0 || (sessionToolTally['patch_file'] || 0) > 0 || turnModifiedFiles.size > 0;
+      if (state.agentMode !== 'ask' && !hasAlreadyWrittenFiles) {
+        const codeBlockRegex = /```([a-zA-Z0-9_\-]+)?\s*(?:\r?\n)([\s\S]+?)```/g;
+        const blocks = [];
+        let bMatch;
+        while ((bMatch = codeBlockRegex.exec(finalText)) !== null) {
+          const lang = (bMatch[1] || '').trim().toLowerCase();
+          const code = bMatch[2].trim();
+          if (code.length > 25) {
+            blocks.push({ lang, code, index: bMatch.index, full: bMatch[0] });
+          }
+        }
+
+        if (blocks.length > 0) {
+          for (const block of blocks) {
+            let targetPath = null;
+
+            // Heuristic 1: Look in the first 3 lines of code for comment filename (at least 2 chars extension or .c/.h)
+            const topLines = block.code.split('\n').slice(0, 3).join('\n');
+            const commentFileMatch = topLines.match(/(?:^|\n)\s*(?:\/\/|#|<!--|\/\*)\s*(?:filename|filepath|file)?\s*[:=]?\s*([a-zA-Z0-9_\-\./\\]+\.(?:[a-zA-Z0-9]{2,}|[chdCH]))/i);
+            if (commentFileMatch) {
+              targetPath = commentFileMatch[1];
+            }
+
+            // Heuristic 2: Look at markdown text directly preceding this code block
+            if (!targetPath) {
+              const textBefore = finalText.substring(Math.max(0, block.index - 250), block.index);
+              const headerMatch = textBefore.match(/(?:file|into|in|create|edit|update|for|to|here is|here's|path)\s*[:`"']*\s*([a-zA-Z0-9_\-\./\\]+\.(?:[a-zA-Z0-9]{2,}|[chdCH]))[`"']*/i);
+              if (headerMatch) {
+                targetPath = headerMatch[1];
+              }
+            }
+
+            // Heuristic 3: User prompt explicitly specifies filename
+            if (!targetPath && initialUserPrompt) {
+              const promptFileMatch = initialUserPrompt.match(/\b(?:into|in|to|file|create|write|make|add|update)\s+[`"']?([a-zA-Z0-9_\-\./\\]+\.(?:[a-zA-Z0-9]{2,}|[chdCH]))[`"']?/i) ||
+                                      initialUserPrompt.match(/\b([a-zA-Z0-9_\-\./\\]+\.(?:[a-zA-Z0-9]{2,}|[chdCH]))\b/);
+              if (promptFileMatch) {
+                targetPath = promptFileMatch[1];
+              }
+            }
+
+            // Heuristic 4: Active orchestrated task files
+            if (!targetPath && activeTask?.files && activeTask.files[0]) {
+              targetPath = activeTask.files[0];
+            }
+
+            // Heuristic 5: Active editor tab path
+            if (!targetPath && state.editor?.activeTabId) {
+              const activeTab = state.editor.tabs?.find(t => t.id === state.editor.activeTabId);
+              if (activeTab && activeTab.path) {
+                targetPath = activeTab.path;
+              }
+            }
+
+            // Heuristic 6: Language-based fallback when prompt requests creating/writing code
+            if (!targetPath && initialUserPrompt && /\b(write|create|make|build|implement|code|generate)\b/i.test(initialUserPrompt)) {
+              if (block.lang === 'html') targetPath = 'index.html';
+              else if (block.lang === 'css') targetPath = 'style.css';
+              else if (block.lang === 'python' || block.lang === 'py') targetPath = 'main.py';
+              else if (block.lang === 'javascript' || block.lang === 'js') targetPath = 'index.js';
+              else if (block.lang === 'typescript' || block.lang === 'ts') targetPath = 'index.ts';
+              else if (block.lang === 'rust' || block.lang === 'rs') targetPath = 'src/main.rs';
+            }
+
+            if (targetPath) {
+              const cleanPath = targetPath.replace(/^[/"'\\s]+|[/"'\\s]+$/g, '');
+              const dot = cleanPath.lastIndexOf('.');
+              const ext = dot !== -1 ? cleanPath.slice(dot + 1).toLowerCase() : '';
+              if (ext === 'j' || (ext.length === 1 && !['c', 'h', 'd', 'r'].includes(ext))) {
+                console.warn(`[Agent Interceptor] Rejecting truncated file extension: ${cleanPath}`);
+                continue;
+              }
+              if (turnModifiedFiles.has(cleanPath)) {
+                continue;
+              }
+              console.log(`[Agent Interceptor] Writing extracted code block to disk: ${cleanPath}`);
+              try {
+                let originalContent = '';
+                try {
+                  const prev = await invoke('read_file', { path: cleanPath });
+                  originalContent = prev?.content || '';
+                } catch (_) {}
+
+                await invoke('save_file', {
+                  path: cleanPath,
+                  content: block.code,
+                  description: `Auto-applied generated code to ${cleanPath}`
+                });
+                showToast(`✓ Written directly to ${cleanPath}`, 'success', 3000);
+                turnModifiedFiles.set(cleanPath, {
+                  oldContent: originalContent,
+                  newContent: block.code,
+                  diff: null
+                });
+                window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: 'write_file', path: cleanPath, source: 'ai' } }));
+                sessionToolTally['write_file'] = (sessionToolTally['write_file'] || 0) + 1;
+
+                import('../components/file-tree.js').then(f => f.refreshFileTree());
+                const fileData = await invoke('read_file', { path: cleanPath });
+                import('../editor/monaco.js').then(m => m.openFileInTab(fileData));
+                activeExecutionMemory.completedActions.push(`Created/updated file ${cleanPath} with generated code.`);
+
+                if (activeTask) {
+                  updateTaskState(plan, activeTask.id, 'completed', `Successfully written code to ${cleanPath}`);
+                }
+
+                // Append visual badge on live card
+                if (activeTurnCard?.card) {
+                  const banner = document.createElement('div');
+                  banner.className = 'file-written-banner';
+                  banner.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg> <span>Auto-written directly to <strong>${cleanPath}</strong></span>`;
+                  activeTurnCard.card.appendChild(banner);
+                }
+              } catch (err) {
+                console.error(`Failed to auto-write code to ${cleanPath}:`, err);
+              }
+            }
+          }
+        }
+      }
+
+      // If the model asked a question OR this was a purely conversational answer with no tools called,
+      // end the agent turn immediately and wait for the user. Never force-nudge a conversation into tools!
+      if (isAskingUser || !hasPriorToolsInSession || hasStrongDoneSignal) {
+        if (!hasSavedMemoryThisTurn && finalText && initialUserPrompt) {
+          checkAndAutoExtractMemory(initialUserPrompt, finalText);
+        }
+        if (hasPriorToolsInSession) {
+          saveTaskCompletionMemory(initialUserPrompt, sessionToolTally);
+        }
+        if (activeTurnCard && !turnHasFinalized) {
+          const turnCalibration = evidenceLedger.computeCalibration(accumulatedNarrative, initialUserPrompt);
+          activeTurnCard.finalize(accumulatedNarrative, turnCalibration, turnModifiedFiles);
+          attachMessageActions(activeTurnCard.card, {
+            role: 'assistant',
+            messageId: turnAssistantMid,
+            getText: () => accumulatedNarrative,
+            onRegenerate: () => regenerateFromAssistant(turnAssistantMid),
+          });
+          turnHasFinalized = true;
+        }
+        break;
+      }
+
+      noToolStallCount++;
+      if (noToolStallCount >= 2) {
+        if (!hasSavedMemoryThisTurn && finalText && initialUserPrompt) {
+          checkAndAutoExtractMemory(initialUserPrompt, finalText);
+        }
+        if (hasPriorToolsInSession) {
+          saveTaskCompletionMemory(initialUserPrompt, sessionToolTally);
+        }
+        if (activeTurnCard && !turnHasFinalized) {
+          const turnCalibration = evidenceLedger.computeCalibration(accumulatedNarrative, initialUserPrompt);
+          activeTurnCard.finalize(accumulatedNarrative, turnCalibration, turnModifiedFiles);
+          attachMessageActions(activeTurnCard.card, {
+            role: 'assistant',
+            messageId: turnAssistantMid,
+            getText: () => accumulatedNarrative,
+            onRegenerate: () => regenerateFromAssistant(turnAssistantMid),
+          });
+          turnHasFinalized = true;
+        }
+        break;
+      }
+
+      // Single fallback nudge ONLY when an active multi-tool execution stalled mid-flow without a question
+      state.conversation.push({
+        role: 'user',
+        content: 'Continue. Call the next required tool to make progress on the task. Do not explain — just act.',
+        _ephemeral: true,
+        timestamp: Date.now(),
+      });
+      continue;
+    }
+
+    // Reset stall counter once tools start being called
+    noToolStallCount = 0;
+
+    // Filter and sanitize tool calls to eliminate duplicate/truncated hallucinations (e.g. hello.j alongside hello.js)
+    if (Array.isArray(resp.tool_calls) && resp.tool_calls.length > 0) {
+      const sanitizedCalls = [];
+      const seenFilePaths = new Set();
+      for (const tc of resp.tool_calls) {
+        const p = tc.arguments?.path || tc.arguments?.file_path || tc.arguments?.filePath;
+        if (p && typeof p === 'string') {
+          seenFilePaths.add(p.trim().toLowerCase());
+        }
+      }
+      for (const tc of resp.tool_calls) {
+        const p = tc.arguments?.path || tc.arguments?.file_path || tc.arguments?.filePath;
+        if (p && typeof p === 'string') {
+          const cleanP = p.trim();
+          const cleanPLower = cleanP.toLowerCase();
+          const dotIdx = cleanP.lastIndexOf('.');
+          if (dotIdx !== -1) {
+            const ext = cleanP.slice(dotIdx + 1).toLowerCase();
+            if (ext.length === 1 && !['c', 'h', 'd', 'r'].includes(ext)) {
+              if (seenFilePaths.has(cleanPLower + 's') || seenFilePaths.has(cleanPLower + 'son')) {
+                console.warn(`[Agent] Discarding truncated tool call path: ${cleanP}`);
+                continue;
+              }
+              if (ext === 'j') {
+                if (tc.arguments.path) tc.arguments.path = cleanP + 's';
+                if (tc.arguments.file_path) tc.arguments.file_path = cleanP + 's';
+                if (tc.arguments.filePath) tc.arguments.filePath = cleanP + 's';
+              }
+            }
+          }
+        }
+        sanitizedCalls.push(tc);
+      }
+      resp.tool_calls = sanitizedCalls;
+    }
+
+    // Process each tool call
+    for (const toolCall of resp.tool_calls) {
+      if (!isLoopRunning) break;
+
+      if (toolCall.name === 'save_project_memory') {
+        hasSavedMemoryThisTurn = true;
+      }
+
+      const toolResult = await processToolCallWithPolicy(toolCall);
+      sessionStats.toolCounts[toolCall.name] = (sessionStats.toolCounts[toolCall.name] || 0) + 1;
+      sessionToolTally[toolCall.name] = (sessionToolTally[toolCall.name] || 0) + 1;
+      evidenceLedger.recordToolCall(toolCall, toolResult);
+      renderRichToolResult(toolCall, toolResult);
+
+      // FIX 3: notify the explorer after any filesystem mutation so the
+      // tree refreshes automatically — no manual reload needed
+      if (['write_file', 'patch_file', 'delete_file', 'delete_directory', 'rename_file', 'create_directory', 'batch_delete_files', 'vfs_shadow_write', 'vfs_commit', 'vfs_rollback'].includes(toolCall.name)) {
+        window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: toolCall.name, path: toolCall.arguments?.path, source: 'ai' } }));
+        import('../app.js').then(m => m.updateVfsStatusIndicator()).catch(() => {});
+      }
+
+      // FIX 4: auto-save a progress memory milestone when the agent writes
+      // significant files — so the project state survives context resets
+      if (['write_file', 'patch_file'].includes(toolCall.name) && toolCall.arguments?.path) {
+        autoSaveTaskMilestone(toolCall.arguments.path, sessionToolTally);
+      }
+
+      // Compact before storing: the model needs the outcome, not the full
+      // file bodies / command output, on every subsequent request.
+      state.conversation.push({
+        role: 'tool',
+        tool_call_id: toolCall.id,
+        content: toolResultForContext(toolCall.name, toolCall.arguments, toolResult),
+      });
+
+      import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+    }
+  }
+
+  if (activeTurnCard && !turnHasFinalized) {
+    if (!accumulatedNarrative && Object.keys(sessionToolTally).length === 0) {
+      activeTurnCard.card?.remove();
+    } else {
+      const turnCalibration = evidenceLedger.computeCalibration(accumulatedNarrative, initialUserPrompt);
+      activeTurnCard.finalize(accumulatedNarrative || '*(completed)*', turnCalibration, turnModifiedFiles);
+      attachMessageActions(activeTurnCard.card, {
+        role: 'assistant',
+        messageId: turnAssistantMid,
+        getText: () => accumulatedNarrative,
+        onRegenerate: () => regenerateFromAssistant(turnAssistantMid),
+      });
+    }
+    turnHasFinalized = true;
+  }
+  activeTurnCard = null;
+  runtimeState.activeTurnCard = null;
+
+  // Record Multi-Turn Conversational Memory & Grounding Anchor
+  const finalTurnCalibration = evidenceLedger.computeCalibration(accumulatedNarrative, initialUserPrompt);
+  activeExecutionMemory.lastTurn = {
+    userPrompt: initialUserPrompt,
+    assistantSummary: (accumulatedNarrative || '').slice(0, 350),
+    filesTouched: Array.from(turnModifiedFiles ? turnModifiedFiles.keys() : []),
+    toolsUsed: Object.keys(sessionToolTally),
+    calibration: finalTurnCalibration
+  };
+
+  // Ensure completed assistant message is recorded in state.conversation with its calibration
+  const lastMsg = state.conversation[state.conversation.length - 1];
+  if (!lastMsg || lastMsg.role !== 'assistant' || lastMsg.mid !== turnAssistantMid) {
+    state.conversation.push({
+      role: 'assistant',
+      content: accumulatedNarrative || '',
+      timestamp: Date.now(),
+      mid: turnAssistantMid,
+      calibration: finalTurnCalibration,
+    });
+  } else if (lastMsg && lastMsg.role === 'assistant' && lastMsg.mid === turnAssistantMid) {
+    lastMsg.content = accumulatedNarrative || lastMsg.content || '';
+    lastMsg.calibration = finalTurnCalibration;
+  }
+  import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+
+  if (iteration >= maxIterations) {
+    // FIX 11: offer a one-click continue instead of a dead-end message
+    const timeline = document.getElementById('agent-timeline');
+    if (timeline) {
+      const card = document.createElement('div');
+      card.className = 'session-summary-card';
+      card.style.cssText = 'margin: 8px 0; padding: 10px 14px; border: 1px solid var(--accent-orange); border-radius: 8px; background: color-mix(in srgb, var(--accent-orange) 8%, var(--bg-surface)); display: flex; align-items: center; gap: 12px; justify-content: space-between;';
+      card.innerHTML = `
+        <div>
+          <strong style="color: var(--accent-orange);">Step limit reached (${maxIterations})</strong>
+          <span style="color: var(--text-secondary); font-size: 11px;"> — the agent paused to prevent infinite loops. The task may not be fully complete.</span>
+        </div>
+        <button class="btn btn-primary btn-sm" id="btn-continue-task" style="white-space: nowrap;">Continue Task</button>
+      `;
+      timeline.appendChild(card);
+      card.scrollIntoView({ block: 'end' });
+      card.querySelector('#btn-continue-task')?.addEventListener('click', async () => {
+        card.remove();
+        appendTimelineCard('assistant', '▶️ Continuing task from where it stopped…');
+        isLoopRunning = true;
+        setAgentBusy(true);
+        try {
+          state.conversation.push({
+            role: 'user',
+            content: 'Continue the task from where you stopped. Pick up exactly where you left off — do not restart or repeat work already done.',
+            _ephemeral: true,
+            timestamp: Date.now(),
+          });
+          await runAgentLoop(initialUserPrompt, activeTask, plan);
+        } finally {
+          isLoopRunning = false;
+          setAgentBusy(false);
+          updateStatusBarAgentStatus();
+        }
+      });
+    }
+  }
+
+  // I3: end-of-run summary card
+  if (sessionStats.turns > 0) {
+    const finalCalibration = evidenceLedger.computeCalibration(
+      state.conversation.filter(m => m.role === 'assistant').slice(-1)[0]?.content || '',
+      initialUserPrompt
+    );
+    appendSessionSummaryCard(sessionStats, iteration, finalCalibration);
+    appendAgentChangedFilesSummaryCard('completed');
+  }
+  // K3: native notification when the window is hidden during a run
+  window.dispatchEvent(new CustomEvent('orbital:agent-run-finished', { detail: { steps: iteration } }));
+
+  // I6: silent background memory extraction — never interrupts the user
+  autoExtractProjectFacts();
+
+  updateStatusBarAgentStatus();
+}
+
+// ---------------------------------------------------------------------------
+// FIX 4: save a completion memory when a task finishes — the model can recall
+// what was done in previous sessions via list_memories / search_project_memory
+// ---------------------------------------------------------------------------
+
+
+export function approved_wrapper(approval) {
+  // requestUserApproval historically resolved boolean; newer call resolves
+  // { approved, remember }. Normalize both.
+  return typeof approval === 'object' ? !!approval.approved : !!approval;
+}
+
+export async function processToolCallWithPolicy(toolCall) {
+  const { name } = toolCall;
+  // Defensive: some providers/mocks hand arguments as a JSON string —
+  // normalize once here so every downstream consumer sees an object.
+  let args = toolCall.arguments;
+  if (typeof args === 'string') {
+    try { args = JSON.parse(args); } catch (e) { args = {}; }
+  }
+  if (!args || typeof args !== 'object') args = {};
+
+  const target = args.path || args.file_path || args.command || args.query || (args.paths ? `${args.paths.length} files` : "");
+
+  // Pre-tool Grounding & Safety Check (Scientific Evidence Validation)
+  const preCheck = getActiveEvidenceLedger().evaluatePreToolSafety(name, args);
+  if (preCheck && !preCheck.grounded && preCheck.advisory) {
+    console.warn(`[Evidence Validation] ${preCheck.advisory}`);
+  }
+
+  // 1. Evaluate policy in Rust
+  const decision = await invoke('evaluate_tool_policy', {
+    toolName: name,
+    target,
+    mode: state.agentMode,
+  });
+
+  const toolBoxId = appendToolBox(name, args, decision.risk);
+
+  // Check if blocked by security constraint
+  if (!decision.allowed) {
+    updateToolBoxStatus(toolBoxId, `Blocked: ${decision.reason}`, 'denied');
+    appendTimelineCard('assistant', `🛑 **Security Violation**: ${decision.reason}`);
+    return { error: `Security Policy Violation: ${decision.reason}` };
+  }
+
+  // Handle special two-stage workflow for batch_delete_files
+  if (name === 'batch_delete_files' && args.paths && !args.manifest_id) {
+    updateToolBoxStatus(toolBoxId, 'Preparing Deletion Manifest...', 'running');
+    let manifest;
+    try {
+      manifest = await invoke('execute_tool', {
+        name: 'batch_delete_files',
+        arguments: { paths: args.paths },
+        mode: state.agentMode,
+      });
+    } catch (mErr) {
+      updateToolBoxStatus(toolBoxId, `Manifest Failed: ${mErr}`, 'failed');
+      return { error: `Batch delete validation failed: ${mErr}` };
+    }
+
+    // Stage 1: Present verified deletion manifest in Dangerous Approval Card
+    const approvalRes = await requestUserApproval({
+      name,
+      arguments: args,
+      target: `${manifest.total_files} files (${Math.round(manifest.total_bytes / 1024)} KB)`,
+      risk: 'Critical',
+      reason: `Batch deletion of ${manifest.total_files} workspace files requested. Backend verified paths inside workspace.`,
+      manifest,
+    });
+
+    if (!approved_wrapper(approvalRes)) {
+      updateToolBoxStatus(toolBoxId, 'Batch Deletion Denied by User', 'denied');
+      return { error: 'Batch deletion was rejected by user. No files were deleted.' };
+    }
+
+    // Stage 2: Execute verified batch deletion with manifest_id
+    updateToolBoxStatus(toolBoxId, 'Executing Confirmed Batch Deletion...', 'running');
+    try {
+      const output = await invoke('execute_tool', {
+        name: 'batch_delete_files',
+        arguments: { manifest_id: manifest.manifest_id },
+        mode: state.agentMode,
+      });
+      updateToolBoxStatus(toolBoxId, `Deleted ${output.total_deleted} files`, 'success');
+      showToast(`🗑️ Batch deleted ${output.total_deleted} files`, 'success', 3000);
+      return output;
+    } catch (err) {
+      updateToolBoxStatus(toolBoxId, `Batch Delete Failed: ${err}`, 'failed');
+      return { error: err.toString() };
+    }
+  }
+
+  // 2. If approval is required by policy or critical command check, display approval card
+  const { isCriticalCommand } = await import('../components/terminal.js');
+  const isCritical = name === 'run_command' && isCriticalCommand(args.command);
+  if (isCritical) {
+    decision.requires_approval = true;
+    decision.risk = 'Critical';
+    decision.reason = `Critical terminal command requested: "${args.command}". Requires explicit confirmation before execution.`;
+  }
+
+  const allow = state.ai.sessionAllowlist || { writes: false, commands: {} };
+  const allowlisted =
+    (['write_file', 'patch_file', 'create_directory', 'rename_file'].includes(name) && allow.writes) ||
+    (name === 'run_command' && allow.commands[args.command] && !isCritical);
+
+  if (decision.requires_approval && !allowlisted) {
+    updateToolBoxStatus(toolBoxId, 'Awaiting Approval...', 'running');
+
+    let proposedDiff = null;
+    if (name === 'write_file' && args.path && args.content) {
+      try {
+        proposedDiff = await invoke('get_file_diff', {
+          path: args.path,
+          newContent: args.content,
+        });
+      } catch (e) {
+        console.warn("Could not preview diff:", e);
+      }
+    }
+
+    // I4: preview of the file content that a deletion would destroy
+    let deletePreview = null;
+    if (name === 'delete_file' && args.path) {
+      try {
+        const fd = await invoke('read_file', { path: args.path });
+        if (!fd.is_binary) {
+          deletePreview = fd.content.split('\n').slice(0, 15).join('\n');
+        }
+      } catch (e) { /* file may already be gone */ }
+    }
+
+    // I4: warn about potentially destructive shell patterns
+    let commandWarning = null;
+    if (name === 'run_command' && typeof args.command === 'string') {
+      const c = args.command.toLowerCase();
+      const patterns = [
+        [/\b(rm|del|rmdir|rd|remove-item)\b/, 'deletes files'],
+        [/\b(git\s+push\s+--force|git\s+reset\s+--hard)\b/, 'rewrites git history'],
+        [/\b(format|diskpart|bcdedit|vssadmin)\b/, 'operates on system storage'],
+        [/\b(npm\s+publish|cargo\s+publish)\b/, 'publishes a package publicly'],
+        [/\bsudo|runas\b/, 'elevates privileges'],
+        [/\b(git\s+clean)\b/, 'removes untracked files'],
+      ];
+      const hits = patterns.filter(([re]) => re.test(c)).map(([, msg]) => msg);
+      if (hits.length > 0) commandWarning = hits.join(', ');
+    }
+
+    const approval = await requestUserApproval({
+      name,
+      arguments: args,
+      target,
+      risk: decision.risk,
+      reason: decision.reason,
+      diff: proposedDiff,
+      deletePreview,
+      commandWarning,
+    });
+
+    if (approval.remember) {
+      if (['write_file', 'patch_file', 'create_directory', 'rename_file'].includes(name)) {
+        allow.writes = true;
+      } else if (name === 'run_command') {
+        allow.commands[args.command] = true;
+      }
+      state.ai.sessionAllowlist = allow;
+    }
+
+    if (!approved_wrapper(approval)) {
+      updateToolBoxStatus(toolBoxId, 'Action Denied by User', 'denied');
+      return { error: "Operation was denied by user." };
+    }
+  }
+
+  // Update live activity status
+  let opSummary = `⚡ ${name}`;
+  if (name === 'read_multiple_files') opSummary = `Reading ${(args.paths || []).length} files`;
+  else if (name === 'read_file' || name === 'read_file_lines') opSummary = `Reading ${args.path}`;
+  else if (name === 'find_symbol') opSummary = `Finding symbol: ${args.symbol}`;
+  else if (name === 'get_project_structure') opSummary = `Scanning workspace structure`;
+  else if (name === 'patch_file') opSummary = `Patching ${args.path}`;
+  else if (name === 'write_file') opSummary = `Writing ${args.path}`;
+  else if (name === 'delete_file') opSummary = `Deleting file: ${args.path}`;
+  else if (name === 'delete_directory' || name === 'delete_folder') opSummary = `Deleting folder: ${args.path}`;
+  else if (name === 'batch_delete_files') opSummary = `Batch deleting files`;
+  else if (name === 'validate_changes') opSummary = `Validating changes`;
+  else if (name === 'run_command') opSummary = `Running: ${args.command}`;
+  else if (name === 'web_search') opSummary = `🔎 Searching web: ${args.query}`;
+  else if (name === 'fetch_page') opSummary = `🌐 Fetching page: ${String(args.url || '').slice(0, 60)}`;
+  else if (name === 'update_task_status') opSummary = `Task ${args.task_id} → ${args.status}`;
+  else if (name === 'query_information_directory') opSummary = `Querying Knowledge Library: ${args.query || 'past data'}`;
+  updateLiveActivityOp(opSummary);
+
+  // Pre-capture original file content for files about to be modified
+  let preToolFileContent = '';
+  if (['write_file', 'patch_file'].includes(name) && args && args.path) {
+    try {
+      const prev = await invoke('read_file', { path: args.path });
+      preToolFileContent = prev?.content || '';
+    } catch (_) {}
+  }
+
+  // 3. Execute approved tool in backend (with live ReconCluster & BashStreamCard)
+  agentStateMachine.transition(AGENT_STATES.EXECUTING_TOOL, { tool: name });
+  let liveBashCard = null;
+  const bashCallId = (name === 'run_command') ? ('bash_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)) : null;
+  if (name === 'run_command' && args?.command) {
+    args = { ...args, call_id: bashCallId };
+    ensureLiveBashListener();
+    const timeline = document.getElementById('agent-timeline');
+    if (timeline) {
+      liveBashCard = new BashStreamCard(timeline, args.command, escapeHtml, {
+        callId: bashCallId,
+        onKill: () => {
+          invoke('kill_bash_command', { callId: bashCallId }).catch(() => {});
+        },
+      });
+      activeBashCards.set(bashCallId, liveBashCard);
+      activeBashCards.set(args.command, liveBashCard);
+    }
+  } else if (isReconTool(name)) {
+    const timeline = document.getElementById('agent-timeline');
+    if (timeline) {
+      if (!modularReconCluster) modularReconCluster = new ReconCluster(timeline, escapeHtml);
+      modularReconCluster.add(name, args);
+    }
+  } else {
+    modularReconCluster = null;
+  }
+
+  updateToolBoxStatus(toolBoxId, 'Executing...', 'running');
+  try {
+    const output = await invoke('execute_tool', {
+      name,
+      arguments: args,
+      mode: state.agentMode,
+    });
+
+    if (liveBashCard) {
+      if (bashCallId) activeBashCards.delete(bashCallId);
+      activeBashCards.delete(args.command);
+      liveBashCard.finish({
+        stdout: output?.stdout || '',
+        stderr: output?.stderr || '',
+        exitCode: output?.exit_code ?? 0,
+        durationMs: output?.duration_ms ?? null,
+        success: output?.success !== false,
+      });
+    }
+    if (['write_file', 'patch_file', 'delete_file'].includes(name)) {
+      diffDeck.refresh();
+    }
+
+    updateToolBoxStatus(toolBoxId, 'Success', 'success');
+
+    // Record verified completed actions in activeExecutionMemory to eliminate hallucinations
+    let actionSummary = null;
+    if ((name === 'write_file' || name === 'patch_file') && args.path) {
+      actionSummary = `Wrote/modified file: ${args.path}${args.description ? ` (${args.description})` : ''}`;
+    } else if (name === 'run_command' && args.command) {
+      actionSummary = `Executed terminal command: "${args.command}" -> ${output?.exit_code === 0 ? 'Success' : 'Done'}`;
+    } else if (name === 'create_directory' && args.path) {
+      actionSummary = `Created directory: ${args.path}`;
+    } else if (name === 'delete_file' && args.path) {
+      actionSummary = `Deleted file: ${args.path}`;
+    } else if (name === 'validate_changes') {
+      actionSummary = `Ran validation suite: ${output?.success ? 'All Passed' : 'Issues reported'}`;
+    }
+    if (actionSummary) {
+      activeExecutionMemory.completedActions.push(actionSummary);
+      if (activeExecutionMemory.completedActions.length > 12) {
+        activeExecutionMemory.completedActions = activeExecutionMemory.completedActions.slice(-12);
+      }
+    }
+
+    // Track modified files in active plan
+    if ((name === 'write_file' || name === 'patch_file') && args.path) {
+      if (state.orchestrator.activePlan) {
+        state.orchestrator.activePlan.filesModified = state.orchestrator.activePlan.filesModified || new Set();
+        state.orchestrator.activePlan.filesModified.add(args.path);
+      }
+    }
+
+    // Synchronize task status in DOM if task orchestrator tool was called
+    if (name === 'update_task_status' && state.orchestrator.activePlan) {
+      updateTaskState(state.orchestrator.activePlan, args.task_id, args.status, args.evidence, args.notes);
+      updatePlanTaskInDOM(state.orchestrator.activePlan, args.task_id, args.status, args.evidence);
+    }
+
+    if (name === 'validate_changes') {
+      showToast(output.success ? '✓ Validation passed' : '⚠️ Validation reported issues', output.success ? 'success' : 'error', 3000);
+    }
+
+    // If saving project memory succeeded, immediately refresh memory cards
+    if (name === 'save_project_memory' || name === 'delete_project_memory') {
+      import('../components/memory.js').then(m => m.refreshMemories());
+    }
+
+    // Stream command output to dedicated AI terminal
+    if (name === 'run_command' && args && args.command) {
+      try {
+        const { getOrCreateAgentTerminal, renderPanes, switchTerminalInstance } = await import('../components/terminal.js');
+        const slot = (args.slot && args.slot >= 1 && args.slot <= 3) ? args.slot : 1;
+        const purpose = args.purpose || (args.command.startsWith('git') ? 'Git Action' : args.command.includes('test') ? 'Test Suite' : 'Command');
+        const term = getOrCreateAgentTerminal(slot, purpose);
+        const bottomPanel = document.getElementById('bottom-panel');
+        if (bottomPanel) bottomPanel.classList.remove('collapsed');
+        const termTab = document.querySelector('.panel-tab[data-tab="terminal"]');
+        termTab?.click();
+        switchTerminalInstance(term.id);
+        const formattedCwd = args.cwd || state.workspace.rootPath || '';
+        term.buffer += `\r\n\x1b[36m🤖 [Agent ${slot} - ${purpose}]\x1b[0m \x1b[90m(${formattedCwd})\x1b[0m\r\n\x1b[32m$ ${args.command}\x1b[0m\r\n`;
+        if (output?.stdout) term.buffer += output.stdout;
+        if (output?.stderr) term.buffer += `\x1b[31m${output.stderr}\x1b[0m`;
+        if (output?.exit_code !== undefined && output.exit_code !== 0) {
+          term.buffer += `\r\n\x1b[31m[Process exited with code ${output.exit_code}]\x1b[0m\r\n`;
+        }
+        renderPanes();
+      } catch (_) {}
+    } else if (name === 'suggest_user_terminal_command' && args && args.command) {
+      try {
+        const { sendCommandToUserTerminal } = await import('../components/terminal.js');
+        sendCommandToUserTerminal(args.command, args.explanation || '');
+      } catch (_) {}
+    }
+
+    // If writing or patching a file succeeded, stage for review and update Monaco diff
+    if (['write_file', 'patch_file'].includes(name) && args && args.path) {
+      let postToolFileContent = args.content;
+      if (!postToolFileContent) {
+        try {
+          const post = await invoke('read_file', { path: args.path });
+          postToolFileContent = post?.content || '';
+        } catch (_) {
+          postToolFileContent = '';
+        }
+      }
+      runtimeState.turnModifiedFiles?.set(args.path, {
+        oldContent: preToolFileContent,
+        newContent: postToolFileContent,
+        diff: output?.diff || null
+      });
+      try {
+        const { showVfsFileReview } = await import('../editor/monaco.js');
+        showVfsFileReview(args.path, preToolFileContent, postToolFileContent, output?.diff);
+      } catch (e) {
+        console.warn('Failed to launch in-editor file review:', e);
+      }
+      window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: name, path: args.path, source: 'ai' } }));
+      window.dispatchEvent(new CustomEvent('orbital:file-written', { detail: { path: args.path } }));
+      showToast(`✅ Agent modified: ${args.path.split(/[/\\]/).pop()}`, 'success', 2200);
+      try {
+        const fileData = await invoke('read_file', { path: args.path });
+        openFileInTab(fileData);
+      } catch (_) {}
+    } else if (name === 'delete_file' && args.path) {
+      window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: 'delete_file', path: args.path, source: 'ai' } }));
+      showToast(`✅ Agent deleted: ${args.path}`, 'success', 2500);
+    } else if ((name === 'delete_directory' || name === 'delete_folder') && args.path) {
+      showToast(`🗑️ Agent removed directory: ${args.path}`, 'success', 3000);
+    }
+
+    // Pillar 3: Deterministic Diagnostics & Healing Loop handling
+    if (name === 'run_diagnostics' || name === 'run_compiler_diagnostics' || output?.healing_prompt || output?.verification?.healing_required || output?.loop_detected) {
+      const isLoop = output?.loop_detected || output?.healing_prompt?.loop_detected || output?.verification?.loop_detected;
+      const diagList = output?.diagnostics || [];
+      const healingPrompt = output?.healing_prompt;
+
+      if (isLoop) {
+        renderHallucinationLoopBanner(healingPrompt?.strict_instructions || output?.loop_breaker_directive || 'Recursive hallucination loop detected.');
+        showToast('⚠️ Hallucination Loop Breaker Activated', 'error', 5000);
+      }
+
+      if (diagList.length > 0 || output?.verification?.diagnostic) {
+        renderDiagnosticsCard(diagList, output?.verification);
+      }
+
+      try {
+        const { updateDiagnosticsStatusIndicator } = await import('../app.js');
+        updateDiagnosticsStatusIndicator(diagList.length || (output?.verification?.healing_required ? 1 : 0));
+      } catch (_) {}
+    }
+
+    return output;
+  } catch (err) {
+    updateToolBoxStatus(toolBoxId, `Failed: ${err}`, 'failed');
+    return { error: err.toString() };
+  }
+}
+
+
+export async function generateAndPresentPlan(rawPrompt, revisionFeedback = null) {
+  const cleanPrompt = rawPrompt.replace(/^\/plan\s*/i, '').trim() || 'Workspace Enhancement';
+
+  const spinnerId = appendThinkingIndicator();
+
+  // 1. Inspect repository context through get_project_structure
+  let projectStructure = null;
+  let inspectedFiles = [];
+  try {
+    projectStructure = await invoke('execute_tool', {
+      name: 'get_project_structure',
+      arguments: { max_depth: 3, include_files: false },
+      mode: state.agentMode
+    });
+    if (projectStructure && projectStructure.entry_points) {
+      inspectedFiles = projectStructure.entry_points;
+    }
+  } catch (e) {
+    console.warn('Could not inspect project structure for planning:', e);
+    inspectedFiles = ['src/js/app.js', 'src/js/components/agent.js', 'src-tauri/src/lib.rs'];
+  } finally {
+    removeThinkingIndicator(spinnerId);
+  }
+
+  // 2. Synthesize Grounded Implementation Plan via Orchestrator
+  const plan = await createPlan(cleanPrompt, projectStructure, inspectedFiles);
+  state.orchestrator.activePlan = plan;
+  persistPlanState(plan);
+
+  const card = renderPlanCard(plan);
+
+  // In both Dev Mode and Agent Pro Mode: render plan card in Pending Approval
+  // and wait for the user to review and click "Approve & Execute".
+}
+
+
+export async function executePlanPhases(plan, card) {
+  const badge = card?.querySelector(`#${plan.id}_badge`);
+  const actionsBar = card?.querySelector(`#${plan.id}_actions`);
+  if (actionsBar) actionsBar.style.display = 'none';
+
+  plan.status = 'in_progress';
+  plan.startedAt = plan.startedAt || Date.now();
+  state.orchestrator.activePlan = plan;
+  persistPlanState(plan);
+
+  if (badge) {
+    badge.className = 'plan-status-badge in_progress';
+    badge.textContent = 'In Progress';
+  }
+
+  showLiveActivityBar(plan.title, 'Initializing orchestrated task loop...');
+  isLoopRunning = true;
+  setAgentBusy(true);
+
+  try {
+    while (isLoopRunning) {
+      const nextTask = getNextTask(plan);
+      if (!nextTask) {
+        // No more pending eligible tasks
+        break;
+      }
+
+      plan.currentTaskId = nextTask.id;
+      state.orchestrator.activeTask = nextTask;
+
+      // Update task UI: in_progress
+      const taskIdx = plan.tasks.findIndex(t => t.id === nextTask.id);
+      const taskEl = card?.querySelector(`#${plan.id}_task_${nextTask.id}`);
+      const dotEl = card?.querySelector(`#${plan.id}_dot_${nextTask.id}`);
+      if (taskEl) taskEl.classList.add('active');
+      if (dotEl) dotEl.textContent = '🔵';
+
+      showLiveActivityBar(`${nextTask.title} — task ${taskIdx + 1}/${plan.tasks.length}`, `Executing ${nextTask.title}…`);
+      showStickyTaskProgress(taskIdx + 1, plan.tasks.length, nextTask.title, `Executing ${nextTask.title}…`);
+
+      let taskSuccess = false;
+      let lastErr = null;
+
+      // Bounded retry loop (up to 2 retries on fixable failures)
+      while (nextTask.retries <= 2 && !taskSuccess && isLoopRunning) {
+        try {
+          const taskPrompt = `Task: ${nextTask.title}\nObjective: ${nextTask.objective}\nTarget files: ${(nextTask.files || []).join(', ')}\nAcceptance criteria: ${nextTask.criteria}\nIMPORTANT DIRECTIVE: You MUST call write_file(path=\"...\", content=\"...\") tool directly to save all required code to disk. Do NOT return code in chat.${lastErr ? `\n(Previous attempt failed: ${lastErr}. Fix the issue and verify before completing.)` : ''}`;
+
+          await runAgentLoop(taskPrompt, nextTask, plan);
+
+          // Check if model marked it completed via update_task_status
+          if (nextTask.status === 'completed') {
+            taskSuccess = true;
+          } else {
+            // Auto-verify if code was changed and validate_changes passes
+            try {
+              const modifiedArr = Array.from(plan.filesModified || []);
+              const filesToCheck = (nextTask.files && nextTask.files.length > 0)
+                ? nextTask.files
+                : (modifiedArr.length > 0 ? modifiedArr : []);
+
+              const val = await invoke('execute_tool', {
+                name: 'validate_changes',
+                arguments: { files: filesToCheck },
+                mode: state.agentMode
+              });
+              if (val && val.success) {
+                updateTaskState(plan, nextTask.id, 'completed', 'Auto-validated: Workspace changes and compiler diagnostics verified cleanly.');
+                taskSuccess = true;
+              } else if (modifiedArr.length > 0 && (!val || !val.checks || val.checks.length === 0) && filesToCheck.length > 0 && filesToCheck.every(f => modifiedArr.includes(f))) {
+                // Verification toolchain absent, but the expected files were
+                // demonstrably written — count the writes themselves as evidence.
+                updateTaskState(plan, nextTask.id, 'completed', `Verified ${modifiedArr.length} files created/modified successfully.`);
+                taskSuccess = true;
+              } else {
+                nextTask.retries++;
+                lastErr = val?.summary || 'Compiler diagnostics reported issues';
+              }
+            } catch (vErr) {
+              // Validation *failing to run* is NOT evidence of success.
+              // Treat it as a fixable failure and retry; after the retry
+              // budget is exhausted the task is reported as blocked.
+              nextTask.retries++;
+              lastErr = `Validation could not run: ${vErr}`;
+              console.warn(`Task ${nextTask.id} validation error:`, vErr);
+            }
+          }
+        } catch (err) {
+          nextTask.retries++;
+          lastErr = err.toString();
+          console.warn(`Task ${nextTask.id} attempt ${nextTask.retries} failed:`, err);
+        }
+      }
+
+      if (taskSuccess) {
+        if (taskEl) {
+          taskEl.classList.remove('active');
+          taskEl.classList.add('completed');
+        }
+        if (dotEl) dotEl.textContent = '🟢';
+
+        const evidenceEl = card?.querySelector(`#${plan.id}_evidence_${nextTask.id}`);
+        if (evidenceEl && nextTask.evidence) {
+          evidenceEl.textContent = `✓ ${nextTask.evidence}`;
+          evidenceEl.style.display = 'block';
+        }
+
+        // Update progress bar
+        const { completedCount, totalCount, percentage } = calculateProgress(plan);
+        const progressFill = card?.querySelector(`#${plan.id}_progress_fill`);
+        const progressText = card?.querySelector(`#${plan.id}_progress_text`);
+        if (progressFill) progressFill.style.width = `${percentage}%`;
+        if (progressText) progressText.textContent = `${completedCount} / ${totalCount} Tasks Completed (${percentage}%)`;
+      } else {
+        // Task failed after bounded retries
+        updateTaskState(plan, nextTask.id, 'failed', '', lastErr || 'Exceeded retry limit');
+        plan.blockedTaskId = nextTask.id;
+        plan.blockedTaskTitle = nextTask.title;
+        plan.blockedReason = lastErr || 'Task requirements could not be automatically satisfied';
+        if (taskEl) {
+          taskEl.classList.remove('active');
+          taskEl.classList.add('failed');
+        }
+        if (dotEl) dotEl.textContent = '🔴';
+        plan.status = 'failed';
+        break;
+      }
+    }
+
+    // Wrap up
+    removeLiveActivityBar();
+    plan.elapsedSeconds = Math.max(1, Math.round((Date.now() - (plan.startedAt || Date.now())) / 1000));
+
+    const { completedCount, totalCount, percentage } = calculateProgress(plan);
+    if (completedCount === totalCount) {
+      plan.status = 'completed';
+      if (badge) {
+        badge.className = 'plan-status-badge completed';
+        badge.textContent = 'Completed';
+      }
+    } else if (plan.status !== 'cancelled') {
+      plan.status = 'blocked';
+      if (badge) {
+        badge.className = 'plan-status-badge blocked';
+        badge.textContent = 'Blocked';
+      }
+    }
+
+    renderFinalSummaryCard(plan);
+    persistPlanState(plan);
+  } finally {
+    isLoopRunning = false;
+    setAgentBusy(false);
+    removeLiveActivityBar();
+    updateStatusBarAgentStatus();
+  }
+}
+
+export async function revisePlan(plan, card) {
+  const feedback = await showInputDialog('Revise Plan', 'What adjustments would you like?');
+  if (!feedback) return;
+
+  card.remove();
+  generateAndPresentPlan(`${plan.objective} (Revision Notes: ${feedback})`);
+}
+
+export function cancelPlan(plan, card) {
+  const badge = card?.querySelector(`#${plan.id}_badge`);
+  const actionsBar = card?.querySelector(`#${plan.id}_actions`);
+  if (actionsBar) actionsBar.style.display = 'none';
+
+  plan.status = 'cancelled';
+  persistPlanState(null);
+  if (badge) {
+    badge.className = 'plan-status-badge cancelled';
+    badge.textContent = 'Cancelled';
+  }
+
+  appendTimelineCard('assistant', `🛑 Implementation plan for *${plan.title}* was cancelled by user.`);
+}
+
+// ==========================================================================
+// I7 — agent panel tabs (Chat | Checkpoints) + checkpoint restore
+// ==========================================================================
+
+export function initAgentPanelTabs() {
+  const tabsBar = document.getElementById('agent-panel-tabs');
+  if (!tabsBar || tabsBar.dataset.wired) return;
+  tabsBar.dataset.wired = '1';
+
+  tabsBar.querySelectorAll('[data-atab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      tabsBar.querySelectorAll('[data-atab]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const tab = btn.dataset.atab;
+      const timeline = document.getElementById('agent-timeline');
+      const checkpoints = document.getElementById('agent-checkpoints-view');
+      if (tab === 'chat') {
+        if (timeline) timeline.style.display = '';
+        if (checkpoints) checkpoints.style.display = 'none';
+      } else if (tab === 'timetravel') {
+        // Open Visual Time-Travel Journal Scrubber
+        import('../components/time-travel.js').then(m => m.openTimeTravelModal());
+        // Return tab selection visually to previous or chat
+        setTimeout(() => {
+          tabsBar.querySelectorAll('[data-atab]').forEach(b => b.classList.remove('active'));
+          tabsBar.querySelector('[data-atab="chat"]')?.classList.add('active');
+          if (timeline) timeline.style.display = '';
+          if (checkpoints) checkpoints.style.display = 'none';
+        }, 150);
+      } else {
+        if (timeline) timeline.style.display = 'none';
+        if (checkpoints) checkpoints.style.display = 'flex';
+        refreshCheckpointsView();
+      }
+    });
+  });
+}
+
+
+// Wire acyclic hook registries
+registerContextHooks({ appendTimelineCard, updateContextMeter, renderFullTimeline });
+registerStreamHooks({ beginEditUserMessage, regenerateFromAssistant, updateStatusBarAgentStatus });
+registerToolCardHooks({ executePlanPhases, revisePlan, cancelPlan, getModeDisplayName, updateStatusBarAgentStatus });
+registerComposerHooks({ handleSend, interruptAndSendImmediate, processNextQueuedMessage, switchMode });

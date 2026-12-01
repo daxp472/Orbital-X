@@ -1156,10 +1156,23 @@ async fn pick_save_file(
 }
 
 #[tauri::command]
+fn kill_bash_command(call_id: String, state: State<'_, AppState>) -> Result<bool, String> {
+    let op_key = format!("bash:{}", call_id.trim());
+    if let Ok(ops) = state.active_ops.lock() {
+        if let Some(tok) = ops.get(&op_key) {
+            tok.cancel();
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[tauri::command]
 async fn execute_tool(
     name: String,
     arguments: serde_json::Value,
     mode: AgentMode,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
     let target = arguments
@@ -1293,7 +1306,12 @@ async fn execute_tool(
             let path = tool_path_arg(&arguments, "read_file")?;
             let ws = state.workspace.lock().map_err(|e| e.to_string())?;
             let res = ws.read_file(path)?;
-            Ok(serde_json::to_value(res).unwrap_or_default())
+            let mut val = serde_json::to_value(&res).unwrap_or_default();
+            if !res.is_binary {
+                val["numbered_content"] = serde_json::json!(workspace::WorkspaceService::format_numbered_lines(&res.content, 400));
+                val["total_lines"] = serde_json::json!(res.content.lines().count());
+            }
+            Ok(val)
         }
         "read_file_lines" => {
             let path = tool_path_arg(&arguments, "read_file_lines")?;
@@ -1341,7 +1359,10 @@ async fn execute_tool(
                 }
             }
 
-            let auto_verify = arguments.get("auto_verify").and_then(|v| v.as_bool()).unwrap_or(false);
+            let is_code_file = [".rs", ".ts", ".tsx", ".js", ".jsx", ".py"]
+                .iter()
+                .any(|ext| path.to_lowercase().ends_with(ext));
+            let auto_verify = arguments.get("auto_verify").and_then(|v| v.as_bool()).unwrap_or(is_code_file);
             let mut diff_val = serde_json::to_value(&diff).unwrap_or_default();
             diff_val["vfs_committed"] = serde_json::json!(true);
             diff_val["checkpoint_id"] = serde_json::json!(ckpt.id);
@@ -1369,9 +1390,11 @@ async fn execute_tool(
         }
         "patch_file" => {
             let path = tool_path_arg(&arguments, "patch_file")?;
-            let start = arguments.get("start_line").and_then(|v| v.as_u64()).ok_or("Missing start_line")? as usize;
-            let end = arguments.get("end_line").and_then(|v| v.as_u64()).ok_or("Missing end_line")? as usize;
-            let new_content = arguments.get("new_content").and_then(|c| c.as_str()).ok_or("Missing new_content")?;
+            let new_content = arguments
+                .get("new_content")
+                .or_else(|| arguments.get("replacement"))
+                .and_then(|c| c.as_str())
+                .ok_or("Missing new_content")?;
             let desc = arguments.get("description").and_then(|d| d.as_str()).unwrap_or("Agent patch");
 
             // Auto pre-write checkpoint in VFS
@@ -1382,6 +1405,21 @@ async fn execute_tool(
                 let ws = state.workspace.lock().map_err(|e| e.to_string())?;
                 ws.read_file(path)?.content
             };
+
+            // Support Claude Code / Cursor search-and-replace (`old_text`) OR 1-indexed line range
+            let (start, end) = if let Some(old_text) = arguments
+                .get("old_text")
+                .or_else(|| arguments.get("target"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                workspace::WorkspaceService::fuzzy_find_line_range(&original_text, old_text)?
+            } else {
+                let s = arguments.get("start_line").and_then(|v| v.as_u64()).ok_or("Missing start_line (or old_text)")? as usize;
+                let e = arguments.get("end_line").and_then(|v| v.as_u64()).ok_or("Missing end_line (or old_text)")? as usize;
+                (s.max(1), e.max(s.max(1)))
+            };
+
             let lines: Vec<&str> = original_text.lines().collect();
             let mut new_lines = Vec::new();
             if start > 1 && start <= lines.len() + 1 {
@@ -1421,7 +1459,10 @@ async fn execute_tool(
                 }
             }
 
-            let auto_verify = arguments.get("auto_verify").and_then(|v| v.as_bool()).unwrap_or(false);
+            let is_code_file = [".rs", ".ts", ".tsx", ".js", ".jsx", ".py"]
+                .iter()
+                .any(|ext| path.to_lowercase().ends_with(ext));
+            let auto_verify = arguments.get("auto_verify").and_then(|v| v.as_bool()).unwrap_or(is_code_file);
             let mut diff_val = serde_json::to_value(&diff).unwrap_or_default();
             diff_val["vfs_committed"] = serde_json::json!(true);
             diff_val["checkpoint_id"] = serde_json::json!(ckpt.id);
@@ -1536,6 +1577,11 @@ async fn execute_tool(
         "run_command" => {
             let cmd = arguments.get("command").and_then(|c| c.as_str()).ok_or("Missing command")?;
             let timeout = arguments.get("timeout_seconds").and_then(|t| t.as_u64()).unwrap_or(60);
+            let call_id = arguments
+                .get("call_id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
             let cwd = {
                 let ws = state.workspace.lock().map_err(|e| e.to_string())?;
@@ -1562,9 +1608,63 @@ async fn execute_tool(
                 }
             };
 
-            match engine.execute_sandboxed_command(cmd, Some(std::path::Path::new(&cwd)), timeout).await {
-                Ok(res) => Ok(serde_json::to_value(res).unwrap_or_default()),
+            let cancel_tok = CancellationToken::new();
+            let op_key = format!("bash:{}", call_id);
+            if let Ok(mut ops) = state.active_ops.lock() {
+                ops.insert(op_key.clone(), cancel_tok.clone());
+            }
+
+            let app_stream = app.clone();
+            let cid_stream = call_id.clone();
+            let cmd_stream = cmd.to_string();
+            let on_chunk: std::sync::Arc<dyn Fn(&str, &str) + Send + Sync> =
+                std::sync::Arc::new(move |stream_name: &str, chunk: &str| {
+                    let _ = app_stream.emit("agent-bash-chunk", serde_json::json!({
+                        "call_id": cid_stream,
+                        "command": cmd_stream,
+                        "stream": stream_name,
+                        "chunk": chunk,
+                        "done": false
+                    }));
+                });
+
+            let exec_res = engine
+                .execute_sandboxed_command_streaming(
+                    cmd,
+                    Some(std::path::Path::new(&cwd)),
+                    timeout,
+                    Some(cancel_tok),
+                    Some(on_chunk),
+                )
+                .await;
+
+            if let Ok(mut ops) = state.active_ops.lock() {
+                ops.remove(&op_key);
+            }
+
+            match exec_res {
+                Ok(res) => {
+                    let _ = app.emit("agent-bash-chunk", serde_json::json!({
+                        "call_id": call_id,
+                        "command": cmd,
+                        "done": true,
+                        "exit_code": res.exit_code,
+                        "duration_ms": res.duration_ms,
+                        "success": res.success
+                    }));
+                    Ok(serde_json::to_value(res).unwrap_or_default())
+                }
                 Err(err_msg) => {
+                    let _ = app.emit("agent-bash-chunk", serde_json::json!({
+                        "call_id": call_id,
+                        "command": cmd,
+                        "stream": "stderr",
+                        "chunk": format!("[SANDBOX VIOLATION] {}\n", err_msg),
+                        "done": true,
+                        "exit_code": -1,
+                        "duration_ms": 0,
+                        "success": false
+                    }));
                     Ok(serde_json::json!({
                         "command": cmd,
                         "exit_code": -1,
@@ -3481,6 +3581,7 @@ pub fn run() {
             agent_dispatch_turn,
             cancel_agent_operation,
             execute_tool,
+            kill_bash_command,
             save_memory_entry,
             list_memories,
             delete_memory,

@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Instant;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::Mutex as TokioMutex;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct IsolatedCommandResult {
@@ -129,6 +130,20 @@ impl IsolationEngine {
         cwd_override: Option<&Path>,
         timeout_secs: u64,
     ) -> Result<IsolatedCommandResult, String> {
+        self.execute_sandboxed_command_streaming(command_str, cwd_override, timeout_secs, None, None)
+            .await
+    }
+
+    /// Streaming variant using `tokio::io::BufReader` on child `stdout` and `stderr` pipes,
+    /// invoking `on_chunk(stream_name, line)` in real time and supporting Job Object cancellation.
+    pub async fn execute_sandboxed_command_streaming(
+        &self,
+        command_str: &str,
+        cwd_override: Option<&Path>,
+        timeout_secs: u64,
+        cancel_token: Option<CancellationToken>,
+        on_chunk: Option<Arc<dyn Fn(&str, &str) + Send + Sync>>,
+    ) -> Result<IsolatedCommandResult, String> {
         // Enforce basic policy classification first
         let classification = crate::policy::CommandClassifier::classify(command_str);
         if let crate::policy::CommandClassification::Prohibited(reason) = classification {
@@ -203,75 +218,118 @@ impl IsolationEngine {
         let timeout_duration = std::time::Duration::from_secs(timeout_secs);
 
         let execution = async {
-            let mut out_str = String::new();
-            let mut err_str = String::new();
+            let cb_out = on_chunk.clone();
+            let cb_err = on_chunk.clone();
 
-            let (out_res, err_res) = tokio::join!(
+            let (out_str, err_str) = tokio::join!(
                 async {
-                    if let Some(mut stream) = stdout {
-                        let mut buf = Vec::new();
-                        let _ = stream.read_to_end(&mut buf).await;
-                        Some(String::from_utf8_lossy(&buf).to_string())
-                    } else {
-                        None
+                    let mut acc = String::new();
+                    if let Some(stream) = stdout {
+                        let mut reader = BufReader::new(stream);
+                        let mut line = String::new();
+                        loop {
+                            line.clear();
+                            match reader.read_line(&mut line).await {
+                                Ok(0) | Err(_) => break,
+                                Ok(_) => {
+                                    if let Some(ref cb) = cb_out {
+                                        cb("stdout", &line);
+                                    }
+                                    acc.push_str(&line);
+                                }
+                            }
+                        }
                     }
+                    acc
                 },
                 async {
-                    if let Some(mut stream) = stderr {
-                        let mut buf = Vec::new();
-                        let _ = stream.read_to_end(&mut buf).await;
-                        Some(String::from_utf8_lossy(&buf).to_string())
-                    } else {
-                        None
+                    let mut acc = String::new();
+                    if let Some(stream) = stderr {
+                        let mut reader = BufReader::new(stream);
+                        let mut line = String::new();
+                        loop {
+                            line.clear();
+                            match reader.read_line(&mut line).await {
+                                Ok(0) | Err(_) => break,
+                                Ok(_) => {
+                                    if let Some(ref cb) = cb_err {
+                                        cb("stderr", &line);
+                                    }
+                                    acc.push_str(&line);
+                                }
+                            }
+                        }
                     }
+                    acc
                 }
             );
-
-            if let Some(o) = out_res {
-                out_str = o;
-            }
-            if let Some(e) = err_res {
-                err_str = e;
-            }
 
             let status = child.wait().await;
             (status, out_str, err_str)
         };
 
-        match tokio::time::timeout(timeout_duration, execution).await {
-            Ok((status_res, stdout_text, stderr_text)) => {
-                let duration_ms = start.elapsed().as_millis();
-                let exit_code = match status_res {
-                    Ok(s) => s.code(),
-                    Err(_) => None,
-                };
-                let success = exit_code == Some(0);
+        let cancel_fut = async {
+            if let Some(ref tok) = cancel_token {
+                tok.cancelled().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
 
+        tokio::select! {
+            _ = cancel_fut => {
+                let _ = job_sandbox.terminate();
+                let _ = child.kill().await;
+                let duration_ms = start.elapsed().as_millis();
                 Ok(IsolatedCommandResult {
                     command: command_str.to_string(),
-                    exit_code,
-                    stdout: stdout_text,
-                    stderr: stderr_text,
+                    exit_code: Some(-1),
+                    stdout: String::new(),
+                    stderr: "Process killed by user.".to_string(),
                     duration_ms,
                     timed_out: false,
-                    success,
-                    memory_capped: false,
-                })
-            }
-            Err(_) => {
-                let _ = job_sandbox.terminate();
-                let duration_ms = start.elapsed().as_millis();
-
-                Ok(IsolatedCommandResult {
-                    command: command_str.to_string(),
-                    exit_code: None,
-                    stdout: String::new(),
-                    stderr: format!("Sandboxed execution timed out after {} seconds.", timeout_secs),
-                    duration_ms,
-                    timed_out: true,
                     success: false,
                     memory_capped: false,
                 })
+            }
+            timed = tokio::time::timeout(timeout_duration, execution) => {
+                match timed {
+                    Ok((status_res, stdout_text, stderr_text)) => {
+                        let duration_ms = start.elapsed().as_millis();
+                        let exit_code = match status_res {
+                            Ok(s) => s.code(),
+                            Err(_) => None,
+                        };
+                        let success = exit_code == Some(0);
+
+                        Ok(IsolatedCommandResult {
+                            command: command_str.to_string(),
+                            exit_code,
+                            stdout: stdout_text,
+                            stderr: stderr_text,
+                            duration_ms,
+                            timed_out: false,
+                            success,
+                            memory_capped: false,
+                        })
+                    }
+                    Err(_) => {
+                        let _ = job_sandbox.terminate();
+                        let _ = child.kill().await;
+                        let duration_ms = start.elapsed().as_millis();
+
+                        Ok(IsolatedCommandResult {
+                            command: command_str.to_string(),
+                            exit_code: None,
+                            stdout: String::new(),
+                            stderr: format!("Sandboxed execution timed out after {} seconds.", timeout_secs),
+                            duration_ms,
+                            timed_out: true,
+                            success: false,
+                            memory_capped: false,
+                        })
+                    }
+                }
             }
         }
     }
@@ -296,6 +354,20 @@ mod tests {
         let res = engine.execute_sandboxed_command(cmd, Some(&temp_dir), 10).await.unwrap();
         assert!(res.success);
         assert!(res.stdout.contains("IsolationEngine Verified"));
+
+        let chunks = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let chunks_ref = Arc::clone(&chunks);
+        let cb: Arc<dyn Fn(&str, &str) + Send + Sync> = Arc::new(move |stream_name, line| {
+            if stream_name == "stdout" {
+                chunks_ref.lock().unwrap().push(line.to_string());
+            }
+        });
+        let stream_res = engine
+            .execute_sandboxed_command_streaming(cmd, Some(&temp_dir), 10, None, Some(cb))
+            .await
+            .unwrap();
+        assert!(stream_res.success);
+        assert!(!chunks.lock().unwrap().is_empty(), "Expected live stdout chunks");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

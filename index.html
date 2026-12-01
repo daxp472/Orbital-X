@@ -37,7 +37,7 @@
     <!-- Top Titlebar -->
     <header class="titlebar" id="app-titlebar" data-tauri-drag-region>
       <div class="titlebar-left" data-tauri-drag-region="false">
-        <div class="titlebar-logo" id="btn-about-orbital" title="Orbital X — v2.4.5 (Click for About)" data-tauri-drag-region="false">
+        <div class="titlebar-logo" id="btn-about-orbital" title="Orbital X — v2.4.9 (Click for About)" data-tauri-drag-region="false">
           <img src="/logo.png" alt="Orbital X" class="titlebar-logo-img" />
           <span class="titlebar-brand-name">Orbital X</span>
         </div>
@@ -923,7 +923,20 @@
             </div>
           </div>
 
-          <div class="composer-box">
+          <div id="composer-review-dock" class="ox-review-dock" style="display: none;">
+            <div class="ox-review-dock-left">
+              <span class="ox-diff-summary"><strong>0</strong> files changed <span class="ox-diff-add">+0</span> <span class="ox-diff-del">-0</span></span>
+              <select class="ox-diff-file-select" aria-label="Select changed file"></select>
+              <button type="button" class="ox-dock-btn" data-dock-act="prev" title="Previous changed file">↑</button>
+              <button type="button" class="ox-dock-btn" data-dock-act="next" title="Next changed file">↓</button>
+            </div>
+            <div class="ox-review-dock-right">
+              <button type="button" class="ox-dock-btn danger" data-dock-act="reject">Reject All</button>
+              <button type="button" class="ox-dock-btn primary" data-dock-act="accept">Accept All</button>
+            </div>
+          </div>
+
+          <div class="composer-box ox-composer-card">
             <!-- Composer Top Bar: Mode Switcher & Model / Speculative Controls -->
             <div class="composer-top-bar">
               <!-- Ask / Chat Segmented Mode Switcher -->
@@ -1005,7 +1018,7 @@
               </div>
             </div>
 
-            <textarea class="composer-textarea" id="agent-input" placeholder="Ask Orbital X to edit, test, or explain..." rows="2" aria-label="Agent chat input"></textarea>
+            <textarea class="composer-textarea" id="agent-input" placeholder="Ask Orbital X, @ to mention, / for commands..." rows="2" aria-label="Agent chat input"></textarea>
             <div class="composer-bottom-bar">
               <div class="composer-bottom-left" style="display: flex; align-items: center; gap: 4px; min-width: 0;">
                 <button class="icon-btn" id="btn-composer-attach" title="Attach context (file, selection, terminal, diff…)">
@@ -1081,7 +1094,11 @@
                     <polyline points="5 12 12 5 19 12"></polyline>
                   </svg>
                 </button>
-                <button class="btn btn-danger btn-sm" id="btn-agent-stop" style="display: none; height: 26px;">Stop</button>
+                <button class="send-circle-btn ox-stop-circle-btn" id="btn-agent-stop" title="Stop generation" style="display: none;">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                    <rect x="5" y="5" width="14" height="14" rx="2"></rect>
+                  </svg>
+                </button>
               </div>
             </div>
           </div>
@@ -2203,7 +2220,7 @@
           <img src="/logo.png" alt="Orbital X" style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 18px rgba(57, 197, 187, 0.5);" />
           <div>
             <div style="font-size: 17px; font-weight: 700;" id="welcome-modal-title">Orbital X</div>
-            <div style="font-size: 11px; color: var(--text-muted);">v2.4.8 · The AI-native IDE for everyone</div>
+            <div style="font-size: 11px; color: var(--text-muted);">v2.4.9 · The AI-native IDE for everyone</div>
           </div>
         </div>
 
@@ -2445,7 +2462,7 @@
             <button class="icon-btn" id="btn-close-mem-drawer" title="Close (Esc)" style="font-size: 15px;">✕</button>
           </div>
 
-          <form id="mem-edit-form" class="mem-drawer-form" onsubmit="return false;">
+          <form id="mem-edit-form" class="mem-drawer-form">
             <input type="hidden" id="mem-edit-id" value="" />
             
             <div class="mem-form-group">
@@ -2724,7 +2741,7 @@
           <div class="about-logo-halo"></div>
           <img src="/logo.png" alt="Orbital X Planet Logo" class="about-logo-img" />
           <h2 class="about-title">Orbital X</h2>
-          <div class="about-version-badge">Version 2.4.8 • Desktop Release</div>
+          <div class="about-version-badge">Version 2.4.9 • Desktop Release</div>
           <p class="about-tagline">High-Performance, Memory-Conscious AI Desktop Coding IDE</p>
         </div>
 

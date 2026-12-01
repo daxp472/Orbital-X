@@ -743,7 +743,7 @@ impl WorkspaceService {
             .enumerate()
             .skip(start)
             .take(end.saturating_sub(start))
-            .map(|(i, line)| format!("{}: {}", i + 1, line))
+            .map(|(i, line)| format!("{:>4} | {}", i + 1, line))
             .collect::<Vec<_>>()
             .join("\n");
 
@@ -754,6 +754,75 @@ impl WorkspaceService {
             "total_lines": total_lines,
             "content": numbered
         }))
+    }
+
+    /// Formats full or capped file text with `  42 | code` line numbers for agent reads.
+    pub fn format_numbered_lines(content: &str, max_lines: usize) -> String {
+        let total = content.lines().count();
+        let mut out: Vec<String> = content
+            .lines()
+            .take(max_lines)
+            .enumerate()
+            .map(|(i, l)| format!("{:>4} | {}", i + 1, l))
+            .collect();
+        if total > max_lines {
+            out.push(format!("... ({} more lines — use read_file_lines to inspect)", total - max_lines));
+        }
+        out.join("\n")
+    }
+
+    /// Finds a 1-indexed `(start_line, end_line)` range matching `old_text` using exact
+    /// line-block match first, then whitespace-trimmed fuzzy line-block matching.
+    pub fn fuzzy_find_line_range(content: &str, old_text: &str) -> Result<(usize, usize), String> {
+        let needle_lines: Vec<&str> = old_text.lines().collect();
+        if needle_lines.is_empty() {
+            return Err("old_text cannot be empty".into());
+        }
+        let hay_lines: Vec<&str> = content.lines().collect();
+        if needle_lines.len() > hay_lines.len() {
+            return Err("old_text has more lines than the target file".into());
+        }
+
+        // 1. Exact line-slice match
+        let mut exact_hits = Vec::new();
+        for i in 0..=hay_lines.len() - needle_lines.len() {
+            if hay_lines[i..i + needle_lines.len()] == needle_lines[..] {
+                exact_hits.push((i + 1, i + needle_lines.len()));
+            }
+        }
+        if exact_hits.len() == 1 {
+            return Ok(exact_hits[0]);
+        }
+        if exact_hits.len() > 1 {
+            return Err(format!(
+                "old_text matched {} locations (lines {:?}). Include 2-3 surrounding context lines to make it unique.",
+                exact_hits.len(), exact_hits
+            ));
+        }
+
+        // 2. Whitespace-trimmed fuzzy line match
+        let trimmed_needle: Vec<&str> = needle_lines.iter().map(|l| l.trim()).collect();
+        let mut fuzzy_hits = Vec::new();
+        for i in 0..=hay_lines.len() - trimmed_needle.len() {
+            let matches = hay_lines[i..i + trimmed_needle.len()]
+                .iter()
+                .zip(trimmed_needle.iter())
+                .all(|(h, n)| h.trim() == *n);
+            if matches {
+                fuzzy_hits.push((i + 1, i + trimmed_needle.len()));
+            }
+        }
+        if fuzzy_hits.len() == 1 {
+            return Ok(fuzzy_hits[0]);
+        }
+        if fuzzy_hits.len() > 1 {
+            return Err(format!(
+                "old_text fuzzily matched {} locations (lines {:?}). Include more surrounding lines.",
+                fuzzy_hits.len(), fuzzy_hits
+            ));
+        }
+
+        Err("old_text did not match any lines in the file. Call read_file_lines first to inspect exact lines.".into())
     }
 
     /// Apply a targeted patch: replace lines [start_line..end_line] with new_content.
@@ -1920,5 +1989,14 @@ mod tests {
 
         let _ = fs::remove_dir_all(&tmp_a);
         let _ = fs::remove_dir_all(&tmp_b);
+    }
+
+    #[test]
+    fn test_fuzzy_find_line_range_and_numbered_lines() {
+        let src = "fn main() {\n    let x = 1;\n    let y = 2;\n    println!(\"{}\", x + y);\n}\n";
+        let numbered = WorkspaceService::format_numbered_lines(src, 10);
+        assert!(numbered.contains("   2 |     let x = 1;"));
+        let (s, e) = WorkspaceService::fuzzy_find_line_range(src, "let x = 1;\nlet y = 2;").unwrap();
+        assert_eq!((s, e), (2, 3));
     }
 }
