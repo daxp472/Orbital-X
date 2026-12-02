@@ -1,0 +1,472 @@
+pub mod fs_tools;
+pub mod graph_tools;
+pub mod memory_tools;
+pub mod schemas;
+pub mod terminal_tools;
+pub mod vfs_tools;
+pub mod web_tools;
+
+pub use schemas::get_available_tool_schemas;
+
+use crate::diagnostics;
+use crate::isolation;
+use crate::policy::{AgentMode, PolicyEngine};
+use crate::semantic_graph;
+use crate::vfs;
+use crate::workspace::WorkspaceService;
+use std::collections::HashMap;
+use std::fmt;
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
+use tauri::{AppHandle, Emitter};
+use tokio_util::sync::CancellationToken;
+
+pub const MAX_IPC_OUTPUT_BYTES: usize = 256 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolCapability {
+    ReadOnly,
+    WriteFile,
+    ExecuteCommand,
+    NetworkRead,
+}
+
+#[derive(Debug, Clone)]
+pub enum ToolError {
+    UnknownTool(String),
+    InvalidArgs(String),
+    PolicyDenied(String),
+    PathBoundary(String),
+    ExecutionFailed(String),
+    Cancelled,
+}
+
+impl fmt::Display for ToolError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ToolError::UnknownTool(name) => write!(f, "Unrecognized tool: {}", name),
+            ToolError::InvalidArgs(msg) => write!(f, "{}", msg),
+            ToolError::PolicyDenied(reason) => write!(f, "Policy violation: {}", reason),
+            ToolError::PathBoundary(msg) => write!(f, "Path boundary error: {}", msg),
+            ToolError::ExecutionFailed(msg) => write!(f, "{}", msg),
+            ToolError::Cancelled => write!(f, "Tool execution cancelled"),
+        }
+    }
+}
+
+impl From<ToolError> for String {
+    fn from(err: ToolError) -> Self {
+        err.to_string()
+    }
+}
+
+impl From<String> for ToolError {
+    fn from(msg: String) -> Self {
+        ToolError::ExecutionFailed(msg)
+    }
+}
+
+impl From<&str> for ToolError {
+    fn from(msg: &str) -> Self {
+        ToolError::ExecutionFailed(msg.to_string())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolOutput {
+    pub value: serde_json::Value,
+}
+
+impl ToolOutput {
+    pub fn new(value: serde_json::Value) -> Self {
+        Self { value }
+    }
+
+    pub fn into_json(self) -> serde_json::Value {
+        self.value
+    }
+}
+
+impl From<serde_json::Value> for ToolOutput {
+    fn from(value: serde_json::Value) -> Self {
+        Self { value }
+    }
+}
+
+#[derive(Clone)]
+pub struct ToolContext {
+    pub app: AppHandle,
+    pub mode: AgentMode,
+    pub cancel_token: CancellationToken,
+    pub workspace: Arc<Mutex<WorkspaceService>>,
+    pub active_mode: Arc<RwLock<AgentMode>>,
+    pub active_ops: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    pub isolation_engine: Arc<RwLock<Option<isolation::IsolationEngine>>>,
+    pub semantic_graph: Arc<RwLock<Option<semantic_graph::SemanticGraphEngine>>>,
+    pub diagnostics_service: Arc<RwLock<Option<diagnostics::DiagnosticService>>>,
+    pub vfs: Arc<RwLock<Option<vfs::VfsEngine>>>,
+    pub agent_working_dir: Arc<RwLock<Option<PathBuf>>>,
+}
+
+impl ToolContext {
+    pub fn workspace_root(&self) -> Result<PathBuf, ToolError> {
+        let ws = self
+            .workspace
+            .lock()
+            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+        ws.get_root()
+            .ok_or_else(|| ToolError::ExecutionFailed("No workspace open".to_string()))
+    }
+
+    pub fn get_or_create_vfs_engine(&self) -> Result<vfs::VfsEngine, ToolError> {
+        if let Ok(guard) = self.vfs.read() {
+            if let Some(ref engine) = *guard {
+                return Ok(engine.clone());
+            }
+        }
+        let root = self
+            .workspace_root()
+            .map_err(|_| ToolError::ExecutionFailed("No workspace root is currently active".into()))?;
+        let engine = vfs::VfsEngine::new(root);
+        if let Ok(mut guard) = self.vfs.write() {
+            *guard = Some(engine.clone());
+        }
+        Ok(engine)
+    }
+
+    pub fn get_or_create_diag_service(&self) -> Result<diagnostics::DiagnosticService, ToolError> {
+        if let Ok(guard) = self.diagnostics_service.read() {
+            if let Some(ref svc) = *guard {
+                return Ok(svc.clone());
+            }
+        }
+        let root = self
+            .workspace_root()
+            .map_err(|_| ToolError::ExecutionFailed("No workspace root is currently active".into()))?;
+        let svc = diagnostics::DiagnosticService::new(root);
+        if let Ok(mut guard) = self.diagnostics_service.write() {
+            *guard = Some(svc.clone());
+        }
+        Ok(svc)
+    }
+
+    pub fn get_or_create_isolation_engine(&self, fallback_root: Option<PathBuf>) -> Result<isolation::IsolationEngine, ToolError> {
+        if let Ok(guard) = self.isolation_engine.read() {
+            if let Some(ref engine) = *guard {
+                return Ok(engine.clone());
+            }
+        }
+        let root = match fallback_root {
+            Some(r) => r,
+            None => self.workspace_root()?,
+        };
+        let engine = isolation::IsolationEngine::new(root).map_err(ToolError::ExecutionFailed)?;
+        if let Ok(mut guard) = self.isolation_engine.write() {
+            *guard = Some(engine.clone());
+        }
+        Ok(engine)
+    }
+
+    pub fn get_or_create_semantic_graph(&self) -> Result<semantic_graph::SemanticGraphEngine, ToolError> {
+        if let Ok(guard) = self.semantic_graph.read() {
+            if let Some(ref engine) = *guard {
+                return Ok(engine.clone());
+            }
+        }
+        let root = self.workspace_root()?;
+        let engine = semantic_graph::SemanticGraphEngine::new(root);
+        if let Ok(mut guard) = self.semantic_graph.write() {
+            *guard = Some(engine.clone());
+        }
+        Ok(engine)
+    }
+}
+
+pub fn tool_path_arg<'a>(arguments: &'a serde_json::Value, tool: &str) -> Result<&'a str, ToolError> {
+    for key in ["path", "file_path", "filePath"] {
+        if let Some(p) = arguments.get(key).and_then(|v| v.as_str()) {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() {
+                if let Some(idx) = trimmed.rfind('.') {
+                    let ext = &trimmed[idx + 1..];
+                    if ext.len() == 1
+                        && ext != "c"
+                        && ext != "h"
+                        && ext != "d"
+                        && ext != "r"
+                        && ext != "R"
+                        && ext != "C"
+                        && ext != "H"
+                    {
+                        let suggestion = if ext.eq_ignore_ascii_case("j") {
+                            "Did you mean '.js'?"
+                        } else {
+                            "Please provide full extension."
+                        };
+                        return Err(ToolError::InvalidArgs(format!(
+                            "{{\"error\":\"invalid_path\",\"tool\":\"{tool}\",\"message\":\"Truncated/hallucinated file extension '.{ext}' in path '{trimmed}'. {suggestion}\"}}"
+                        )));
+                    }
+                }
+                return Ok(trimmed);
+            }
+        }
+    }
+    let received = match arguments.as_object() {
+        Some(obj) if !obj.is_empty() => obj.keys().cloned().collect::<Vec<_>>().join(", "),
+        Some(_) => "(empty)".to_string(),
+        None => "(non-object arguments)".to_string(),
+    };
+    Err(ToolError::InvalidArgs(format!(
+        "{{\"error\":\"invalid_arguments\",\"tool\":\"{tool}\",\"message\":\"{tool} requires a non-empty 'path' string (workspace-relative, e.g. src/main.rs). Arguments received had keys: [{received}]. Re-issue the tool call as JSON with a proper 'path' field.\"}}"
+    )))
+}
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Object-safe async tool handler trait.
+///
+/// Future MCP and LSP tools implement this trait and register dynamically via
+/// `ToolRegistry::register` without touching `lib.rs`.
+pub trait ToolHandler: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn aliases(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn description(&self) -> &'static str {
+        ""
+    }
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({ "type": "object", "properties": {} })
+    }
+    fn required_capability(&self) -> ToolCapability;
+    fn execute<'a>(
+        &'a self,
+        ctx: &'a ToolContext,
+        args: serde_json::Value,
+    ) -> BoxFuture<'a, Result<ToolOutput, ToolError>>;
+}
+
+pub struct ToolRegistry {
+    handlers: RwLock<HashMap<String, Arc<dyn ToolHandler>>>,
+    dynamic_schemas: RwLock<Vec<serde_json::Value>>,
+}
+
+impl Default for ToolRegistry {
+    fn default() -> Self {
+        Self::with_builtin_handlers()
+    }
+}
+
+impl ToolRegistry {
+    pub fn new() -> Self {
+        Self {
+            handlers: RwLock::new(HashMap::new()),
+            dynamic_schemas: RwLock::new(Vec::new()),
+        }
+    }
+
+    pub fn with_builtin_handlers() -> Self {
+        let reg = Self::new();
+        vfs_tools::register(&reg);
+        fs_tools::register(&reg);
+        terminal_tools::register(&reg);
+        graph_tools::register(&reg);
+        memory_tools::register(&reg);
+        web_tools::register(&reg);
+        reg
+    }
+
+    /// Registers a built-in or runtime (MCP / LSP) tool handler.
+    pub fn register(&self, handler: Arc<dyn ToolHandler>) {
+        let primary = handler.name().to_string();
+        if let Ok(mut map) = self.handlers.write() {
+            map.insert(primary.clone(), handler.clone());
+            for alias in handler.aliases() {
+                map.insert((*alias).to_string(), handler.clone());
+            }
+        }
+        if !handler.description().is_empty() {
+            if let Ok(mut schemas) = self.dynamic_schemas.write() {
+                schemas.push(serde_json::json!({
+                    "type": "function",
+                    "function": {
+                        "name": primary,
+                        "description": handler.description(),
+                        "parameters": handler.input_schema()
+                    }
+                }));
+            }
+        }
+    }
+
+    pub fn list_schemas(&self) -> serde_json::Value {
+        let mut base = match get_available_tool_schemas() {
+            serde_json::Value::Array(arr) => arr,
+            _ => Vec::new(),
+        };
+        if let Ok(dyn_list) = self.dynamic_schemas.read() {
+            for item in dyn_list.iter() {
+                let name = item
+                    .get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(|n| n.as_str());
+                if let Some(n) = name {
+                    let already_present = base.iter().any(|b| {
+                        b.get("function")
+                            .and_then(|f| f.get("name"))
+                            .and_then(|x| x.as_str())
+                            == Some(n)
+                    });
+                    if !already_present {
+                        base.push(item.clone());
+                    }
+                }
+            }
+        }
+        serde_json::Value::Array(base)
+    }
+
+    /// Centralized 5-stage middleware pipeline:
+    /// 1. Lookup & Schema Validation
+    /// 2. Atomic Policy Snapshot
+    /// 3. Authorization & Path Boundary Gate
+    /// 4. Execution Telemetry & Cancellation
+    /// 5. Output Size Guard
+    pub async fn dispatch(
+        &self,
+        name: &str,
+        args: serde_json::Value,
+        mode_override: Option<AgentMode>,
+        ctx: &ToolContext,
+    ) -> Result<serde_json::Value, String> {
+        let started = Instant::now();
+
+        // 1. Lookup & Schema Validation
+        let handler = {
+            let map = self
+                .handlers
+                .read()
+                .map_err(|e| format!("ToolRegistry lock poisoned: {}", e))?;
+            map.get(name)
+                .cloned()
+                .ok_or_else(|| ToolError::UnknownTool(name.to_string()).to_string())?
+        };
+
+        if !args.is_object() && !args.is_null() {
+            return Err(ToolError::InvalidArgs(format!(
+                "Tool '{}' expects a JSON object for arguments.",
+                name
+            ))
+            .to_string());
+        }
+
+        // 2. Atomic Policy Snapshot
+        let effective_mode = match mode_override {
+            Some(m) => m,
+            None => ctx
+                .active_mode
+                .read()
+                .map(|g| *g)
+                .unwrap_or(ctx.mode),
+        };
+
+        // 3. Authorization & Path Boundary Gate
+        let target = args
+            .get("path")
+            .or_else(|| args.get("file_path"))
+            .or_else(|| args.get("filePath"))
+            .or_else(|| args.get("command"))
+            .or_else(|| args.get("query"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+
+        if target.contains('\0') {
+            return Err(ToolError::PathBoundary("NUL byte in target path".into()).to_string());
+        }
+
+        // Path traversal check for file-oriented paths (skip shell commands/search queries)
+        if let Some(raw_path) = args
+            .get("path")
+            .or_else(|| args.get("file_path"))
+            .or_else(|| args.get("filePath"))
+            .and_then(|v| v.as_str())
+        {
+            if raw_path.split(['/', '\\']).any(|seg| seg == "..") {
+                return Err(ToolError::PathBoundary(format!(
+                    "Parent directory traversal ('..') is not permitted in path '{}'",
+                    raw_path
+                ))
+                .to_string());
+            }
+        }
+
+        let decision = PolicyEngine::evaluate(effective_mode, name, target, false);
+        if !decision.allowed {
+            return Err(ToolError::PolicyDenied(decision.reason).to_string());
+        }
+
+        // 4. Execution Telemetry & Cancellation
+        if ctx.cancel_token.is_cancelled() {
+            return Err(ToolError::Cancelled.to_string());
+        }
+
+        let mut scoped_ctx = ctx.clone();
+        scoped_ctx.mode = effective_mode;
+
+        let exec_result = handler.execute(&scoped_ctx, args).await;
+        let duration_ms = started.elapsed().as_millis() as u64;
+
+        let status_label = if exec_result.is_ok() { "ok" } else { "error" };
+        let _ = ctx.app.emit(
+            "agent-tool-audit",
+            serde_json::json!({
+                "tool": name,
+                "mode": format!("{:?}", effective_mode),
+                "capability": format!("{:?}", handler.required_capability()),
+                "status": status_label,
+                "duration_ms": duration_ms,
+            }),
+        );
+
+        // 5. Output Size Guard
+        match exec_result {
+            Ok(out) => Ok(guard_output_size(out.into_json())),
+            Err(err) => Err(err.to_string()),
+        }
+    }
+}
+
+fn guard_output_size(mut val: serde_json::Value) -> serde_json::Value {
+    fn clamp_value(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::String(s) => {
+                if s.len() > MAX_IPC_OUTPUT_BYTES {
+                    let mut end = MAX_IPC_OUTPUT_BYTES;
+                    while !s.is_char_boundary(end) && end > 0 {
+                        end -= 1;
+                    }
+                    let omitted = s.len() - end;
+                    s.truncate(end);
+                    s.push_str(&format!("\n\n… [truncated {} bytes for IPC safety]", omitted));
+                }
+            }
+            serde_json::Value::Array(arr) => {
+                for item in arr.iter_mut() {
+                    clamp_value(item);
+                }
+            }
+            serde_json::Value::Object(map) => {
+                for (_, item) in map.iter_mut() {
+                    clamp_value(item);
+                }
+            }
+            _ => {}
+        }
+    }
+    clamp_value(&mut val);
+    val
+}

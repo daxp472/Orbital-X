@@ -5847,3 +5847,261 @@ body.density-compact .agent-composer {
   color: #ffffff !important;
   border-color: var(--accent-red) !important;
 }
+
+/* ==========================================================================
+   File Explorer, Interactive Breadcrumbs & Live UI Scaling
+   ========================================================================== */
+
+/* Proportional UI Font & Explorer Row Scaling */
+.tree-node {
+  height: var(--explorer-row-height, 25px);
+  min-height: var(--explorer-row-height, 25px);
+  font-size: calc(var(--ui-font-size, 13px) * 0.92);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-right: 8px;
+}
+
+.tree-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.tree-icon svg {
+  width: calc(var(--ui-font-size, 13px) * 1.08);
+  height: calc(var(--ui-font-size, 13px) * 1.08);
+}
+
+.tree-label {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Crisp vertical tree indentation guide lines */
+.tree-subtree {
+  position: relative;
+}
+
+.tree-subtree::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--tree-guide-left, 14px);
+  width: 1px;
+  background: var(--border-subtle);
+  pointer-events: none;
+  opacity: 0.7;
+}
+
+/* Git status & diagnostic badges on Explorer rows */
+.tree-node-badges {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding-left: 6px;
+}
+
+.tree-git-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tree-git-badge.git-m { color: var(--accent-orange, #f59e0b); }
+.tree-git-badge.git-u,
+.tree-git-badge.git-a { color: var(--accent-green, #10b981); }
+.tree-git-badge.git-d { color: var(--accent-red, #ef4444); }
+
+.tree-git-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-orange, #f59e0b);
+  opacity: 0.85;
+}
+
+.tree-diag-badge {
+  font-size: 10px;
+  color: var(--accent-red, #ef4444);
+  line-height: 1;
+}
+
+.tree-node.has-git-m .tree-label { color: var(--accent-orange, #f59e0b); }
+.tree-node.has-git-u .tree-label,
+.tree-node.has-git-a .tree-label { color: var(--accent-green, #10b981); }
+.tree-node.has-git-d .tree-label { color: var(--accent-red, #ef4444); text-decoration: line-through; opacity: 0.75; }
+
+/* Inline New File / Folder / Rename Input Row */
+.tree-inline-input {
+  flex: 1;
+  min-width: 0;
+  height: calc(var(--explorer-row-height, 25px) - 5px);
+  padding: 1px 6px;
+  font-family: var(--font-sans);
+  font-size: calc(var(--ui-font-size, 13px) * 0.92);
+  color: var(--text-primary);
+  background: var(--bg-app);
+  border: 1px solid var(--accent-primary, var(--accent-cyan));
+  border-radius: var(--radius-xs, 4px);
+  outline: none;
+}
+
+/* Explorer Filter Bar */
+.explorer-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.explorer-filter-input {
+  flex: 1;
+  font-size: calc(var(--ui-font-size, 13px) * 0.88) !important;
+  padding: 3px 8px !important;
+  height: 24px;
+}
+
+.explorer-filter-clear {
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  border-radius: var(--radius-xs, 4px);
+  width: 22px;
+  height: 22px;
+  font-size: 10px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.explorer-filter-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+#btn-filter-files.active {
+  color: var(--accent-primary, var(--accent-cyan));
+  background: var(--bg-hover);
+}
+
+/* Interactive Breadcrumb Dropdown */
+.orbital-breadcrumb-dropdown {
+  position: fixed;
+  z-index: 9500;
+  min-width: 190px;
+  max-width: 280px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--bg-card, var(--bg-surface));
+  backdrop-filter: var(--glass-blur-md);
+  border: 1px solid var(--border-color, var(--border-subtle));
+  border-radius: var(--radius-md, 8px);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.breadcrumb-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: calc(var(--ui-font-size, 13px) * 0.9);
+  text-align: left;
+  cursor: pointer;
+}
+
+.breadcrumb-dropdown-item:hover,
+.breadcrumb-dropdown-item.active {
+  background: var(--bg-hover);
+}
+
+.breadcrumb-dropdown-item.active {
+  color: var(--accent-primary, var(--accent-cyan));
+  font-weight: 600;
+}
+
+.bc-dd-icon {
+  font-size: 11px;
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+.bc-dd-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bc-dd-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.breadcrumb-seg {
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: var(--radius-2xs, 3px);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.breadcrumb-seg:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.breadcrumb-symbol-seg {
+  color: var(--accent-primary, var(--accent-cyan));
+  font-family: var(--font-mono);
+  font-size: calc(var(--ui-font-size, 13px) * 0.86);
+}
+
+/* Global Proportional UI Font Scaling */
+body,
+.titlebar,
+.menu-item,
+.sidebar-header,
+.tab,
+.editor-breadcrumb,
+.statusbar,
+.modal-title,
+.outline-item,
+.timeline-item {
+  font-family: var(--font-sans);
+}
+
+.tab,
+.editor-breadcrumb,
+.sidebar-header,
+.menu-item {
+  font-size: calc(var(--ui-font-size, 13px) * 0.92);
+}
+
+.statusbar {
+  font-size: calc(var(--ui-font-size, 13px) * 0.85);
+}
+
+.outline-item,
+.timeline-item {
+  font-size: calc(var(--ui-font-size, 13px) * 0.9);
+  min-height: var(--explorer-row-height, 25px);
+}

@@ -224,6 +224,71 @@ export async function loadWorkspace(rootPath, cachedMeta = null) {
   }
 }
 
+let gitStatusMap = new Map(); // relPath -> 'M' | 'U' | 'D' | 'A'
+let gitDirBubbles = new Set(); // relDirPath with modified/untracked/deleted descendants
+let diagErrorPaths = new Set(); // relPath with Monaco error markers
+let isFilterBarOpen = false;
+
+function normalizeRelPath(p) {
+  return String(p || '').replace(/\\/g, '/').replace(/^\/+/, '');
+}
+
+async function refreshGitAndDiagMaps() {
+  const nextStatus = new Map();
+  const nextBubbles = new Set();
+  try {
+    const raw = await invoke('get_git_status');
+    const lines = Array.isArray(raw) ? raw : String(raw || '').split(/\r?\n/);
+    for (const line of lines) {
+      if (!line || line.length < 3) continue;
+      let code = '';
+      let filePath = '';
+      if (typeof line === 'object') {
+        code = String(line.status || line.code || 'M').trim();
+        filePath = normalizeRelPath(line.path || line.file || '');
+      } else {
+        const xy = line.slice(0, 2);
+        filePath = normalizeRelPath(line.slice(3).trim().replace(/^"(.*)"$/, '$1').split(' -> ').pop());
+        if (xy.includes('?')) code = 'U';
+        else if (xy.includes('D')) code = 'D';
+        else if (xy.includes('A')) code = 'A';
+        else code = 'M';
+      }
+      if (!filePath) continue;
+      nextStatus.set(filePath, code);
+      const parts = filePath.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        nextBubbles.add(parts.slice(0, i).join('/'));
+      }
+    }
+  } catch (_) {}
+
+  const nextDiags = new Set();
+  try {
+    if (typeof monaco !== 'undefined' && monaco?.editor?.getModelMarkers) {
+      const markers = monaco.editor.getModelMarkers({});
+      const root = normalizeRelPath(state.workspace.rootPath || '').toLowerCase();
+      for (const m of markers) {
+        if (m.severity >= 8 && m.resource) {
+          let p = normalizeRelPath(m.resource.path || '');
+          if (root && p.toLowerCase().startsWith(root + '/')) {
+            p = p.slice(root.length + 1);
+          }
+          if (p) {
+            nextDiags.add(p);
+            const parts = p.split('/');
+            for (let i = 1; i < parts.length; i++) nextDiags.add(parts.slice(0, i).join('/'));
+          }
+        }
+      }
+    }
+  } catch (_) {}
+
+  gitStatusMap = nextStatus;
+  gitDirBubbles = nextBubbles;
+  diagErrorPaths = nextDiags;
+}
+
 export async function refreshFileTree() {
   const container = document.getElementById('file-tree-container');
   if (!container || !state.workspace.rootPath) return;
@@ -234,9 +299,13 @@ export async function refreshFileTree() {
   const selectedPath = selectedNode ? (selectedNode.dataset.path || null) : null;
 
   try {
-    const tree = await invoke('get_file_tree', { max_depth: 4 });
+    const [tree] = await Promise.all([
+      invoke('get_file_tree', { max_depth: 4 }),
+      refreshGitAndDiagMaps(),
+    ]);
     state.workspace.files = tree;
     renderTree(tree, container, { selectedPath, savedScrollTop });
+    if (treeFilter) applyTreeFilter();
   } catch (e) {
     container.innerHTML = `<div style="padding: 12px; color: var(--accent-red); font-size: 12px;">Error loading tree: ${e}</div>`;
   }
@@ -330,13 +399,46 @@ function buildNodeElement(node, parentElem, indentLevel) {
   label.style.whiteSpace = 'nowrap';
   nodeRow.appendChild(label);
 
+  // Git status & diagnostic badges (right-aligned)
+  const relKey = normalizeRelPath(node.path);
+  const gitCode = gitStatusMap.get(relKey);
+  const hasDirBubble = node.is_directory && gitDirBubbles.has(relKey);
+  const hasDiag = diagErrorPaths.has(relKey);
+
+  if (gitCode || hasDirBubble || hasDiag) {
+    const badges = document.createElement('span');
+    badges.className = 'tree-node-badges';
+    if (hasDiag) {
+      const diagEl = document.createElement('span');
+      diagEl.className = 'tree-diag-badge';
+      diagEl.title = 'Contains diagnostic errors';
+      diagEl.textContent = '⚠';
+      badges.appendChild(diagEl);
+    }
+    if (gitCode) {
+      const gitEl = document.createElement('span');
+      gitEl.className = `tree-git-badge git-${gitCode.toLowerCase()}`;
+      gitEl.title = gitCode === 'U' ? 'Untracked' : gitCode === 'D' ? 'Deleted' : gitCode === 'A' ? 'Added' : 'Modified';
+      gitEl.textContent = gitCode;
+      badges.appendChild(gitEl);
+      nodeRow.classList.add(`has-git-${gitCode.toLowerCase()}`);
+    } else if (hasDirBubble) {
+      const dotEl = document.createElement('span');
+      dotEl.className = 'tree-git-dot';
+      dotEl.title = 'Contains modified or untracked files';
+      badges.appendChild(dotEl);
+    }
+    nodeRow.appendChild(badges);
+  }
+
   parentElem.appendChild(nodeRow);
 
-  // Subtree container for directories
+  // Subtree container for directories (with indentation guide CSS variable)
   let childContainer = null;
   if (node.is_directory && node.children && node.children.length > 0) {
     childContainer = document.createElement('div');
     childContainer.className = 'tree-subtree';
+    childContainer.style.setProperty('--tree-guide-left', `${indentLevel * 14 + 14}px`);
     childContainer.style.display = isExpanded ? 'block' : 'none';
     node.children.forEach(c => buildNodeElement(c, childContainer, indentLevel + 1));
     parentElem.appendChild(childContainer);
@@ -415,47 +517,37 @@ function buildNodeElement(node, parentElem, indentLevel) {
 }
 
 export function initFileTreeHeaderActions() {
-  // 1. New File Action
+  const getTargetDirForCreate = () => {
+    const sel = document.querySelector('#file-tree-container .tree-node.selected');
+    if (!sel) return '';
+    const p = sel.dataset.path || '';
+    if (sel.dataset.isDir === 'true') return p;
+    const parts = p.split('/');
+    parts.pop();
+    return parts.join('/');
+  };
+
+  // 1. New File Action (inline tree input)
   document.getElementById('btn-new-file')?.addEventListener('click', async () => {
     if (!state.workspace.rootPath) {
       await showAlertDialog("Workspace Required", "Please open a workspace folder first to create files.");
       return;
     }
-    const relPath = await showInputDialog("New File", "e.g. script.js or src/module.py");
-    if (!relPath || !relPath.trim()) return;
-
-    try {
-      const diff = await invoke('save_file', {
-        path: relPath.trim(),
-        content: '',
-        description: 'Created via Explorer New File'
-      });
-      await refreshFileTree();
-      const fileData = await invoke('read_file', { path: relPath.trim() });
-      if (diff?.cursor_offset !== undefined && fileData.cursor_offset === undefined) {
-        fileData.cursor_offset = diff.cursor_offset;
-      }
-      openFileInTab(fileData);
-    } catch (e) {
-      await showAlertDialog("Failed to Create File", String(e));
-    }
+    beginInlineTreeInput({ mode: 'new-file', dirPath: getTargetDirForCreate() });
   });
 
-  // 2. New Folder Action
+  // 2. New Folder Action (inline tree input)
   document.getElementById('btn-new-folder')?.addEventListener('click', async () => {
     if (!state.workspace.rootPath) {
       await showAlertDialog("Workspace Required", "Please open a workspace folder first to create folders.");
       return;
     }
-    const folderPath = await showInputDialog("New Folder", "e.g. assets or components/ui");
-    if (!folderPath || !folderPath.trim()) return;
+    beginInlineTreeInput({ mode: 'new-folder', dirPath: getTargetDirForCreate() });
+  });
 
-    try {
-      await invoke('create_directory', { path: folderPath.trim() });
-      await refreshFileTree();
-    } catch (e) {
-      await showAlertDialog("Failed to Create Folder", String(e));
-    }
+  // 2b. Filter Files Toggle
+  document.getElementById('btn-filter-files')?.addEventListener('click', () => {
+    toggleExplorerFilter();
   });
 
   // 3. Refresh Action
@@ -467,7 +559,8 @@ export function initFileTreeHeaderActions() {
   document.getElementById('btn-collapse-folders')?.addEventListener('click', () => {
     const container = document.getElementById('file-tree-container');
     if (!container) return;
-    container.querySelectorAll('div > div[style*="display: block"]').forEach(el => el.style.display = 'none');
+    expandedDirectoryPaths.clear();
+    container.querySelectorAll('.tree-subtree').forEach(el => { el.style.display = 'none'; });
     container.querySelectorAll('.tree-arrow.expanded').forEach(el => el.classList.remove('expanded'));
   });
 }
@@ -703,6 +796,20 @@ function explorerHost() {
   return document.getElementById('view-explorer');
 }
 
+export function toggleExplorerFilter(forceState = null) {
+  isFilterBarOpen = forceState !== null ? !!forceState : !isFilterBarOpen;
+  if (!isFilterBarOpen) {
+    treeFilter = '';
+    applyTreeFilter();
+  }
+  renderExplorerTopSections();
+  const btn = document.getElementById('btn-filter-files');
+  if (btn) btn.classList.toggle('active', isFilterBarOpen);
+  if (isFilterBarOpen) {
+    document.getElementById('explorer-filter-input')?.focus();
+  }
+}
+
 /** Renders optional filter bar above tree when active (L2/L3/L1). */
 export function renderExplorerTopSections() {
   const host = explorerHost();
@@ -716,8 +823,8 @@ export function renderExplorerTopSections() {
     else host.appendChild(top);
   }
 
-  // Clean, uncluttered tree: keep top section hidden unless an active filter is engaged
-  if (!treeFilter) {
+  // Clean, uncluttered tree: keep top section hidden unless filter bar or active filter is engaged
+  if (!isFilterBarOpen && !treeFilter) {
     top.innerHTML = '';
     top.style.display = 'none';
     return;
@@ -726,17 +833,35 @@ export function renderExplorerTopSections() {
   top.style.display = 'block';
   top.innerHTML = '';
 
+  const wrap = document.createElement('div');
+  wrap.className = 'explorer-filter-bar';
+
   const filter = document.createElement('input');
+  filter.id = 'explorer-filter-input';
   filter.type = 'text';
-  filter.className = 'input-text';
-  filter.placeholder = 'Filter files…';
+  filter.className = 'input-text explorer-filter-input';
+  filter.placeholder = 'Filter files by name…';
   filter.value = treeFilter;
-  filter.style.cssText = 'width: calc(100% - 16px); margin: 4px 8px; font-size: 11px;';
   filter.addEventListener('input', () => {
     treeFilter = filter.value.trim().toLowerCase();
     applyTreeFilter();
   });
-  top.appendChild(filter);
+  filter.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      toggleExplorerFilter(false);
+    }
+  });
+
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'explorer-filter-clear';
+  clearBtn.title = 'Clear & close filter';
+  clearBtn.textContent = '✕';
+  clearBtn.addEventListener('click', () => toggleExplorerFilter(false));
+
+  wrap.append(filter, clearBtn);
+  top.appendChild(wrap);
 }
 
 function escapeHtmlAttr(s) {
@@ -754,9 +879,11 @@ function applyTreeFilter() {
     rows.forEach(r => {
       r.style.display = '';
       unhighlight(r);
-      // restore collapsed folders to their prior state (visual only)
+      const path = r.dataset.path;
       const next = r.nextElementSibling;
-      if (next && next.classList?.contains('tree-children')) next.style.display = 'none';
+      if (next && next.classList?.contains('tree-subtree')) {
+        next.style.display = expandedDirectoryPaths.has(path) ? 'block' : 'none';
+      }
     });
     return;
   }
@@ -765,22 +892,25 @@ function applyTreeFilter() {
     const isDir = r.dataset.isDir === 'true';
     const name = path.split('/').pop();
     if (isDir) {
-      // show folder if any descendant matches (recomputed after files pass)
       r.style.display = '';
     } else {
-      const match = name.includes(treeFilter);
+      const match = name.includes(treeFilter) || path.includes(treeFilter);
       r.style.display = match ? '' : 'none';
       if (match) highlightRow(r, treeFilter);
       else unhighlight(r);
     }
   });
-  // Second pass: show folders that have a visible descendant
+  // Second pass: show & expand folders that have a visible descendant
   rows.filter(r => r.dataset.isDir === 'true').forEach(r => {
     const prefix = (r.dataset.path || '').toLowerCase() + '/';
     const hasVisible = rows.some(x =>
       x.dataset.isDir !== 'true' && x.style.display !== 'none' &&
       (x.dataset.path || '').toLowerCase().startsWith(prefix));
     r.style.display = hasVisible ? '' : 'none';
+    const next = r.nextElementSibling;
+    if (next && next.classList?.contains('tree-subtree')) {
+      next.style.display = hasVisible ? 'block' : 'none';
+    }
   });
 }
 
@@ -844,38 +974,164 @@ function syncMultiSelectUI() {
 }
 
 // ---------------------------------------------------------------
-// L1: inline new file / folder creation
+// L1: inline new file / folder creation & F2 inline rename
 // ---------------------------------------------------------------
 
-export async function promptNewFile(dirPath) {
-  const name = await showInputDialog('New File', dirPath ? `filename (in ${dirPath}/)` : 'filename (workspace-relative)');
-  if (!name || !name.trim()) return;
-  const path = dirPath ? `${dirPath}/${name.trim()}` : name.trim();
-  try {
-    const diff = await invoke('save_file', { path, content: '', description: 'New file' });
-    showToast(`Created ${path}`, 'success', 2200);
-    refreshTreeAfterMutation();
-    const fileData = await invoke('read_file', { path });
-    if (diff?.cursor_offset !== undefined && fileData.cursor_offset === undefined) {
-      fileData.cursor_offset = diff.cursor_offset;
-    }
-    openFileInTab(fileData);
-  } catch (e) {
-    showToast(`Create failed: ${e}`, 'error', 3000);
+export function beginInlineTreeInput({ mode = 'new-file', dirPath = '', targetRow = null, initialName = '' } = {}) {
+  const container = document.getElementById('file-tree-container');
+  if (!container) return;
+  container.querySelector('.tree-inline-row')?.remove();
+
+  const isDir = mode === 'new-folder' || (mode === 'rename' && targetRow?.dataset.isDir === 'true');
+  let finished = false;
+
+  if (mode === 'rename' && targetRow) {
+    const labelEl = targetRow.querySelector('.tree-label');
+    const iconEl = targetRow.querySelector('.tree-icon');
+    const oldPath = targetRow.dataset.path || '';
+    const oldName = initialName || targetRow.dataset.name || oldPath.split('/').pop() || '';
+    if (!labelEl) return;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'tree-inline-input';
+    input.value = oldName;
+    labelEl.style.display = 'none';
+    targetRow.insertBefore(input, labelEl.nextSibling);
+
+    const dotIdx = !isDir ? oldName.lastIndexOf('.') : -1;
+    input.focus();
+    input.setSelectionRange(0, dotIdx > 0 ? dotIdx : oldName.length);
+
+    const cleanup = () => {
+      if (input.parentNode) input.remove();
+      labelEl.style.display = '';
+      if (iconEl) iconEl.innerHTML = getFileSvgIcon(oldName, isDir, expandedDirectoryPaths.has(oldPath));
+    };
+
+    const commit = async () => {
+      if (finished) return;
+      finished = true;
+      const nextName = input.value.trim();
+      if (!nextName || nextName === oldName) {
+        cleanup();
+        return;
+      }
+      const parent = oldPath.split('/').slice(0, -1).join('/');
+      const newPath = parent ? `${parent}/${nextName}` : nextName;
+      try {
+        await invoke('execute_tool', { name: 'rename_file', arguments: { from: oldPath, to: newPath }, mode: state.agentMode });
+        showToast(`Renamed to ${nextName}`, 'success', 1800);
+        await refreshFileTree();
+      } catch (e) {
+        cleanup();
+        showToast(`Rename failed: ${e}`, 'error', 3000);
+      }
+    };
+
+    input.addEventListener('input', () => {
+      if (iconEl) iconEl.innerHTML = getFileSvgIcon(input.value || oldName, isDir, false);
+    });
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') commit();
+      else if (e.key === 'Escape') { finished = true; cleanup(); }
+    });
+    input.addEventListener('blur', () => {
+      if (!finished) { finished = true; cleanup(); }
+    });
+    return;
   }
+
+  // New File / New Folder inline row
+  let mountParent = container.firstElementChild || container;
+  let indentLevel = 0;
+
+  if (dirPath) {
+    try {
+      const dirRow = container.querySelector(`.tree-node[data-path="${CSS.escape(dirPath)}"]`);
+      if (dirRow) {
+        expandedDirectoryPaths.add(dirPath);
+        dirRow.querySelector('.tree-arrow')?.classList.add('expanded');
+        let subtree = dirRow.nextElementSibling;
+        if (!subtree || !subtree.classList?.contains('tree-subtree')) {
+          subtree = document.createElement('div');
+          subtree.className = 'tree-subtree';
+          dirRow.after(subtree);
+        }
+        subtree.style.display = 'block';
+        mountParent = subtree;
+        const pad = parseInt(dirRow.style.paddingLeft || '8', 10);
+        indentLevel = Math.max(1, Math.round((pad - 8) / 14) + 1);
+      }
+    } catch (_) {}
+  }
+
+  const row = document.createElement('div');
+  row.className = 'tree-node tree-inline-row';
+  row.style.paddingLeft = `${indentLevel * 14 + 8}px`;
+
+  const arrow = document.createElement('span');
+  arrow.className = `tree-arrow ${isDir ? '' : 'leaf'}`;
+  const icon = document.createElement('span');
+  icon.className = 'tree-icon';
+  icon.innerHTML = getFileSvgIcon(isDir ? 'folder' : 'untitled.txt', isDir, false);
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'tree-inline-input';
+  input.placeholder = isDir ? 'Folder name…' : 'File name (e.g. app.js)…';
+
+  row.append(arrow, icon, input);
+  mountParent.prepend(row);
+  input.focus();
+
+  const commit = async () => {
+    if (finished) return;
+    finished = true;
+    const raw = input.value.trim().replace(/^[/\\]+/, '');
+    if (!raw) { row.remove(); return; }
+    const fullPath = dirPath ? `${dirPath}/${raw}` : raw;
+    try {
+      if (isDir) {
+        await invoke('create_directory', { path: fullPath });
+        showToast(`Created folder ${fullPath}`, 'success', 2000);
+        await refreshFileTree();
+      } else {
+        const diff = await invoke('save_file', { path: fullPath, content: '', description: 'Created via Explorer' });
+        showToast(`Created ${fullPath}`, 'success', 2000);
+        await refreshFileTree();
+        const fileData = await invoke('read_file', { path: fullPath });
+        if (diff?.cursor_offset !== undefined && fileData.cursor_offset === undefined) {
+          fileData.cursor_offset = diff.cursor_offset;
+        }
+        openFileInTab(fileData);
+      }
+    } catch (e) {
+      row.remove();
+      showToast(`Create failed: ${e}`, 'error', 3000);
+    }
+  };
+
+  input.addEventListener('input', () => {
+    icon.innerHTML = getFileSvgIcon(input.value || (isDir ? 'folder' : 'untitled.txt'), isDir, false);
+  });
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') commit();
+    else if (e.key === 'Escape') { finished = true; row.remove(); }
+  });
+  input.addEventListener('blur', () => {
+    if (!finished) { finished = true; row.remove(); }
+  });
+}
+
+export async function promptNewFile(dirPath) {
+  beginInlineTreeInput({ mode: 'new-file', dirPath: dirPath || '' });
 }
 
 export async function promptNewFolder(dirPath) {
-  const name = await showInputDialog('New Folder', dirPath ? `name (in ${dirPath}/)` : 'name (workspace-relative)');
-  if (!name || !name.trim()) return;
-  const path = dirPath ? `${dirPath}/${name.trim()}` : name.trim();
-  try {
-    await invoke('create_directory', { path });
-    showToast(`Created folder ${path}`, 'success', 2200);
-    refreshTreeAfterMutation();
-  } catch (e) {
-    showToast(`Create failed: ${e}`, 'error', 3000);
-  }
+  beginInlineTreeInput({ mode: 'new-folder', dirPath: dirPath || '' });
 }
 
 function refreshTreeAfterMutation() {
@@ -1007,16 +1263,7 @@ function wireExplorerKeyboardShortcuts() {
       const isDir = selectedRow.dataset.isDir === 'true';
       if (e.key === 'F2' && path) {
         e.preventDefault();
-        import('../services/dialogs.js').then(async ({ showInputDialog }) => {
-          const oldName = path.split('/').pop();
-          const newName = await showInputDialog('Rename', oldName);
-          if (newName && newName.trim() && newName.trim() !== oldName) {
-            const parent = path.split('/').slice(0, -1).join('/');
-            const newPath = parent ? parent + '/' + newName.trim() : newName.trim();
-            await invoke('execute_tool', { name: 'rename_file', arguments: { from: path, to: newPath }, mode: state.agentMode });
-            refreshFileTree();
-          }
-        });
+        beginInlineTreeInput({ mode: 'rename', targetRow: selectedRow });
       } else if (e.key === 'Delete' && path) {
         e.preventDefault();
         import('../services/dialogs.js').then(async ({ showConfirmDialog }) => {

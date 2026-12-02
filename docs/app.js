@@ -49,7 +49,7 @@ function initMobileNav() {
   });
 }
 
-// 1. Detect User OS & update main CTA with verified v2.4.9 release URLs
+// 1. Detect User OS & update main CTA with verified v2.5.0 release URLs
 function initOSDetection() {
   const ua = window.navigator.userAgent.toLowerCase();
   const ctaBtn = document.getElementById('hero-download-btn');
@@ -59,16 +59,16 @@ function initOSDetection() {
 
   if (ua.includes('win')) {
     ctaLabel.textContent = 'Download for Windows (x64)';
-    ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_2.4.9_x64-setup.exe';
+    ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/download/v2.5.0/Orbital.X_2.5.0_x64-setup.exe';
   } else if (ua.includes('mac')) {
     ctaLabel.textContent = 'Download for macOS (Apple Silicon & Intel)';
-    ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_2.4.9_aarch64.dmg';
+    ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/download/v2.5.0/Orbital.X_2.5.0_aarch64.dmg';
   } else if (ua.includes('linux')) {
     ctaLabel.textContent = 'Download for Linux (.AppImage)';
-    ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_2.4.9_amd64.AppImage';
+    ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/download/v2.5.0/Orbital.X_2.5.0_amd64.AppImage';
   } else {
-    ctaLabel.textContent = 'Download Orbital X (v2.4.9)';
-    ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/tag/v2.4.9';
+    ctaLabel.textContent = 'Download Orbital X (v2.5.0)';
+    ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/tag/v2.5.0';
   }
 }
 
@@ -395,16 +395,16 @@ async function initGitHubReleaseSync() {
       if (fallbackRes.ok) {
         const v = await fallbackRes.json();
         releaseData = {
-          tag_name: v.tag || 'v2.4.9',
-          published_at: v.release_date || '2026-12-01',
+          tag_name: v.tag || 'v2.5.0',
+          published_at: v.release_date || '2026-12-02',
           assets: [
-            { name: 'Orbital.X_2.4.9_x64-setup.exe', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_2.4.9_x64-setup.exe', size: 7500455 },
-            { name: 'Orbital-X-Portable.zip', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital-X-Portable.zip', size: 117366377 },
-            { name: 'orbital-x.exe', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/orbital-x.exe', size: 22767616 },
-            { name: 'Orbital.X_2.4.9_aarch64.dmg', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_2.4.9_aarch64.dmg', size: 9951370 },
-            { name: 'Orbital.X_aarch64.app.tar.gz', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_aarch64.app.tar.gz', size: 9289705 },
-            { name: 'Orbital.X_2.4.9_amd64.AppImage', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_2.4.9_amd64.AppImage', size: 90798584 },
-            { name: 'Orbital.X_2.4.9_amd64.deb', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.4.9/Orbital.X_2.4.9_amd64.deb', size: 11100166 }
+            { name: 'Orbital.X_2.5.0_x64-setup.exe', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.5.0/Orbital.X_2.5.0_x64-setup.exe', size: 7499233 },
+            { name: 'Orbital-X-Portable.zip', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.5.0/Orbital-X-Portable.zip', size: 117366377 },
+            { name: 'orbital-x.exe', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.5.0/orbital-x.exe', size: 22767616 },
+            { name: 'Orbital.X_2.5.0_aarch64.dmg', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.5.0/Orbital.X_2.5.0_aarch64.dmg', size: 9951370 },
+            { name: 'Orbital.X_aarch64.app.tar.gz', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.5.0/Orbital.X_aarch64.app.tar.gz', size: 9289705 },
+            { name: 'Orbital.X_2.5.0_amd64.AppImage', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.5.0/Orbital.X_2.5.0_amd64.AppImage', size: 90798584 },
+            { name: 'Orbital.X_2.5.0_amd64.deb', browser_download_url: 'https://github.com/daxp472/Orbital-X/releases/download/v2.5.0/Orbital.X_2.5.0_amd64.deb', size: 11100166 }
           ]
         };
       }
@@ -413,11 +413,11 @@ async function initGitHubReleaseSync() {
 
   if (!releaseData) return;
 
-  const tag = releaseData.tag_name || 'v2.4.9';
+  const tag = releaseData.tag_name || 'v2.5.0';
   const cleanTag = tag.replace(/^v/, '');
   const pubDate = releaseData.published_at
     ? new Date(releaseData.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-    : 'Dec 1, 2026';
+    : 'Dec 2, 2026';
 
   document.querySelectorAll('[data-gh-tag]').forEach(el => el.textContent = tag);
   document.querySelectorAll('[data-gh-ver]').forEach(el => el.textContent = cleanTag);

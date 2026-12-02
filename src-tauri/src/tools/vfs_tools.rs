@@ -1,0 +1,326 @@
+use super::{tool_path_arg, BoxFuture, ToolCapability, ToolContext, ToolError, ToolHandler, ToolOutput, ToolRegistry};
+use crate::policy::AgentMode;
+use crate::workspace::WorkspaceService;
+use std::path::Path;
+use std::sync::Arc;
+
+pub fn register(reg: &ToolRegistry) {
+    reg.register(Arc::new(VfsShadowWriteTool));
+    reg.register(Arc::new(VfsGetDiffsTool));
+    reg.register(Arc::new(VfsCheckpointTool));
+    reg.register(Arc::new(VfsRollbackTool));
+    reg.register(Arc::new(VfsCommitTool));
+    reg.register(Arc::new(WriteFileTool));
+    reg.register(Arc::new(PatchFileTool));
+    reg.register(Arc::new(DeleteFileTool));
+    reg.register(Arc::new(UndoAgentChangeTool));
+}
+
+struct VfsShadowWriteTool;
+impl ToolHandler for VfsShadowWriteTool {
+    fn name(&self) -> &'static str { "vfs_shadow_write" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::WriteFile }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let path_str = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            let engine = ctx.get_or_create_vfs_engine()?;
+            engine.write_file(Path::new(path_str), content).await?;
+            let diffs = engine.get_pending_diffs().await;
+            let file_diff = diffs.into_iter().find(|d| d.path == path_str);
+            Ok(ToolOutput::new(serde_json::json!({ "staged": true, "path": path_str, "diff": file_diff })))
+        })
+    }
+}
+
+struct VfsGetDiffsTool;
+impl ToolHandler for VfsGetDiffsTool {
+    fn name(&self) -> &'static str { "vfs_get_diffs" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::ReadOnly }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, _args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let engine = ctx.get_or_create_vfs_engine()?;
+            let diffs = engine.get_pending_diffs().await;
+            Ok(ToolOutput::new(serde_json::to_value(diffs).unwrap_or_default()))
+        })
+    }
+}
+
+struct VfsCheckpointTool;
+impl ToolHandler for VfsCheckpointTool {
+    fn name(&self) -> &'static str { "vfs_checkpoint" }
+    fn aliases(&self) -> &'static [&'static str] { &["vfs_create_checkpoint"] }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::WriteFile }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let desc = args.get("description").and_then(|v| v.as_str()).unwrap_or("Agent checkpoint");
+            let engine = ctx.get_or_create_vfs_engine()?;
+            let ckpt = engine.create_checkpoint(desc).await;
+            Ok(ToolOutput::new(serde_json::to_value(ckpt).unwrap_or_default()))
+        })
+    }
+}
+
+struct VfsRollbackTool;
+impl ToolHandler for VfsRollbackTool {
+    fn name(&self) -> &'static str { "vfs_rollback" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::WriteFile }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let engine = ctx.get_or_create_vfs_engine()?;
+            if let Some(ckpt_id) = args.get("checkpoint_id").and_then(|v| v.as_str()) {
+                engine.rollback_checkpoint(ckpt_id).await?;
+                Ok(ToolOutput::new(serde_json::json!({ "rolled_back": true, "checkpoint_id": ckpt_id })))
+            } else {
+                engine.rollback_all().await;
+                Ok(ToolOutput::new(serde_json::json!({ "rolled_back": true, "all_uncommitted": true })))
+            }
+        })
+    }
+}
+
+struct VfsCommitTool;
+impl ToolHandler for VfsCommitTool {
+    fn name(&self) -> &'static str { "vfs_commit" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::WriteFile }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, _args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let engine = ctx.get_or_create_vfs_engine()?;
+            let summary = engine.commit_transaction().await?;
+            Ok(ToolOutput::new(serde_json::to_value(summary).unwrap_or_default()))
+        })
+    }
+}
+
+struct WriteFileTool;
+impl ToolHandler for WriteFileTool {
+    fn name(&self) -> &'static str { "write_file" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::WriteFile }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let path = tool_path_arg(&args, "write_file")?;
+            let content = args.get("content").and_then(|c| c.as_str()).ok_or_else(|| {
+                ToolError::InvalidArgs("{\"error\":\"invalid_arguments\",\"tool\":\"write_file\",\"message\":\"write_file requires 'content' (the complete file body as a string) alongside 'path'.\"}".into())
+            })?;
+            let desc = args.get("description").and_then(|d| d.as_str()).unwrap_or("Agent edit");
+
+            let vfs_engine = ctx.get_or_create_vfs_engine()?;
+            let ckpt = vfs_engine.create_checkpoint(&format!("Pre-write checkpoint for {}", path)).await;
+
+            if ctx.mode == AgentMode::Dev {
+                vfs_engine.write_file(Path::new(path), content).await?;
+                let diffs = vfs_engine.get_pending_diffs().await;
+                let file_diff = diffs.into_iter().find(|d| d.path == path);
+                return Ok(ToolOutput::new(serde_json::json!({
+                    "staged_in_vfs": true,
+                    "path": path,
+                    "checkpoint_id": ckpt.id,
+                    "diff": file_diff,
+                    "message": format!("Changes staged in Virtual File System (checkpoint: {}). Monaco diff preview ready.", ckpt.id)
+                })));
+            }
+
+            vfs_engine.write_file(Path::new(path), content).await?;
+            let commit_summary = vfs_engine.commit_transaction().await?;
+
+            let diff = {
+                let mut ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+                ws.write_file(path, content, desc)?
+            };
+            if let Ok(guard) = ctx.semantic_graph.read() {
+                if let Some(ref engine) = *guard {
+                    engine.on_file_changed(path);
+                }
+            }
+
+            let is_code_file = [".rs", ".ts", ".tsx", ".js", ".jsx", ".py"]
+                .iter()
+                .any(|ext| path.to_lowercase().ends_with(ext));
+            let auto_verify = args.get("auto_verify").and_then(|v| v.as_bool()).unwrap_or(is_code_file);
+            let mut diff_val = serde_json::to_value(&diff).unwrap_or_default();
+            diff_val["vfs_committed"] = serde_json::json!(true);
+            diff_val["checkpoint_id"] = serde_json::json!(ckpt.id);
+            diff_val["commit_summary"] = serde_json::to_value(&commit_summary).unwrap_or_default();
+
+            if auto_verify {
+                if let Ok(svc) = ctx.get_or_create_diag_service() {
+                    if let Ok(healing) = svc.evaluate_and_heal(20).await {
+                        if let Some(prompt) = healing {
+                            diff_val["verification"] = serde_json::json!({
+                                "clean": false,
+                                "healing_required": true,
+                                "diagnostic": prompt.diagnostic_message,
+                                "line": prompt.line_number,
+                                "loop_detected": prompt.loop_detected,
+                                "strict_instructions": prompt.strict_instructions,
+                            });
+                        } else {
+                            diff_val["verification"] = serde_json::json!({ "clean": true });
+                        }
+                    }
+                }
+            }
+            Ok(ToolOutput::new(diff_val))
+        })
+    }
+}
+
+struct PatchFileTool;
+impl ToolHandler for PatchFileTool {
+    fn name(&self) -> &'static str { "patch_file" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::WriteFile }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let path = tool_path_arg(&args, "patch_file")?;
+            let new_content = args
+                .get("new_content")
+                .or_else(|| args.get("replacement"))
+                .and_then(|c| c.as_str())
+                .ok_or_else(|| ToolError::InvalidArgs("Missing new_content".into()))?;
+            let desc = args.get("description").and_then(|d| d.as_str()).unwrap_or("Agent patch");
+
+            let vfs_engine = ctx.get_or_create_vfs_engine()?;
+            let ckpt = vfs_engine.create_checkpoint(&format!("Pre-patch checkpoint for {}", path)).await;
+
+            let original_text = {
+                let ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+                ws.read_file(path)?.content
+            };
+
+            let (start, end) = if let Some(old_text) = args
+                .get("old_text")
+                .or_else(|| args.get("target"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                WorkspaceService::fuzzy_find_line_range(&original_text, old_text)?
+            } else {
+                let s = args.get("start_line").and_then(|v| v.as_u64()).ok_or_else(|| ToolError::InvalidArgs("Missing start_line (or old_text)".into()))? as usize;
+                let e = args.get("end_line").and_then(|v| v.as_u64()).ok_or_else(|| ToolError::InvalidArgs("Missing end_line (or old_text)".into()))? as usize;
+                (s.max(1), e.max(s.max(1)))
+            };
+
+            let lines: Vec<&str> = original_text.lines().collect();
+            let mut new_lines = Vec::new();
+            if start > 1 && start <= lines.len() + 1 {
+                new_lines.extend_from_slice(&lines[0..start - 1]);
+            }
+            if !new_content.is_empty() {
+                new_lines.push(new_content);
+            }
+            if end < lines.len() {
+                new_lines.extend_from_slice(&lines[end..]);
+            }
+            let patched_content = new_lines.join("\n");
+
+            if ctx.mode == AgentMode::Dev {
+                vfs_engine.write_file(Path::new(path), &patched_content).await?;
+                let diffs = vfs_engine.get_pending_diffs().await;
+                let file_diff = diffs.into_iter().find(|d| d.path == path);
+                return Ok(ToolOutput::new(serde_json::json!({
+                    "staged_in_vfs": true,
+                    "path": path,
+                    "checkpoint_id": ckpt.id,
+                    "diff": file_diff,
+                    "message": format!("Patch staged in Virtual File System (checkpoint: {}). Monaco diff preview ready.", ckpt.id)
+                })));
+            }
+
+            vfs_engine.write_file(Path::new(path), &patched_content).await?;
+            let commit_summary = vfs_engine.commit_transaction().await?;
+
+            let diff = {
+                let mut ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+                ws.patch_file(path, start, end, new_content, desc)?
+            };
+            if let Ok(guard) = ctx.semantic_graph.read() {
+                if let Some(ref engine) = *guard {
+                    engine.on_file_changed(path);
+                }
+            }
+
+            let is_code_file = [".rs", ".ts", ".tsx", ".js", ".jsx", ".py"]
+                .iter()
+                .any(|ext| path.to_lowercase().ends_with(ext));
+            let auto_verify = args.get("auto_verify").and_then(|v| v.as_bool()).unwrap_or(is_code_file);
+            let mut diff_val = serde_json::to_value(&diff).unwrap_or_default();
+            diff_val["vfs_committed"] = serde_json::json!(true);
+            diff_val["checkpoint_id"] = serde_json::json!(ckpt.id);
+            diff_val["commit_summary"] = serde_json::to_value(&commit_summary).unwrap_or_default();
+
+            if auto_verify {
+                if let Ok(svc) = ctx.get_or_create_diag_service() {
+                    if let Ok(healing) = svc.evaluate_and_heal(20).await {
+                        if let Some(prompt) = healing {
+                            diff_val["verification"] = serde_json::json!({
+                                "clean": false,
+                                "healing_required": true,
+                                "diagnostic": prompt.diagnostic_message,
+                                "line": prompt.line_number,
+                                "loop_detected": prompt.loop_detected,
+                                "strict_instructions": prompt.strict_instructions,
+                            });
+                        } else {
+                            diff_val["verification"] = serde_json::json!({ "clean": true });
+                        }
+                    }
+                }
+            }
+            Ok(ToolOutput::new(diff_val))
+        })
+    }
+}
+
+struct DeleteFileTool;
+impl ToolHandler for DeleteFileTool {
+    fn name(&self) -> &'static str { "delete_file" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::WriteFile }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let path = tool_path_arg(&args, "delete_file")?;
+            let vfs_engine = ctx.get_or_create_vfs_engine()?;
+            let ckpt = vfs_engine.create_checkpoint(&format!("Pre-delete checkpoint for {}", path)).await;
+
+            if ctx.mode == AgentMode::Dev {
+                vfs_engine.delete_file(Path::new(path)).await?;
+                let diffs = vfs_engine.get_pending_diffs().await;
+                let file_diff = diffs.into_iter().find(|d| d.path == path);
+                return Ok(ToolOutput::new(serde_json::json!({
+                    "staged_in_vfs": true,
+                    "path": path,
+                    "deleted": true,
+                    "checkpoint_id": ckpt.id,
+                    "diff": file_diff,
+                    "message": format!("File deletion staged in Virtual File System (checkpoint: {}). Monaco diff preview ready.", ckpt.id)
+                })));
+            }
+
+            vfs_engine.delete_file(Path::new(path)).await?;
+            let _ = vfs_engine.commit_transaction().await;
+
+            let msg = {
+                let mut ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+                ws.delete_file(path)?
+            };
+            if let Ok(guard) = ctx.semantic_graph.read() {
+                if let Some(ref engine) = *guard {
+                    engine.on_file_changed(path);
+                }
+            }
+            Ok(ToolOutput::new(serde_json::json!({ "success": true, "message": msg, "checkpoint_id": ckpt.id })))
+        })
+    }
+}
+
+struct UndoAgentChangeTool;
+impl ToolHandler for UndoAgentChangeTool {
+    fn name(&self) -> &'static str { "undo_agent_change" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::WriteFile }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, _args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let mut ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+            let msg = ws.undo_last_change()?;
+            Ok(ToolOutput::new(serde_json::json!({ "success": true, "message": msg })))
+        })
+    }
+}

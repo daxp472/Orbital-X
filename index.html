@@ -37,7 +37,7 @@
     <!-- Top Titlebar -->
     <header class="titlebar" id="app-titlebar" data-tauri-drag-region>
       <div class="titlebar-left" data-tauri-drag-region="false">
-        <div class="titlebar-logo" id="btn-about-orbital" title="Orbital X — v2.4.9 (Click for About)" data-tauri-drag-region="false">
+        <div class="titlebar-logo" id="btn-about-orbital" title="Orbital X — v2.5.0 (Click for About)" data-tauri-drag-region="false">
           <img src="/logo.png" alt="Orbital X" class="titlebar-logo-img" />
           <span class="titlebar-brand-name">Orbital X</span>
         </div>
@@ -323,15 +323,6 @@
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="23 4 23 10 17 10"></polyline>
                   <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-                </svg>
-              </button>
-              <!-- Collapse All Folders Button -->
-              <button class="icon-btn" id="btn-collapse-folders" title="Collapse Folders in Explorer">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <polyline points="4 14 10 14 10 20"></polyline>
-                  <polyline points="20 10 14 10 14 4"></polyline>
-                  <line x1="14" y1="10" x2="21" y2="3"></line>
-                  <line x1="3" y1="21" x2="10" y2="14"></line>
                 </svg>
               </button>
               <!-- Open in Windows File Explorer -->
@@ -1627,13 +1618,46 @@
                 <span>IDE Accent Glow Color</span>
                 <span id="cfg-accent-color-label" style="font-family: monospace; font-size: 11px; color: var(--accent-cyan);">Cyan (#00e5ff)</span>
               </label>
-              <div class="appearance-accent-swatches" id="cfg-accent-swatches" style="display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap;">
+              <div class="appearance-accent-swatches" id="cfg-accent-swatches" style="display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; align-items: center;">
                 <button type="button" class="accent-swatch-btn active" data-color="#00e5ff" data-name="Electric Cyan" style="--swatch-color: #00e5ff;" title="Electric Cyan"></button>
                 <button type="button" class="accent-swatch-btn" data-color="#10b981" data-name="Apple Emerald" style="--swatch-color: #10b981;" title="Apple Emerald"></button>
                 <button type="button" class="accent-swatch-btn" data-color="#a855f7" data-name="Cosmic Purple" style="--swatch-color: #a855f7;" title="Cosmic Purple"></button>
                 <button type="button" class="accent-swatch-btn" data-color="#f59e0b" data-name="Sunset Gold" style="--swatch-color: #f59e0b;" title="Sunset Gold"></button>
                 <button type="button" class="accent-swatch-btn" data-color="#f43f5e" data-name="Rose Pink" style="--swatch-color: #f43f5e;" title="Rose Pink"></button>
                 <button type="button" class="accent-swatch-btn" data-color="#3b82f6" data-name="Cobalt Blue" style="--swatch-color: #3b82f6;" title="Cobalt Blue"></button>
+                <div style="display: inline-flex; align-items: center; gap: 6px; margin-left: auto;">
+                  <input type="color" id="cfg-accent-custom-color" value="#00e5ff" title="Pick custom accent color" style="width: 26px; height: 26px; padding: 0; border: 1px solid var(--border-subtle); border-radius: 6px; background: transparent; cursor: pointer;" />
+                  <input type="text" class="input-text" id="cfg-accent-custom-hex" value="#00e5ff" maxlength="7" placeholder="#00e5ff" style="width: 78px; font-family: var(--font-mono); font-size: 11px; padding: 3px 6px;" title="Custom hex accent color" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Section A2: Interface (UI) Typography -->
+          <div class="settings-card" style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 14px;">
+            <div style="font-size: 13px; font-weight: 600; color: var(--text-primary); margin-bottom: 12px; display: flex; align-items: center; gap: 6px;">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
+              Interface Typography (Explorer, Tabs, Menus &amp; Chat)
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label">UI Font Family</label>
+                <select class="select-input" id="cfg-ui-font-family">
+                  <option value="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, sans-serif" selected>System / SF Pro / Inter (Default)</option>
+                  <option value="'Inter', 'Segoe UI', system-ui, sans-serif">Inter Clean</option>
+                  <option value="'Segoe UI', system-ui, sans-serif">Segoe UI (Windows Native)</option>
+                  <option value="'JetBrains Mono', 'Fira Code', monospace">JetBrains Mono (HUD Mode)</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                  <label class="form-label" style="margin-bottom: 0;">UI Font Size</label>
+                  <span id="cfg-ui-font-size-val" style="font-family: monospace; font-size: 11px; color: var(--accent-cyan);">13px</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                  <input type="range" id="cfg-ui-font-size-slider" min="11" max="18" step="1" value="13" style="flex: 1; accent-color: var(--accent-cyan);" />
+                  <input type="number" class="input-text" id="cfg-ui-font-size" value="13" min="11" max="18" style="width: 54px; text-align: center;" />
+                </div>
               </div>
             </div>
           </div>
@@ -1782,7 +1806,7 @@
               </div>
             </div>
 
-            <div class="settings-setting-row">
+            <div class="settings-setting-row" style="margin-bottom: 10px;">
               <div class="settings-setting-info">
                 <span class="settings-setting-label">Sticky Scroll Headers</span>
                 <span class="settings-setting-caption">Keep current class, function, or scope header pinned at top while scrolling.</span>
@@ -1794,6 +1818,52 @@
                 </label>
               </div>
             </div>
+
+            <div class="settings-setting-row" style="margin-bottom: 10px;">
+              <div class="settings-setting-info">
+                <span class="settings-setting-label">Bracket Pair Guides</span>
+                <span class="settings-setting-caption">Show vertical indent &amp; active bracket pair guide lines in editor.</span>
+              </div>
+              <div>
+                <label class="settings-toggle-switch">
+                  <input type="checkbox" id="cfg-bracket-guides" checked>
+                  <span class="settings-toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-setting-row" style="margin-bottom: 12px;">
+              <div class="settings-setting-info">
+                <span class="settings-setting-label">Smooth Scrolling</span>
+                <span class="settings-setting-caption">Animate editor wheel &amp; reveal scrolling smoothly.</span>
+              </div>
+              <div>
+                <label class="settings-toggle-switch">
+                  <input type="checkbox" id="cfg-smooth-scrolling" checked>
+                  <span class="settings-toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label">Line Numbers</label>
+                <select class="select-input" id="cfg-line-numbers">
+                  <option value="on" selected>On (Standard)</option>
+                  <option value="relative">Relative (Vim-style)</option>
+                  <option value="off">Off</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label">Render Whitespace</label>
+                <select class="select-input" id="cfg-render-whitespace">
+                  <option value="none">None</option>
+                  <option value="selection" selected>Selection</option>
+                  <option value="boundary">Boundary</option>
+                  <option value="all">All</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           <!-- Section E: Interface Styling & Blur -->
@@ -1803,24 +1873,40 @@
               Glassmorphism &amp; Layout Density
             </div>
 
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px;">
               <div class="form-group" style="margin-bottom: 0;">
                 <label class="form-label">Glassmorphic Blur</label>
                 <select class="select-input" id="cfg-glass-blur">
-                  <option value="frosted" selected>Frosted Glass (Apple macOS blur)</option>
+                  <option value="frosted" selected>Frosted Glass</option>
                   <option value="subtle">Subtle Translucency</option>
-                  <option value="none">Solid Opaque (Zero blur)</option>
+                  <option value="none">Solid Opaque</option>
                 </select>
               </div>
 
               <div class="form-group" style="margin-bottom: 0;">
                 <label class="form-label">UI Density</label>
                 <select class="select-input" id="cfg-ui-density">
-                  <option value="compact">Compact (Maximum code area)</option>
-                  <option value="comfortable" selected>Comfortable (Balanced spacing)</option>
+                  <option value="compact">Compact</option>
+                  <option value="comfortable" selected>Comfortable</option>
+                  <option value="spacious">Spacious</option>
+                </select>
+              </div>
+
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label">Corner Radius</label>
+                <select class="select-input" id="cfg-corner-radius">
+                  <option value="sharp">Sharp (2px)</option>
+                  <option value="default" selected>Default (6px)</option>
+                  <option value="rounded">Rounded (12px)</option>
                 </select>
               </div>
             </div>
+          </div>
+
+          <div style="display: flex; justify-content: flex-end; padding-top: 2px;">
+            <button type="button" class="btn btn-secondary" id="btn-reset-appearance" style="font-size: 12px; padding: 6px 14px;">
+              ↺ Reset Appearance to Defaults
+            </button>
           </div>
         </div>
 
@@ -2220,7 +2306,7 @@
           <img src="/logo.png" alt="Orbital X" style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 18px rgba(57, 197, 187, 0.5);" />
           <div>
             <div style="font-size: 17px; font-weight: 700;" id="welcome-modal-title">Orbital X</div>
-            <div style="font-size: 11px; color: var(--text-muted);">v2.4.9 · The AI-native IDE for everyone</div>
+            <div style="font-size: 11px; color: var(--text-muted);">v2.5.0 · The AI-native IDE for everyone</div>
           </div>
         </div>
 
@@ -2741,7 +2827,7 @@
           <div class="about-logo-halo"></div>
           <img src="/logo.png" alt="Orbital X Planet Logo" class="about-logo-img" />
           <h2 class="about-title">Orbital X</h2>
-          <div class="about-version-badge">Version 2.4.9 • Desktop Release</div>
+          <div class="about-version-badge">Version 2.5.0 • Desktop Release</div>
           <p class="about-tagline">High-Performance, Memory-Conscious AI Desktop Coding IDE</p>
         </div>
 

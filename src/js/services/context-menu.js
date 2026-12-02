@@ -290,6 +290,14 @@ export function handleTabContextMenu(tabEl, x, y) {
         action: () => m.closeOtherTabs?.(targetTab.id || targetTab.path)
       },
       {
+        label: 'Close Saved',
+        action: () => {
+          const panel = m.getActivePanel?.() || 'left';
+          const tabs = [...(m.getPanelTabs?.(panel) || [])];
+          tabs.filter(t => !t.isDirty && !t.isPinned).forEach(t => m.closeTab?.(t.id || t.path, panel));
+        }
+      },
+      {
         label: 'Close to the Right',
         action: () => m.closeTabsToRight?.(targetTab.id || targetTab.path)
       },
@@ -430,13 +438,8 @@ function handleTreeContextMenu(nodeEl, x, y) {
           icon: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>',
           shortcut: 'F2',
           action: async () => {
-            const { showInputDialog } = await import('./dialogs.js');
-            const newName = await showInputDialog('Rename File', filename);
-            if (newName && newName.trim() && newName.trim() !== filename) {
-              const newPath = parentDir ? parentDir + '/' + newName.trim() : newName.trim();
-              await invoke('execute_tool', { name: 'rename_file', arguments: { from: path, to: newPath }, mode: state.agentMode });
-              import('../components/file-tree.js').then(f => f.refreshFileTree());
-            }
+            const { beginInlineTreeInput } = await import('../components/file-tree.js');
+            beginInlineTreeInput({ mode: 'rename', targetRow: nodeEl });
           }
         },
         {
@@ -458,30 +461,16 @@ function handleTreeContextMenu(nodeEl, x, y) {
           label: 'New File...',
           icon: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>',
           action: async () => {
-            const { showInputDialog } = await import('./dialogs.js');
-            const name = await showInputDialog('New File', 'e.g. index.js');
-            if (name && name.trim()) {
-              const fullRel = parentDir ? parentDir + '/' + name.trim() : name.trim();
-              await invoke('save_file', { path: fullRel, content: '', description: 'Created from context menu' });
-              const f = await import('../components/file-tree.js');
-              await f.refreshFileTree();
-              const fileData = await invoke('read_file', { path: fullRel });
-              const { openFileInTab } = await import('../editor/monaco.js');
-              openFileInTab(fileData);
-            }
+            const { beginInlineTreeInput } = await import('../components/file-tree.js');
+            beginInlineTreeInput({ mode: 'new-file', dirPath: parentDir });
           }
         },
         {
           label: 'New Folder...',
           icon: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>',
           action: async () => {
-            const { showInputDialog } = await import('./dialogs.js');
-            const name = await showInputDialog('New Folder', 'e.g. components');
-            if (name && name.trim()) {
-              const fullRel = parentDir ? parentDir + '/' + name.trim() : name.trim();
-              await invoke('create_directory', { path: fullRel });
-              import('../components/file-tree.js').then(f => f.refreshFileTree());
-            }
+            const { beginInlineTreeInput } = await import('../components/file-tree.js');
+            beginInlineTreeInput({ mode: 'new-folder', dirPath: parentDir });
           }
         },
         { separator: true },
@@ -540,30 +529,16 @@ function handleTreeContextMenu(nodeEl, x, y) {
           label: 'New File...',
           icon: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>',
           action: async () => {
-            const { showInputDialog } = await import('./dialogs.js');
-            const name = await showInputDialog('New File', 'e.g. script.js');
-            if (name && name.trim()) {
-              const fullRel = path + '/' + name.trim();
-              await invoke('save_file', { path: fullRel, content: '', description: 'Created from context menu' });
-              const f = await import('../components/file-tree.js');
-              await f.refreshFileTree();
-              const fileData = await invoke('read_file', { path: fullRel });
-              const { openFileInTab } = await import('../editor/monaco.js');
-              openFileInTab(fileData);
-            }
+            const { beginInlineTreeInput } = await import('../components/file-tree.js');
+            beginInlineTreeInput({ mode: 'new-file', dirPath: path });
           }
         },
         {
           label: 'New Folder...',
           icon: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>',
           action: async () => {
-            const { showInputDialog } = await import('./dialogs.js');
-            const name = await showInputDialog('New Folder', 'e.g. subfolder');
-            if (name && name.trim()) {
-              const fullRel = path + '/' + name.trim();
-              await invoke('create_directory', { path: fullRel });
-              import('../components/file-tree.js').then(f => f.refreshFileTree());
-            }
+            const { beginInlineTreeInput } = await import('../components/file-tree.js');
+            beginInlineTreeInput({ mode: 'new-folder', dirPath: path });
           }
         },
         { separator: true },
@@ -592,13 +567,8 @@ function handleTreeContextMenu(nodeEl, x, y) {
           icon: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>',
           shortcut: 'F2',
           action: async () => {
-            const { showInputDialog } = await import('./dialogs.js');
-            const newName = await showInputDialog('Rename Folder', folderName);
-            if (newName && newName.trim() && newName.trim() !== folderName) {
-              const newPath = parentDir ? parentDir + '/' + newName.trim() : newName.trim();
-              await invoke('execute_tool', { name: 'rename_file', arguments: { from: path, to: newPath }, mode: state.agentMode });
-              import('../components/file-tree.js').then(f => f.refreshFileTree());
-            }
+            const { beginInlineTreeInput } = await import('../components/file-tree.js');
+            beginInlineTreeInput({ mode: 'rename', targetRow: nodeEl });
           }
         },
         {
@@ -669,29 +639,16 @@ function handleTreeContextMenu(nodeEl, x, y) {
         label: 'New File...',
         icon: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>',
         action: async () => {
-          const { showInputDialog } = await import('./dialogs.js');
-          const filename = await showInputDialog('New File', 'e.g. index.js or src/main.py');
-          if (filename && filename.trim()) {
-            const cleanPath = filename.trim();
-            await invoke('save_file', { path: cleanPath, content: '', description: 'Created via explorer' });
-            const f = await import('../components/file-tree.js');
-            await f.refreshFileTree();
-            const fileData = await invoke('read_file', { path: cleanPath });
-            const { openFileInTab } = await import('../editor/monaco.js');
-            openFileInTab(fileData);
-          }
+          const { beginInlineTreeInput } = await import('../components/file-tree.js');
+          beginInlineTreeInput({ mode: 'new-file', dirPath: '' });
         }
       },
       {
         label: 'New Folder...',
         icon: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>',
         action: async () => {
-          const { showInputDialog } = await import('./dialogs.js');
-          const foldername = await showInputDialog('New Folder', 'e.g. src or assets');
-          if (foldername && foldername.trim()) {
-            await invoke('create_directory', { path: foldername.trim() });
-            import('../components/file-tree.js').then(f => f.refreshFileTree());
-          }
+          const { beginInlineTreeInput } = await import('../components/file-tree.js');
+          beginInlineTreeInput({ mode: 'new-folder', dirPath: '' });
         }
       },
       { separator: true },

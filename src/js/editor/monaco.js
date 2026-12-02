@@ -145,6 +145,10 @@ const DEFAULT_EDITOR_SETTINGS = {
   cursorBlinking: 'smooth',
   cursorSmoothCaretAnimation: true,
   bracketPairColorization: true,
+  bracketGuides: true,
+  lineNumbers: 'on',
+  renderWhitespace: 'selection',
+  smoothScrolling: true,
   formatOnSave: false,
   largeFileBannerShown: false,
 };
@@ -186,6 +190,10 @@ export function applyEditorSettings() {
     cursorBlinking: s.cursorBlinking || 'smooth',
     cursorSmoothCaretAnimation: s.cursorSmoothCaretAnimation !== false ? 'on' : 'off',
     bracketPairColorization: { enabled: s.bracketPairColorization !== false },
+    guides: { bracketPairs: s.bracketGuides !== false, indentation: true },
+    lineNumbers: s.lineNumbers || 'on',
+    renderWhitespace: s.renderWhitespace || 'selection',
+    smoothScrolling: s.smoothScrolling !== false,
   };
 
   // G5: workspace settings (.orbital/settings.json) override globals for the
@@ -502,17 +510,26 @@ export function initMonaco(containerElement) {
     theme: initialMonacoTheme,
     fontSize: s.fontSize, fontFamily: s.fontFamily, fontLigatures: s.fontLigatures,
     lineHeight: s.lineHeight, letterSpacing: s.letterSpacing,
-    lineNumbers: 'on', roundedSelection: true, scrollBeyondLastLine: false, readOnly: false,
+    lineNumbers: s.lineNumbers || 'on', roundedSelection: true, scrollBeyondLastLine: false, readOnly: false,
     automaticLayout: true,
     minimap: { enabled: !!s.minimap, side: s.minimapSide, scale: Number(s.minimapScale) || 1, showSlider: s.minimapSlider },
     stickyScroll: { enabled: !!s.stickyScroll },
     tabSize: s.tabSize, insertSpaces: s.insertSpaces,
     wordWrap: s.wordWrap, wordWrapColumn: s.wordWrapColumn,
-    renderLineHighlight: 'all', cursorBlinking: 'smooth', cursorSmoothCaretAnimation: 'on',
-    smoothScrolling: true, bracketPairColorization: { enabled: true },
+    lineNumbers: s.lineNumbers || 'on',
+    renderWhitespace: s.renderWhitespace || 'selection',
+    smoothScrolling: s.smoothScrolling !== false,
+    bracketPairColorization: { enabled: s.bracketPairColorization !== false },
+    guides: { bracketPairs: s.bracketGuides !== false, indentation: true },
+    renderLineHighlight: 'all', cursorStyle: s.cursorStyle || 'line',
+    cursorBlinking: s.cursorBlinking || 'smooth',
+    cursorSmoothCaretAnimation: s.cursorSmoothCaretAnimation !== false ? 'on' : 'off',
+    smoothScrolling: s.smoothScrolling !== false,
+    renderWhitespace: s.renderWhitespace || 'selection',
+    bracketPairColorization: { enabled: s.bracketPairColorization !== false },
     inlineSuggest: { enabled: true, mode: 'always' },
     suggest: { preview: true },
-    guides: { bracketPairs: true, indentation: true },
+    guides: { bracketPairs: s.bracketGuides !== false, indentation: true },
   });
 
   editors.left.onDidFocusEditorText(() => { lastFocusedPanel = 'left'; });
@@ -581,10 +598,13 @@ export function initMonaco(containerElement) {
 
 /** Wires the status bar + per-editor model change plumbing. */
 function bindEditorBase(ed, panel) {
+  let bcTimer = null;
   ed.onDidChangeCursorPosition((e) => {
     if (getActivePanel() !== panel) return;
     const cursorElem = document.getElementById('status-cursor');
     if (cursorElem) cursorElem.textContent = `Ln ${e.position.lineNumber}, Col ${e.position.column}`;
+    clearTimeout(bcTimer);
+    bcTimer = setTimeout(() => updateBreadcrumbFor(panel), 180);
   });
 
   ed.onDidChangeCursorSelection((e) => {
@@ -748,6 +768,35 @@ function bindEditorCommands(ed) {
       import('../app.js').then(m => m.handleOpenFolder());
     },
   });
+  ed.addAction({
+    id: 'orbital.toggleWordWrap',
+    label: 'Toggle Word Wrap',
+    keybindings: [A2 | K2.KeyZ],
+    run: () => toggleWordWrap(),
+  });
+  ed.addAction({
+    id: 'orbital.formatDocument',
+    label: 'Format Document',
+    keybindings: [S2 | A2 | K2.KeyF],
+    run: () => formatActiveDocument(),
+  });
+  ed.addAction({
+    id: 'orbital.peekDefinition',
+    label: 'Peek Definition',
+    keybindings: [A2 | K2.F12],
+    run: (e) => e.getAction('editor.action.peekDefinition')?.run(),
+  });
+}
+
+export function toggleWordWrap() {
+  const s = editorSettings();
+  s.wordWrap = s.wordWrap === 'off' ? 'on' : 'off';
+  applyEditorSettings();
+  const chk = document.getElementById('cfg-editor-wordwrap');
+  if (chk) chk.checked = s.wordWrap !== 'off';
+  const sel = document.getElementById('cfg-word-wrap');
+  if (sel) sel.value = s.wordWrap;
+  showToast(`Word Wrap: ${s.wordWrap === 'off' ? 'Off' : 'On'}`, 'info', 1600);
 }
 
 /** Re-applies editor keybindings after the user edits them (G4). */
@@ -1854,6 +1903,84 @@ export function showInlineDiff(oldContent, newContent) {
   }
 }
 
+function extractDocumentSymbols(model) {
+  if (!model) return [];
+  const lineCount = Math.min(model.getLineCount(), 4000);
+  const symbols = [];
+  const patterns = [
+    { kind: 'fn', re: /^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/ },
+    { kind: 'fn', re: /^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][\w]*)/ },
+    { kind: 'fn', re: /^\s*(?:async\s+)?def\s+([A-Za-z_][\w]*)/ },
+    { kind: 'cls', re: /^\s*(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/ },
+    { kind: 'cls', re: /^\s*(?:pub\s+)?(?:struct|enum|trait|impl)\s+([A-Za-z_][\w]*)/ },
+    { kind: 'var', re: /^\s*(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(/ },
+    { kind: 'h', re: /^(#{1,4})\s+(.+)$/ },
+  ];
+  for (let ln = 1; ln <= lineCount; ln++) {
+    const text = model.getLineContent(ln);
+    for (const p of patterns) {
+      const m = text.match(p.re);
+      if (m) {
+        const name = p.kind === 'h' ? `${m[1]} ${m[2].trim()}` : m[1];
+        symbols.push({ kind: p.kind, name, line: ln });
+        break;
+      }
+    }
+  }
+  return symbols;
+}
+
+function dismissBreadcrumbDropdown() {
+  document.getElementById('orbital-breadcrumb-dropdown')?.remove();
+}
+
+function showBreadcrumbDropdown(anchorEl, items, onSelect) {
+  dismissBreadcrumbDropdown();
+  if (!items || items.length === 0) return;
+  const menu = document.createElement('div');
+  menu.id = 'orbital-breadcrumb-dropdown';
+  menu.className = 'orbital-breadcrumb-dropdown';
+  const rect = anchorEl.getBoundingClientRect();
+  menu.style.left = `${Math.min(rect.left, window.innerWidth - 240)}px`;
+  menu.style.top = `${rect.bottom + 4}px`;
+
+  items.forEach(item => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = `breadcrumb-dropdown-item${item.active ? ' active' : ''}`;
+    row.innerHTML = `<span class="bc-dd-icon">${item.icon || ''}</span><span class="bc-dd-label">${escapeHtml(item.label)}</span>${item.meta ? `<span class="bc-dd-meta">${escapeHtml(item.meta)}</span>` : ''}`;
+    row.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismissBreadcrumbDropdown();
+      onSelect(item);
+    });
+    menu.appendChild(row);
+  });
+
+  document.body.appendChild(menu);
+  const onOutside = (ev) => {
+    if (!menu.contains(ev.target) && ev.target !== anchorEl) {
+      dismissBreadcrumbDropdown();
+      window.removeEventListener('mousedown', onOutside, true);
+    }
+  };
+  setTimeout(() => window.addEventListener('mousedown', onOutside, true), 0);
+}
+
+function findTreeChildrenForDir(dirRelPath) {
+  const root = state.workspace.files;
+  if (!root || !root.children) return [];
+  if (!dirRelPath) return root.children;
+  const parts = dirRelPath.replace(/\\/g, '/').split('/').filter(Boolean);
+  let cur = root;
+  for (const part of parts) {
+    const next = (cur.children || []).find(c => c.name === part && c.is_directory);
+    if (!next) return [];
+    cur = next;
+  }
+  return cur.children || [];
+}
+
 function updateBreadcrumbFor(panel) {
   const dom = panelDom(panel);
   const p = panelState(panel);
@@ -1867,20 +1994,61 @@ function updateBreadcrumbFor(panel) {
   const relativePath = (tab.relativePath || tab.name || tab.path || '').replace(/\\/g, '/');
   const segments = relativePath.split('/').filter(Boolean);
   dom.breadcrumb.innerHTML = '';
+
   segments.forEach((seg, i) => {
     const isLast = i === segments.length - 1;
     const el = document.createElement(isLast ? 'strong' : 'span');
     el.textContent = seg;
     if (!isLast) {
       el.className = 'breadcrumb-seg';
-      el.title = `Open this folder in the explorer`;
-      // Clicking a segment focuses the explorer and reveals that directory
-      el.addEventListener('click', async () => {
-        const dirPath = segments.slice(0, i + 1).join('/');
-        document.getElementById('rail-explorer')?.click();
-        import('../components/file-tree.js').then(m => {
-          if (typeof m.revealPathInTree === 'function') m.revealPathInTree(dirPath);
-        });
+      el.title = 'Click to browse folder siblings (or double-click to reveal in Explorer)';
+      const dirPath = segments.slice(0, i + 1).join('/');
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const children = findTreeChildrenForDir(dirPath);
+        if (children.length > 0) {
+          const items = children.map(c => ({
+            label: c.name,
+            path: c.path,
+            isDir: c.is_directory,
+            icon: c.is_directory ? '📁' : '📄',
+            active: c.path.replace(/\\/g, '/') === relativePath,
+          }));
+          showBreadcrumbDropdown(el, items, async (item) => {
+            if (item.isDir) {
+              document.getElementById('rail-explorer')?.click();
+              import('../components/file-tree.js').then(m => m.revealPathInTree?.(item.path));
+            } else {
+              try {
+                const fileData = await invoke('read_file', { path: item.path });
+                openFileInTab(fileData, { panel });
+              } catch (_) {}
+            }
+          });
+        } else {
+          document.getElementById('rail-explorer')?.click();
+          import('../components/file-tree.js').then(m => m.revealPathInTree?.(dirPath));
+        }
+      });
+    } else {
+      el.className = 'breadcrumb-seg breadcrumb-file-seg';
+      el.title = 'Click to jump to symbol in file';
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const ed = editorFor(panel);
+        const syms = extractDocumentSymbols(ed?.getModel());
+        if (syms.length > 0) {
+          showBreadcrumbDropdown(el, syms.map(sym => ({
+            label: sym.name,
+            line: sym.line,
+            icon: sym.kind === 'cls' ? '◈' : sym.kind === 'h' ? '#' : 'ƒ',
+            meta: `:${sym.line}`,
+          })), (item) => {
+            ed.revealLineInCenter(item.line);
+            ed.setPosition({ lineNumber: item.line, column: 1 });
+            ed.focus();
+          });
+        }
       });
     }
     dom.breadcrumb.appendChild(el);
@@ -1891,6 +2059,45 @@ function updateBreadcrumbFor(panel) {
       dom.breadcrumb.appendChild(sep);
     }
   });
+
+  // Active symbol trail segment
+  const ed = editorFor(panel);
+  const model = ed?.getModel();
+  const pos = ed?.getPosition();
+  if (model && pos) {
+    const syms = extractDocumentSymbols(model);
+    if (syms.length > 0) {
+      let activeSym = syms[0];
+      for (const sym of syms) {
+        if (sym.line <= pos.lineNumber) activeSym = sym;
+        else break;
+      }
+      if (activeSym && activeSym.line <= pos.lineNumber) {
+        const sep = document.createElement('span');
+        sep.textContent = ' › ';
+        sep.style.color = 'var(--text-muted)';
+        const symEl = document.createElement('span');
+        symEl.className = 'breadcrumb-seg breadcrumb-symbol-seg';
+        symEl.textContent = `${activeSym.kind === 'cls' ? '◈' : activeSym.kind === 'h' ? '#' : 'ƒ'} ${activeSym.name}`;
+        symEl.title = 'Jump to symbol in file';
+        symEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          showBreadcrumbDropdown(symEl, syms.map(sym => ({
+            label: sym.name,
+            line: sym.line,
+            icon: sym.kind === 'cls' ? '◈' : sym.kind === 'h' ? '#' : 'ƒ',
+            meta: `:${sym.line}`,
+            active: sym.line === activeSym.line,
+          })), (item) => {
+            ed.revealLineInCenter(item.line);
+            ed.setPosition({ lineNumber: item.line, column: 1 });
+            ed.focus();
+          });
+        });
+        dom.breadcrumb.append(sep, symEl);
+      }
+    }
+  }
 }
 
 
@@ -2480,6 +2687,11 @@ export function openSplitRight() {
     stickyScroll: { enabled: !!s.stickyScroll },
     tabSize: s.tabSize, insertSpaces: s.insertSpaces,
     wordWrap: s.wordWrap, wordWrapColumn: s.wordWrapColumn,
+    lineNumbers: s.lineNumbers || 'on',
+    renderWhitespace: s.renderWhitespace || 'selection',
+    smoothScrolling: s.smoothScrolling !== false,
+    bracketPairColorization: { enabled: s.bracketPairColorization !== false },
+    guides: { bracketPairs: s.bracketGuides !== false, indentation: true },
   });
   editors.right.onDidFocusEditorText(() => { lastFocusedPanel = 'right'; });
   bindEditorBase(editors.right, 'right');

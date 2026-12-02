@@ -992,8 +992,8 @@ export function applyTheme(themeName) {
 
   state.theme = norm;
 
-  // Toggle class on document.body (theme-dark / theme-light / theme-hc)
-  document.body.classList.remove('theme-dark', 'theme-light', 'theme-hc');
+  // Toggle class on document.body (theme-dark / theme-light / theme-hc / midnight-blue)
+  document.body.classList.remove('theme-dark', 'theme-light', 'theme-hc', 'midnight-blue');
   document.body.classList.add(norm);
 
   // Set data-theme on documentElement for styling compatibility
@@ -1008,6 +1008,7 @@ export function applyTheme(themeName) {
   localStorage.setItem('orbital_theme', norm);
 
   updateTheme(legacyDataTheme);
+  window.dispatchEvent(new CustomEvent('orbital:theme-changed', { detail: { theme: norm, legacyTheme: legacyDataTheme } }));
   persistState();
   notify('themeChanged', norm);
 }
@@ -1019,6 +1020,35 @@ export function cycleTheme() {
   applyTheme(nextTheme);
 }
 
+export function applyUiTypography(fontFamily, fontSizePx) {
+  if (fontFamily) {
+    document.documentElement.style.setProperty('--font-sans', fontFamily);
+    localStorage.setItem('orbital_ui_font_family', fontFamily);
+  }
+  const size = Math.min(18, Math.max(11, parseInt(fontSizePx, 10) || 13));
+  document.documentElement.style.setProperty('--ui-font-size', `${size}px`);
+  document.documentElement.style.setProperty('--text-base', `${size}px`);
+  document.documentElement.style.setProperty('--text-sm', `${Math.max(10, size - 1)}px`);
+  document.documentElement.style.setProperty('--text-xs', `${Math.max(9.5, size - 2)}px`);
+  localStorage.setItem('orbital_ui_font_size', String(size));
+  const savedDensity = localStorage.getItem('orbital_ui_density') || 'comfortable';
+  applyUiDensity(savedDensity);
+}
+
+export function applyCornerRadius(preset) {
+  const map = {
+    sharp: { xs: '2px', sm: '2px', md: '3px', lg: '4px' },
+    default: { xs: '4px', sm: '6px', md: '8px', lg: '12px' },
+    rounded: { xs: '7px', sm: '10px', md: '12px', lg: '16px' },
+  };
+  const r = map[preset] || map.default;
+  document.documentElement.style.setProperty('--radius-xs', r.xs);
+  document.documentElement.style.setProperty('--radius-sm', r.sm);
+  document.documentElement.style.setProperty('--radius-md', r.md);
+  document.documentElement.style.setProperty('--radius-lg', r.lg);
+  localStorage.setItem('orbital_corner_radius', preset in map ? preset : 'default');
+}
+
 export function setupAppearanceSettings() {
   populateThemeDropdown();
 
@@ -1027,38 +1057,82 @@ export function setupAppearanceSettings() {
     applyTheme(e.target.value);
   });
 
-  // 2. Accent Color Swatches
+  // 2. Accent Color Swatches + Custom Color/Hex Picker
   const savedAccent = localStorage.getItem('orbital_accent_color') || '#00e5ff';
   applyAccentColor(savedAccent);
 
+  const customColor = document.getElementById('cfg-accent-custom-color');
+  const customHex = document.getElementById('cfg-accent-custom-hex');
+  const accentLabel = document.getElementById('cfg-accent-color-label');
   const swatchContainer = document.getElementById('cfg-accent-swatches');
+
+  const syncAccentUI = (hex, name = 'Custom') => {
+    if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return;
+    applyAccentColor(hex);
+    localStorage.setItem('orbital_accent_color', hex);
+    if (customColor) customColor.value = hex;
+    if (customHex) customHex.value = hex;
+    if (accentLabel) accentLabel.textContent = `${name} (${hex})`;
+    swatchContainer?.querySelectorAll('.accent-swatch-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.color.toLowerCase() === hex.toLowerCase());
+    });
+  };
+
+  if (customColor) customColor.value = /^#[0-9a-fA-F]{6}$/.test(savedAccent) ? savedAccent : '#00e5ff';
+  if (customHex) customHex.value = /^#[0-9a-fA-F]{6}$/.test(savedAccent) ? savedAccent : '#00e5ff';
+
+  customColor?.addEventListener('input', (e) => syncAccentUI(e.target.value, 'Custom'));
+  customHex?.addEventListener('input', (e) => {
+    const v = e.target.value.trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(v)) syncAccentUI(v, 'Custom');
+  });
+
   if (swatchContainer) {
     const swatches = swatchContainer.querySelectorAll('.accent-swatch-btn');
     swatches.forEach(btn => {
       if (btn.dataset.color.toLowerCase() === savedAccent.toLowerCase()) {
         btn.classList.add('active');
-        const label = document.getElementById('cfg-accent-color-label');
-        if (label) label.textContent = `${btn.dataset.name} (${btn.dataset.color})`;
+        if (accentLabel) accentLabel.textContent = `${btn.dataset.name} (${btn.dataset.color})`;
       } else {
         btn.classList.remove('active');
       }
 
       btn.addEventListener('click', () => {
-        swatches.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        const col = btn.dataset.color;
-        const name = btn.dataset.name;
-        applyAccentColor(col);
-        const label = document.getElementById('cfg-accent-color-label');
-        if (label) label.textContent = `${name} (${col})`;
-        localStorage.setItem('orbital_accent_color', col);
+        syncAccentUI(btn.dataset.color, btn.dataset.name);
       });
     });
   }
 
+  // 2b. UI Font Family & UI Font Size (scales Explorer, Tabs, Breadcrumbs, Menus, Chat)
+  const savedUiFont = localStorage.getItem('orbital_ui_font_family') || '';
+  const savedUiSize = parseInt(localStorage.getItem('orbital_ui_font_size') || '13', 10);
+  applyUiTypography(savedUiFont || null, savedUiSize);
+
+  const selUiFont = document.getElementById('cfg-ui-font-family');
+  if (selUiFont && savedUiFont) selUiFont.value = savedUiFont;
+  selUiFont?.addEventListener('change', (e) => {
+    applyUiTypography(e.target.value, document.getElementById('cfg-ui-font-size')?.value || savedUiSize);
+  });
+
+  const inputUiFs = document.getElementById('cfg-ui-font-size');
+  const sliderUiFs = document.getElementById('cfg-ui-font-size-slider');
+  const labelUiFs = document.getElementById('cfg-ui-font-size-val');
+  const syncUiFs = (val) => {
+    const parsed = Math.min(18, Math.max(11, parseInt(val, 10) || 13));
+    if (inputUiFs) inputUiFs.value = parsed;
+    if (sliderUiFs) sliderUiFs.value = parsed;
+    if (labelUiFs) labelUiFs.textContent = `${parsed}px`;
+    applyUiTypography(null, parsed);
+  };
+  if (inputUiFs) inputUiFs.value = savedUiSize;
+  if (sliderUiFs) sliderUiFs.value = savedUiSize;
+  if (labelUiFs) labelUiFs.textContent = `${savedUiSize}px`;
+  inputUiFs?.addEventListener('input', (e) => syncUiFs(e.target.value));
+  sliderUiFs?.addEventListener('input', (e) => syncUiFs(e.target.value));
+
   // 3. Editor Font Family & Typography
   import('../editor/monaco.js').then(m => {
-    const s = state.settings?.editor || {};
+    const s = (state.settings.editor = state.settings.editor || {});
     const selFontFamily = document.getElementById('cfg-font-family');
     if (selFontFamily && s.fontFamily) {
       selFontFamily.value = s.fontFamily;
@@ -1177,6 +1251,46 @@ export function setupAppearanceSettings() {
         m.applyEditorSettings?.();
       });
     }
+
+    // 13b. Bracket Pair Guides
+    const chkBracketGuides = document.getElementById('cfg-bracket-guides');
+    if (chkBracketGuides) {
+      chkBracketGuides.checked = s.bracketGuides !== false;
+      chkBracketGuides.addEventListener('change', () => {
+        s.bracketGuides = chkBracketGuides.checked;
+        m.applyEditorSettings?.();
+      });
+    }
+
+    // 13c. Smooth Scrolling
+    const chkSmoothScroll = document.getElementById('cfg-smooth-scrolling');
+    if (chkSmoothScroll) {
+      chkSmoothScroll.checked = s.smoothScrolling !== false;
+      chkSmoothScroll.addEventListener('change', () => {
+        s.smoothScrolling = chkSmoothScroll.checked;
+        m.applyEditorSettings?.();
+      });
+    }
+
+    // 13d. Line Numbers
+    const selLineNumbers = document.getElementById('cfg-line-numbers');
+    if (selLineNumbers) {
+      selLineNumbers.value = s.lineNumbers || 'on';
+      selLineNumbers.addEventListener('change', (e) => {
+        s.lineNumbers = e.target.value;
+        m.applyEditorSettings?.();
+      });
+    }
+
+    // 13e. Render Whitespace
+    const selWhitespace = document.getElementById('cfg-render-whitespace');
+    if (selWhitespace) {
+      selWhitespace.value = s.renderWhitespace || 'selection';
+      selWhitespace.addEventListener('change', (e) => {
+        s.renderWhitespace = e.target.value;
+        m.applyEditorSettings?.();
+      });
+    }
   });
 
   // 14. Glassmorphism / Frosted Blur
@@ -1191,7 +1305,7 @@ export function setupAppearanceSettings() {
     });
   }
 
-  // 15. UI Density
+  // 15. UI Density (Compact / Comfortable / Spacious)
   const selDensity = document.getElementById('cfg-ui-density');
   const savedDensity = localStorage.getItem('orbital_ui_density') || 'comfortable';
   if (selDensity) {
@@ -1202,6 +1316,54 @@ export function setupAppearanceSettings() {
       localStorage.setItem('orbital_ui_density', e.target.value);
     });
   }
+
+  // 16. Corner Radius Scale
+  const selRadius = document.getElementById('cfg-corner-radius');
+  const savedRadius = localStorage.getItem('orbital_corner_radius') || 'default';
+  applyCornerRadius(savedRadius);
+  if (selRadius) {
+    selRadius.value = savedRadius;
+    selRadius.addEventListener('change', (e) => applyCornerRadius(e.target.value));
+  }
+
+  // 17. Reset Appearance to Defaults
+  document.getElementById('btn-reset-appearance')?.addEventListener('click', async () => {
+    localStorage.removeItem('orbital_accent_color');
+    localStorage.removeItem('orbital_ui_font_family');
+    localStorage.removeItem('orbital_ui_font_size');
+    localStorage.removeItem('orbital_glass_blur');
+    localStorage.removeItem('orbital_ui_density');
+    localStorage.removeItem('orbital_corner_radius');
+    localStorage.removeItem('orbital_editor_settings');
+
+    applyTheme('theme-dark');
+    applyAccentColor('#00e5ff');
+    const defaultUiFont = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, sans-serif";
+    applyUiTypography(defaultUiFont, 13);
+    applyGlassBlur('frosted');
+    applyUiDensity('comfortable');
+    applyCornerRadius('default');
+
+    if (selGlass) selGlass.value = 'frosted';
+    if (selDensity) selDensity.value = 'comfortable';
+    if (selRadius) selRadius.value = 'default';
+    if (selUiFont) selUiFont.value = defaultUiFont;
+    syncUiFs(13);
+    syncAccentUI('#00e5ff', 'Electric Cyan');
+    populateThemeDropdown();
+
+    const m = await import('../editor/monaco.js');
+    state.settings.editor = {
+      ...(state.settings.editor || {}),
+      minimap: true, stickyScroll: true, wordWrap: 'on', fontSize: 13, lineHeight: 22,
+      fontLigatures: true, cursorStyle: 'line', cursorBlinking: 'smooth',
+      cursorSmoothCaretAnimation: true, bracketPairColorization: true,
+      bracketGuides: true, lineNumbers: 'on', renderWhitespace: 'selection', smoothScrolling: true,
+      fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace",
+    };
+    m.applyEditorSettings?.();
+    showToast('Appearance reset to defaults', 'success', 2000);
+  });
 }
 
 export function applyAccentColor(hex) {
@@ -1230,14 +1392,26 @@ export function applyGlassBlur(level) {
 }
 
 export function applyUiDensity(density) {
+  const uiSize = parseInt(localStorage.getItem('orbital_ui_font_size') || '13', 10);
+  const scaleDelta = uiSize - 13;
+  document.body.classList.remove('density-compact', 'density-spacious');
   if (density === 'compact') {
     document.body.classList.add('density-compact');
-    document.documentElement.style.setProperty('--sidebar-row-height', '22px');
-    document.documentElement.style.setProperty('--tree-row-height', '22px');
+    const h = Math.max(20, 22 + scaleDelta);
+    document.documentElement.style.setProperty('--sidebar-row-height', `${h}px`);
+    document.documentElement.style.setProperty('--tree-row-height', `${h}px`);
+    document.documentElement.style.setProperty('--explorer-row-height', `${h}px`);
+  } else if (density === 'spacious') {
+    document.body.classList.add('density-spacious');
+    const h = Math.max(28, 30 + scaleDelta);
+    document.documentElement.style.setProperty('--sidebar-row-height', `${h}px`);
+    document.documentElement.style.setProperty('--tree-row-height', `${h}px`);
+    document.documentElement.style.setProperty('--explorer-row-height', `${h}px`);
   } else {
-    document.body.classList.remove('density-compact');
-    document.documentElement.style.setProperty('--sidebar-row-height', '26px');
-    document.documentElement.style.setProperty('--tree-row-height', '25px');
+    const h = Math.max(23, 25 + scaleDelta);
+    document.documentElement.style.setProperty('--sidebar-row-height', `${h + 1}px`);
+    document.documentElement.style.setProperty('--tree-row-height', `${h}px`);
+    document.documentElement.style.setProperty('--explorer-row-height', `${h}px`);
   }
 }
 
