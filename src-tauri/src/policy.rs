@@ -376,12 +376,42 @@ impl PolicyEngine {
             };
         }
 
+        if tool_name.starts_with("mcp__") {
+            return match mode {
+                AgentMode::AgentPro => PolicyDecision {
+                    allowed: true,
+                    requires_approval: false,
+                    risk: ToolRisk::Medium,
+                    reason: "External MCP tool allowed in Pro Mode".into(),
+                },
+                AgentMode::Dev => PolicyDecision {
+                    allowed: true,
+                    requires_approval: true,
+                    risk: ToolRisk::High,
+                    reason: "External MCP tool requires approval in Dev Mode unless auto-approved".into(),
+                },
+                AgentMode::User => PolicyDecision {
+                    allowed: true,
+                    requires_approval: true,
+                    risk: ToolRisk::High,
+                    reason: "External MCP tool requires approval in User Mode unless auto-approved".into(),
+                },
+                AgentMode::Ask => PolicyDecision {
+                    allowed: false,
+                    requires_approval: false,
+                    risk: ToolRisk::High,
+                    reason: "External MCP tools are blocked in Ask Mode. Switch to Chat Mode to execute tools.".into(),
+                },
+            };
+        }
+
         match mode {
             AgentMode::AgentPro => {
                 match tool_name {
                     // Reads and searches are fully autonomous in Pro Mode
                     "workspace_info" | "list_files" | "search_files" | "read_file"
                     | "query_code_graph" | "get_focused_context" | "run_compiler_diagnostics" | "run_diagnostics" | "vfs_get_diffs"
+                    | "lsp_get_diagnostics" | "lsp_goto_definition" | "lsp_find_references" | "lsp_hover_type"
                     | "read_file_lines" | "read_multiple_files" | "find_symbol"
                     | "get_project_structure" | "get_project_map" | "search_context"
                     | "search_project_memory" | "list_memories" | "git_status" | "git_diff"
@@ -468,6 +498,7 @@ impl PolicyEngine {
                     // Reads, searches, and task status updates are automatic in Dev Mode
                     "workspace_info" | "list_files" | "search_files" | "read_file"
                     | "query_code_graph" | "get_focused_context" | "run_compiler_diagnostics" | "run_diagnostics" | "vfs_get_diffs"
+                    | "lsp_get_diagnostics" | "lsp_goto_definition" | "lsp_find_references" | "lsp_hover_type"
                     | "read_file_lines" | "read_multiple_files" | "find_symbol"
                     | "get_project_structure" | "get_project_map" | "search_context"
                     | "search_project_memory" | "list_memories" | "git_status" | "git_diff" | "git_log"
@@ -593,6 +624,7 @@ impl PolicyEngine {
                     // Read and search tools are fully allowed in Ask mode so the model can inspect code
                     "workspace_info" | "list_files" | "search_files" | "read_file"
                     | "query_code_graph" | "get_focused_context" | "run_compiler_diagnostics" | "run_diagnostics" | "vfs_get_diffs"
+                    | "lsp_get_diagnostics" | "lsp_goto_definition" | "lsp_find_references" | "lsp_hover_type"
                     | "read_file_lines" | "read_multiple_files" | "find_symbol"
                     | "get_project_structure" | "get_project_map" | "search_context"
                     | "search_project_memory" | "list_memories" | "git_status" | "git_diff"
@@ -818,5 +850,25 @@ mod tests {
     fn test_deletion_chains_require_approval() {
         assert!(requires_approval("npm install; rm -rf build"));
         assert!(requires_approval("Remove-Item -Recurse -Force node_modules"));
+    }
+
+    #[test]
+    fn test_external_mcp_tool_policy_gating() {
+        let pro = PolicyEngine::evaluate(AgentMode::AgentPro, "mcp__github__create_issue", "", false);
+        assert!(pro.allowed);
+        assert!(!pro.requires_approval);
+
+        let dev = PolicyEngine::evaluate(AgentMode::Dev, "mcp__github__create_issue", "", false);
+        assert!(dev.allowed);
+        assert!(dev.requires_approval);
+        assert_eq!(dev.risk, ToolRisk::High);
+
+        let user = PolicyEngine::evaluate(AgentMode::User, "mcp__github__create_issue", "", false);
+        assert!(user.allowed);
+        assert!(user.requires_approval);
+        assert_eq!(user.risk, ToolRisk::High);
+
+        let ask = PolicyEngine::evaluate(AgentMode::Ask, "mcp__github__create_issue", "", false);
+        assert!(!ask.allowed);
     }
 }

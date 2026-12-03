@@ -25,8 +25,18 @@ pub fn evaluate_tool_policy(
     tool_name: String,
     target: String,
     mode: AgentMode,
+    state: State<'_, AppState>,
 ) -> PolicyDecision {
-    PolicyEngine::evaluate(mode, &tool_name, &target, false)
+    let mut decision = PolicyEngine::evaluate(mode, &tool_name, &target, false);
+    if decision.allowed
+        && decision.requires_approval
+        && tool_name.starts_with("mcp__")
+        && state.mcp_manager.is_tool_auto_approved(&tool_name)
+    {
+        decision.requires_approval = false;
+        decision.reason = "Auto-approved by MCP server allowlist".into();
+    }
+    decision
 }
 
 #[tauri::command]
