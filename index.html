@@ -37,7 +37,7 @@
     <!-- Top Titlebar -->
     <header class="titlebar" id="app-titlebar" data-tauri-drag-region>
       <div class="titlebar-left" data-tauri-drag-region="false">
-        <div class="titlebar-logo" id="btn-about-orbital" title="Orbital X — v2.5.0 (Click for About)" data-tauri-drag-region="false">
+        <div class="titlebar-logo" id="btn-about-orbital" title="Orbital X — v2.5.1 (Click for About)" data-tauri-drag-region="false">
           <img src="/logo.png" alt="Orbital X" class="titlebar-logo-img" />
           <span class="titlebar-brand-name">Orbital X</span>
         </div>
@@ -250,6 +250,14 @@
           <div class="rail-btn" id="rail-skills" data-tooltip="Skills" title="Agent Skills — reusable instruction packs the agent reads on demand">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path>
+            </svg>
+          </div>
+          <div class="rail-btn" id="rail-mcp" data-tooltip="MCP Servers" title="MCP Servers — Model Context Protocol Tools & Resources">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2v6"></path>
+              <path d="M8 8h8l-1 6H9L8 8z"></path>
+              <path d="M12 14v8"></path>
+              <path d="M9 4h6"></path>
             </svg>
           </div>
 
@@ -1157,6 +1165,17 @@
       </div>
 
       <div class="statusbar-right">
+        <!-- Native LSP Status Pill -->
+        <div class="status-item" id="sb-lsp-indicator" title="Language Server Protocol (Click for status / restart)" style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
+          <span class="mode-dot" id="sb-lsp-dot" style="background-color: var(--text-muted, #8e8e93);"></span>
+          <span id="sb-lsp-text">LSP: idle</span>
+          <span id="sb-lsp-diag-count" style="display: none; font-size: 10px; opacity: 0.85;"></span>
+        </div>
+        <!-- MCP Servers Pill -->
+        <div class="status-item" id="status-mcp-indicator" title="MCP Servers (Click to manage)" style="display: flex; align-items: center; gap: 5px; cursor: pointer;">
+          <span class="mode-dot" id="sb-mcp-dot" style="background-color: var(--text-muted, #888);"></span>
+          <span id="sb-mcp-text">MCP: 0 active</span>
+        </div>
         <!-- Model & Agent Mode Pill -->
         <div class="status-item" id="status-model-indicator" title="Active Model & Agent Mode (Click to change)">
           <span class="mode-dot" id="sb-model-dot" style="background-color: var(--accent-green);"></span>
@@ -2306,7 +2325,7 @@
           <img src="/logo.png" alt="Orbital X" style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 18px rgba(57, 197, 187, 0.5);" />
           <div>
             <div style="font-size: 17px; font-weight: 700;" id="welcome-modal-title">Orbital X</div>
-            <div style="font-size: 11px; color: var(--text-muted);">v2.5.0 · The AI-native IDE for everyone</div>
+            <div style="font-size: 11px; color: var(--text-muted);">v2.5.1 · The AI-native IDE for everyone</div>
           </div>
         </div>
 
@@ -2827,7 +2846,7 @@
           <div class="about-logo-halo"></div>
           <img src="/logo.png" alt="Orbital X Planet Logo" class="about-logo-img" />
           <h2 class="about-title">Orbital X</h2>
-          <div class="about-version-badge">Version 2.5.0 • Desktop Release</div>
+          <div class="about-version-badge">Version 2.5.1 • Desktop Release</div>
           <p class="about-tagline">High-Performance, Memory-Conscious AI Desktop Coding IDE</p>
         </div>
 

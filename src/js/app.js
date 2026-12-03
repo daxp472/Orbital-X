@@ -951,6 +951,18 @@ function initActivityRail() {
     import('./components/usage.js').then(m => m.showUsageModal());
   });
 
+  document.getElementById('rail-mcp')?.addEventListener('click', () => {
+    import('./components/mcp.js').then(m => m.openMcpModal());
+  });
+  document.getElementById('status-mcp-indicator')?.addEventListener('click', () => {
+    import('./components/mcp.js').then(m => m.openMcpModal());
+  });
+  import('./components/mcp.js').then(m => m.initMcpManager());
+  document.getElementById('sb-lsp-indicator')?.addEventListener('click', () => {
+    import('./components/lsp.js').then(m => m.toggleLspPopover());
+  });
+  import('./components/lsp.js').then(m => m.initLspClient());
+
   // Review changes toolbar & diff inspector
   initReviewChangesBar();
 }
