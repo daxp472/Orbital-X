@@ -1718,6 +1718,7 @@ export function openFileInTab(fileData, opts = {}) {
     const uri = monaco.Uri.file(path);
     model = monaco.editor.getModel(uri) || monaco.editor.createModel(content, lang, uri);
     editorModels.set(path, model);
+    import('../components/lsp.js').then(m => m.notifyLspDidOpen(path, content)).catch(() => {});
 
     const s = editorSettings();
     model.updateOptions({ tabSize: s.tabSize, insertSpaces: s.insertSpaces });
@@ -1725,6 +1726,7 @@ export function openFileInTab(fileData, opts = {}) {
 
     model.onDidChangeContent(() => {
       const currentVal = model.getValue();
+      import('../components/lsp.js').then(m => m.notifyLspDidChange(path, currentVal)).catch(() => {});
       for (const pnl of ['left', 'right']) {
         const pp = panelState(pnl);
         const currentTab = pp.tabs.find(t => t.path === path);
@@ -2980,6 +2982,7 @@ export async function saveTab(tab, panel = 'left') {
     tabDirtyMap.set(tab.id, false);
     renderTabs(panel);
     window.dispatchEvent(new CustomEvent('orbital:file-written', { detail: { path: tab.path } }));
+    import('../components/lsp.js').then(m => m.notifyLspDidSave(tab.path)).catch(() => {});
     console.log('File saved successfully:', tab.path, diff);
   } catch (e) {
     import('../services/dialogs.js').then(({ showAlertDialog }) => showAlertDialog('Error Saving File', String(e)));
