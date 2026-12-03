@@ -283,6 +283,17 @@ export function renderRichToolResult(toolCall, result) {
   const esc10 = (txt) => escapeHtml(String(txt || '').split('\n').slice(0, 10).join('\n'));
 
   try {
+    if (name && name.startsWith('mcp__')) {
+      const textParts = Array.isArray(result.content)
+        ? result.content.map((c) => c?.text || (c?.resource?.text) || JSON.stringify(c)).filter(Boolean).join('\n')
+        : JSON.stringify(result, null, 2);
+      const preview = textParts.length > 2000 ? `${textParts.slice(0, 2000)}\n... [truncated]` : textParts;
+      body.innerHTML = `<div style="display:flex;flex-direction:column;gap:8px;font-size:11px;">
+        <div><div style="font-size:10px;color:var(--text-muted);margin-bottom:3px;">INPUT ARGUMENTS</div><pre style="margin:0;white-space:pre-wrap;word-break:break-word;">${escapeHtml(JSON.stringify(args, null, 2))}</pre></div>
+        <div><div style="font-size:10px;color:var(--text-muted);margin-bottom:3px;">MCP OUTPUT</div><pre style="margin:0;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow-y:auto;">${escapeHtml(preview)}</pre></div>
+      </div>`;
+      return;
+    }
     if (result.staged_in_vfs || name === 'vfs_shadow_write') {
       const diff = result.diff;
       const ckpt = result.checkpoint_id || '';
@@ -633,7 +644,25 @@ export function riskLabelFor(toolName) {
 }
 
 
+export function parseMcpToolName(toolName) {
+  if (!toolName || !toolName.startsWith('mcp__')) return null;
+  const rest = toolName.slice(5);
+  const sep = rest.indexOf('__');
+  if (sep === -1) return { server: 'mcp', tool: rest, title: rest };
+  const server = rest.slice(0, sep);
+  const tool = rest.slice(sep + 2);
+  const title = tool
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+  return { server, tool, title: title || tool };
+}
+
 export function getToolCategory(toolName) {
+  if (toolName && toolName.startsWith('mcp__')) {
+    return { id: 'mcp', label: 'MCP TOOL', icon: '🔌', class: 'cat-mcp' };
+  }
   if (['write_file', 'patch_file', 'create_file', 'apply_patch', 'create_directory'].includes(toolName)) {
     return { id: 'create', label: 'CREATE / WRITE', icon: '✏️', class: 'cat-create' };
   }
@@ -724,18 +753,26 @@ export function appendToolBox(name, args, risk) {
   const id = 'toolbox_' + Math.random().toString(36).substring(2, 9);
   box.id = id;
   const category = getToolCategory(name);
+  const mcpInfo = parseMcpToolName(name);
   box.className = `tool-box ox-tool-row collapsed ${category.class}`;
+  box.dataset.startTime = String(Date.now());
 
   const rawPath = args.path || args.file_path || '';
   const targetHtml = rawPath
     ? `<button type="button" class="ox-file-chip ox-tool-file-chip" data-file-path="${escapeHtml(String(rawPath))}" title="Open ${escapeHtml(String(rawPath))}"><span class="ox-file-chip-icon">📄</span><span class="ox-file-chip-name">${escapeHtml(String(rawPath).split(/[\\/]/).pop() || String(rawPath))}</span></button>`
     : (target ? `<span class="tool-target ox-tool-target" title="${escapeHtml(String(target))}">${escapeHtml(String(target).slice(0, 80))}</span>` : '');
 
+  const mcpBadgeHtml = mcpInfo
+    ? `<span class="ox-mcp-server-badge" title="${escapeHtml(name)}">🔌 ${escapeHtml(mcpInfo.server)}</span>`
+    : '';
+  const displayName = mcpInfo ? mcpInfo.title : name;
+
   box.innerHTML = `
     <div class="tool-box-header ox-tool-row-header">
       <span class="ox-tool-row-left">
         <span class="ox-tool-dot running" id="${id}_dot"></span>
-        <span class="ox-tool-name">${escapeHtml(name)}</span>
+        ${mcpBadgeHtml}
+        <span class="ox-tool-name" title="${escapeHtml(name)}">${escapeHtml(displayName)}</span>
         ${targetHtml}
       </span>
       <span class="ox-tool-row-right">
@@ -796,7 +833,13 @@ export function updateToolBoxStatus(boxId, statusText, statusType) {
 
   const statusElem = document.getElementById(`${boxId}_status`);
   const dotElem = document.getElementById(`${boxId}_dot`);
+  const boxElem = document.getElementById(boxId);
   if (!statusElem) return;
+
+  const elapsedMs = boxElem?.dataset?.startTime ? (Date.now() - Number(boxElem.dataset.startTime)) : null;
+  const durSuffix = (elapsedMs !== null && Number.isFinite(elapsedMs) && statusType !== 'running')
+    ? ` · ${elapsedMs < 1000 ? `${elapsedMs}ms` : `${(elapsedMs / 1000).toFixed(1)}s`}`
+    : '';
 
   if (statusType === 'running') {
     statusElem.className = 'tool-status-badge running';
@@ -804,15 +847,15 @@ export function updateToolBoxStatus(boxId, statusText, statusType) {
     if (dotElem) dotElem.className = 'ox-tool-dot running';
   } else if (statusType === 'success') {
     statusElem.className = 'tool-status-badge ok';
-    statusElem.textContent = `✓ ${statusText}`;
+    statusElem.textContent = `✓ ${statusText}${durSuffix}`;
     if (dotElem) dotElem.className = 'ox-tool-dot ok';
   } else if (statusType === 'denied') {
     statusElem.className = 'tool-status-badge denied';
-    statusElem.textContent = `⊘ ${statusText}`;
+    statusElem.textContent = `⊘ ${statusText}${durSuffix}`;
     if (dotElem) dotElem.className = 'ox-tool-dot denied';
   } else {
     statusElem.className = 'tool-status-badge err';
-    statusElem.textContent = `✗ ${statusText}`;
+    statusElem.textContent = `✗ ${statusText}${durSuffix}`;
     if (dotElem) dotElem.className = 'ox-tool-dot err';
   }
 

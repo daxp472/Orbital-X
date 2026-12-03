@@ -899,12 +899,16 @@ export function formatMarkdownInner(text) {
     .replace(/(^|\s)### ([^\n]+)/g, '$1<h4 class="ox-md-h4">$2</h4>')
     .replace(/(^|\n)## ([^\n]+)/g, '$1<h3 class="ox-md-h3">$2</h3>');
 
-  // Auto-link bare file paths & line numbers in prose segments only (skip HTML tags & placeholders)
+  // Auto-link bare file paths & @mcp:<server>(/<resource>) chips in prose segments only (skip HTML tags & placeholders)
   out = out
     .split(/(<[^>]+>|\u0000[^\u0000]+\u0000)/g)
     .map((part, idx) => {
       if (idx % 2 === 1) return part;
-      return part.replace(PROSE_FILE_PATH_RE, (_, prefix, fullPath, line1, line2) => {
+      const withMcp = part.replace(/@mcp:([a-zA-Z0-9_-]+)(?:\/([^\s@"'`<]+))?/g, (full, srv, res) => {
+        const label = res ? `${srv} · ${res}` : srv;
+        return `<span class="ox-mcp-pill" title="${escapeHtml(full)}">🔌 ${escapeHtml(label)}</span>`;
+      });
+      return withMcp.replace(PROSE_FILE_PATH_RE, (_, prefix, fullPath, line1, line2) => {
         const line = line1 || line2 || '';
         const clean = line ? fullPath.slice(0, fullPath.length - line.length - 1) : fullPath;
         return `${prefix}${makeFileChipHtml(clean, line)}`;

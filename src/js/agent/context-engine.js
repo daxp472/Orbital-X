@@ -135,6 +135,46 @@ export function buildLiveTodoBlock(plan) {
   return `\n\n## [LIVE EXECUTION TODO PLAN]\n${lines.join('\n')}`;
 }
 
+export function buildMcpCapabilitiesBlock(servers = [], promptText = '') {
+  const active = (Array.isArray(servers) ? servers : []).filter(
+    (s) => !s.disabled && s.status === 'connected' && (s.tools?.length || s.resources?.length)
+  );
+  if (active.length === 0) return '';
+
+  const taggedServers = new Set(
+    [...(String(promptText || '').matchAll(/@mcp:([a-zA-Z0-9_-]+)/g))].map((m) => m[1].toLowerCase())
+  );
+
+  // Put explicitly @mcp-tagged servers first
+  const sorted = [...active].sort((a, b) => {
+    const aTagged = taggedServers.has(String(a.name).toLowerCase()) ? 0 : 1;
+    const bTagged = taggedServers.has(String(b.name).toLowerCase()) ? 0 : 1;
+    return aTagged - bTagged;
+  });
+
+  const lines = [
+    '\n\n## [ACTIVE MCP CAPABILITIES]',
+    'Use exact `mcp__<server>__<tool>` names and valid JSON arguments matching the required parameters below. Never invent tool names or omit required fields.',
+  ];
+
+  for (const srv of sorted.slice(0, 6)) {
+    const tagNote = taggedServers.has(String(srv.name).toLowerCase()) ? ' (TAGGED IN PROMPT)' : '';
+    lines.push(`### Server: ${srv.name}${tagNote}`);
+    for (const tool of (srv.tools || []).slice(0, 20)) {
+      const schema = tool.inputSchema || {};
+      const props = schema.properties || {};
+      const required = Array.isArray(schema.required) ? schema.required : [];
+      const argList = Object.keys(props)
+        .slice(0, 8)
+        .map((k) => (required.includes(k) ? `${k}*` : k))
+        .join(', ');
+      const desc = String(tool.description || '').replace(/\s+/g, ' ').slice(0, 110);
+      lines.push(`- \`${tool.namespacedName}\`(${argList}): ${desc}`);
+    }
+  }
+  return lines.join('\n');
+}
+
 export function assembleStructuredPrompt({
   mode = 'dev',
   workspaceRoot = 'None',
@@ -142,6 +182,7 @@ export function assembleStructuredPrompt({
   personaBlock = '',
   activeSkillDirectives = '',
   skillsDigest = '',
+  mcpCapabilitiesBlock = '',
   liveTodoBlock = '',
   memoryContext = '',
   completedActionsBlock = '',
@@ -153,7 +194,7 @@ export function assembleStructuredPrompt({
   feedbackDirectives = '',
 }) {
   return `You are Orbital X, a fast, local-first Rust/Tauri AI coding IDE engineered by Dax Patel and the Orbital X Team.
-Mode: ${String(mode).toUpperCase()} | Workspace: ${workspaceRoot || 'None'}.${activeEditorContext}${personaBlock}${activeSkillDirectives}${liveTodoBlock}${skillsDigest}${memoryContext}${completedActionsBlock}${userDecisionsBlock}${continuityBlock}${promptPackText}${taskPromptSection}
+Mode: ${String(mode).toUpperCase()} | Workspace: ${workspaceRoot || 'None'}.${activeEditorContext}${personaBlock}${activeSkillDirectives}${liveTodoBlock}${skillsDigest}${mcpCapabilitiesBlock}${memoryContext}${completedActionsBlock}${userDecisionsBlock}${continuityBlock}${promptPackText}${taskPromptSection}
 
 ${modeInstructions}
 ${feedbackDirectives}
@@ -382,6 +423,26 @@ export function toolResultForContext(name, args, result) {
     }
     return JSON.stringify(payload);
   }
+  if (name && name.startsWith('mcp__')) {
+    if (result && Array.isArray(result.content)) {
+      const textParts = result.content
+        .map((c) => {
+          if (c?.type === 'text' && typeof c.text === 'string') return c.text;
+          if (c?.type === 'resource' && c.resource?.text) return c.resource.text;
+          return JSON.stringify(c);
+        })
+        .filter(Boolean);
+      const joined = textParts.join('\n');
+      const clipped = joined.length > 2400 ? `${joined.slice(0, 2400)}\n... [truncated ${joined.length - 2400} chars]` : joined;
+      return JSON.stringify({
+        tool: name,
+        isError: Boolean(result.isError),
+        output: clipped,
+      });
+    }
+    const raw = typeof result === 'string' ? result : JSON.stringify(result);
+    return raw.length > 2400 ? `${raw.slice(0, 2400)}\n... [truncated]` : raw;
+  }
   const str = typeof result === 'string' ? result : JSON.stringify(result);
   return compactToolResult(str);
 }
@@ -438,10 +499,65 @@ export async function resolveFileMentions(promptText) {
     }
   }
 
+  // @mcp:<server>/<uri> resource mentions
+  const mcpMatches = [...promptText.matchAll(/@mcp:([a-zA-Z0-9_-]+)\/([^\s@"'`]+)/g)];
+  if (mcpMatches.length > 0) {
+    const seenMcp = new Set();
+    const mcpSnippets = [];
+    for (const m of mcpMatches) {
+      const serverName = m[1];
+      const uri = m[2];
+      const key = `${serverName}/${uri}`;
+      if (seenMcp.has(key)) continue;
+      seenMcp.add(key);
+      if (mcpSnippets.length >= 4) break;
+      try {
+        const res = await invoke('mcp_read_resource', { serverName, uri });
+        const contents = Array.isArray(res?.contents) ? res.contents : [];
+        const text = contents
+          .map((c) => c?.text || (c?.blob ? `[binary blob: ${c.mimeType || 'octet-stream'}]` : ''))
+          .filter(Boolean)
+          .join('\n') || JSON.stringify(res, null, 2);
+        const clipped = text.length > 12000 ? text.slice(0, 12000) + '\n... [truncated]' : text;
+        mcpSnippets.push(`--- MCP Resource @mcp:${key} ---\n${clipped}\n---`);
+      } catch (e) {
+        mcpSnippets.push(`--- MCP Resource @mcp:${key} (error) ---\nFailed to read resource: ${e}\n---`);
+      }
+    }
+    if (mcpSnippets.length > 0) {
+      enriched += `\n\n${mcpSnippets.join('\n\n')}\n`;
+    }
+  }
+
+  // Server-only @mcp:<server> mentions (without /<uri>)
+  const mcpServerMatches = [...promptText.matchAll(/@mcp:([a-zA-Z0-9_-]+)(?![/\w-])/g)];
+  if (mcpServerMatches.length > 0) {
+    try {
+      const { getCachedMcpServers } = await import('../components/mcp.js');
+      const srvs = getCachedMcpServers?.() || [];
+      const seenSrv = new Set();
+      const digests = [];
+      for (const m of mcpServerMatches) {
+        const srvName = m[1];
+        if (seenSrv.has(srvName)) continue;
+        seenSrv.add(srvName);
+        const srv = srvs.find((s) => s.name === srvName);
+        if (srv) {
+          const toolNames = (srv.tools || []).slice(0, 15).map((t) => t.namespacedName).join(', ');
+          const resUris = (srv.resources || []).slice(0, 8).map((r) => r.uri).join(', ');
+          digests.push(`--- Tagged MCP Server @mcp:${srv.name} (${srv.status}) ---\nTools: ${toolNames || 'none'}\nResources: ${resUris || 'none'}\n---`);
+        }
+      }
+      if (digests.length > 0) {
+        enriched += `\n\n${digests.join('\n')}\n`;
+      }
+    } catch (_) {}
+  }
+
   // Individual file mentions
   const mentions = [...new Set((promptText.match(/@([^\s@:,.(){}\[\]'"`]+)/g) || [])
     .map(m => m.slice(1))
-    .filter(t => t.length > 2 && t.includes('.') && !t.startsWith('http') && !['codebase', 'workspace'].includes(t.toLowerCase())))];
+    .filter(t => t.length > 2 && t.includes('.') && !t.startsWith('http') && !t.startsWith('mcp:') && !['codebase', 'workspace'].includes(t.toLowerCase())))];
 
   if (mentions.length > 0) {
     const attachments = [];

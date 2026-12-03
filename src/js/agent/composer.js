@@ -711,13 +711,24 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
   dd.style.cssText = 'position: fixed; width: 440px; max-width: 92vw; z-index: 2600;';
   dd.innerHTML = `<div class="command-palette-list" style="max-height: 260px;"></div>`;
   const list = dd.querySelector('.command-palette-list');
+  let lastSection = '';
   items.forEach((item, i) => {
+    if (kind !== 'slash' && item.section && item.section !== lastSection) {
+      lastSection = item.section;
+      const hdr = document.createElement('div');
+      hdr.className = 'cp-section-header';
+      hdr.textContent = item.section;
+      list.appendChild(hdr);
+    }
     const el = document.createElement('div');
     el.className = `command-palette-item${i === index ? ' selected' : ''}`;
     if (kind === 'slash') {
-      el.innerHTML = `<span class="cp-icon">⌘</span><span class="cp-title" style="font-family: var(--font-mono);">${escapeHtml(item.cmd)}</span><span class="cp-group">${escapeHtml(item.desc)}</span>`;
+      const icon = item.type === 'mcp_prompt' ? '🔌' : '⌘';
+      el.innerHTML = `<span class="cp-icon">${icon}</span><span class="cp-title" style="font-family: var(--font-mono);">${escapeHtml(item.cmd)}</span><span class="cp-group">${escapeHtml(item.desc)}</span>`;
     } else {
       const icon = item.type === 'skill' ? '⚡' :
+                   item.type === 'mcp_server' ? '🔌' :
+                   item.type === 'mcp_resource' ? '🔌' :
                    item.type === 'git' ? '🌿' :
                    item.type === 'terminal' ? '🖥️' :
                    item.type === 'symbol' ? '🔣' :
@@ -735,9 +746,30 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
   dd.style.bottom = `${window.innerHeight - rect.top + 6}px`;
 }
 
-export function selectComposerDropdownItem(kind, item, inputEl) {
+export async function selectComposerDropdownItem(kind, item, inputEl) {
   if (kind === 'slash') {
-    inputEl.value = item.cmd + ' ';
+    if (item.type === 'mcp_prompt' && item.server && item.promptName) {
+      inputEl.value = `${item.cmd} `;
+      try {
+        const res = await invoke('mcp_get_prompt', {
+          serverName: item.server,
+          promptName: item.promptName,
+          arguments: null,
+        });
+        const msgs = Array.isArray(res?.messages) ? res.messages : [];
+        const text = msgs
+          .map((m) => (typeof m?.content?.text === 'string' ? m.content.text : ''))
+          .filter(Boolean)
+          .join('\n\n');
+        if (text) {
+          inputEl.value = text;
+        }
+      } catch (err) {
+        console.warn('[MCP] Failed to fetch prompt:', err);
+      }
+    } else {
+      inputEl.value = item.cmd + ' ';
+    }
   } else {
     // Replace the partial @token with the chosen context token or file
     const label = typeof item === 'object' ? item.label : String(item);
@@ -761,7 +793,20 @@ export async function handleComposerInput(inputEl) {
   // Slash command dropdown — only at the very start of the message
   if (value.startsWith('/') && !value.includes(' ') && caret <= value.length) {
     const q = value.slice(1).toLowerCase();
-    const items = SLASH_COMMANDS.filter(c => c.cmd.slice(1).toLowerCase().includes(q));
+    let mcpPrompts = [];
+    try {
+      const rawPrompts = await invoke('mcp_list_all_prompts');
+      if (Array.isArray(rawPrompts)) {
+        mcpPrompts = rawPrompts.map((p) => ({
+          type: 'mcp_prompt',
+          server: p.server,
+          promptName: p.name,
+          cmd: `/mcp:${p.server}:${p.name}`,
+          desc: p.description || `MCP prompt (${p.server})`,
+        }));
+      }
+    } catch (_) {}
+    const items = [...SLASH_COMMANDS, ...mcpPrompts].filter(c => c.cmd.slice(1).toLowerCase().includes(q));
     slashState = { open: true, items, index: 0 };
     renderComposerDropdown('slash', items, 0, inputEl);
     return;
@@ -822,7 +867,40 @@ export async function handleComposerInput(inputEl) {
       }
     } catch (_) {}
 
-    const items = [...matchedSkills, ...systemTokens, ...matchedFiles, ...matchedSymbols].slice(0, 14);
+    let mcpItems = [];
+    try {
+      const { getCachedMcpServers } = await import('../components/mcp.js');
+      const srvs = getCachedMcpServers?.() || [];
+      for (const s of srvs) {
+        if (s.disabled) continue;
+        const label = `mcp:${s.name}`;
+        const desc = `${s.tools?.length || 0} tools · ${s.status || 'idle'}`;
+        if (!q || label.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)) {
+          mcpItems.push({
+            type: 'mcp_server',
+            section: 'MCP Servers & Resources',
+            label,
+            desc,
+          });
+        }
+      }
+      const rawRes = await invoke('mcp_list_all_resources');
+      if (Array.isArray(rawRes)) {
+        for (const r of rawRes) {
+          const label = `mcp:${r.server}/${r.uri}`;
+          const desc = r.name || r.mimeType || `Resource (${r.server})`;
+          if (!q || label.toLowerCase().includes(q) || desc.toLowerCase().includes(q)) {
+            mcpItems.push({
+              type: 'mcp_resource',
+              section: 'MCP Servers & Resources',
+              label,
+              desc,
+            });
+          }
+        }
+      }
+    } catch (_) {}
+    const items = [...matchedSkills, ...mcpItems.slice(0, 6), ...systemTokens, ...matchedFiles, ...matchedSymbols].slice(0, 14);
     atState = { open: true, items, index: 0 };
     renderComposerDropdown('at', items, 0, inputEl);
     return;

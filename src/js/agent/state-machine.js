@@ -4,6 +4,7 @@ import { openDiffModal, openFileInTab } from '../editor/monaco.js';
 import { showToast } from '../services/notifications.js';
 import { getFeedbackDirectivesForPrompt } from '../services/feedback.js';
 import { getActivePersonaConstitution, getActivePersonaId, onAgentTurnCompleted } from '../components/persona-calibration.js';
+import { getCachedMcpServers } from '../components/mcp.js';
 import { openTaskListModal } from '../components/task-list.js';
 import { getActiveEvidenceLedger, resetActiveEvidenceLedger } from '../services/evidence-engine.js';
 import { showInputDialog, showConfirmDialog } from '../services/dialogs.js';
@@ -24,6 +25,7 @@ import {
   registerContextHooks,
   assembleStructuredPrompt,
   buildLiveTodoBlock,
+  buildMcpCapabilitiesBlock,
   clearContextWindow,
   clearAgentContext,
   compactAgentContext,
@@ -1207,6 +1209,8 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   const personaBlock = pConst ? `\n\n## [SYSTEM & PERSONA: ${pId.toUpperCase()}]\n${pConst}` : '';
   const liveTodoBlock = buildLiveTodoBlock(plan || state.orchestrator?.activePlan);
 
+  const mcpCapabilitiesBlock = buildMcpCapabilitiesBlock(getCachedMcpServers(), promptText);
+
   const systemPrompt = assembleStructuredPrompt({
     mode: state.agentMode,
     workspaceRoot: state.workspace.rootPath || 'None',
@@ -1214,6 +1218,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     personaBlock,
     activeSkillDirectives,
     skillsDigest,
+    mcpCapabilitiesBlock,
     liveTodoBlock,
     memoryContext,
     completedActionsBlock,
