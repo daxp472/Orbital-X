@@ -44,6 +44,20 @@ pub async fn set_workspace(path: String, app: AppHandle, state: State<'_, AppSta
         *vfs_guard = Some(vfs::VfsEngine::new(PathBuf::from(&path)));
     }
 
+    // Reload workspace + global MCP servers asynchronously
+    let mcp_mgr = state.mcp_manager.clone();
+    let mcp_ws_root = PathBuf::from(&path);
+    tokio::spawn(async move {
+        mcp_mgr.reload_from_disk(Some(mcp_ws_root)).await;
+    });
+
+    // Auto-detect workspace language markers for lazy LSP spawning
+    let lsp_mgr = state.lsp_manager.clone();
+    let lsp_ws_root = PathBuf::from(&path);
+    tokio::spawn(async move {
+        lsp_mgr.set_workspace(lsp_ws_root).await;
+    });
+
     // Background external file-change watcher (git pull, npm install, external editors)
     if let Ok(mut guard) = state.workspace_watcher_abort.lock() {
         if let Some(prev) = guard.take() {

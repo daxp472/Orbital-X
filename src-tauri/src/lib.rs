@@ -4,6 +4,8 @@ pub mod boilerplate;
 pub mod commands;
 pub mod diagnostics;
 pub mod isolation;
+pub mod lsp;
+pub mod mcp;
 pub mod persona;
 pub mod portable;
 pub mod semantic_graph;
@@ -43,10 +45,15 @@ pub struct AppState {
     pub agent_working_dir: Arc<RwLock<Option<PathBuf>>>,
     pub workspace_watcher_abort: Arc<Mutex<Option<tokio::task::AbortHandle>>>,
     pub tool_registry: Arc<tools::ToolRegistry>,
+    pub mcp_manager: Arc<mcp::McpManager>,
+    pub lsp_manager: Arc<lsp::LspManager>,
 }
 
 impl AppState {
     pub fn new() -> Self {
+        let tool_registry = Arc::new(tools::ToolRegistry::with_builtin_handlers());
+        let mcp_manager = mcp::McpManager::new(tool_registry.clone());
+        let lsp_manager = lsp::LspManager::new();
         Self {
             workspace: Arc::new(Mutex::new(WorkspaceService::new())),
             active_mode: Arc::new(RwLock::new(AgentMode::Dev)),
@@ -58,7 +65,9 @@ impl AppState {
             vfs: Arc::new(RwLock::new(None)),
             agent_working_dir: Arc::new(RwLock::new(None)),
             workspace_watcher_abort: Arc::new(Mutex::new(None)),
-            tool_registry: Arc::new(tools::ToolRegistry::with_builtin_handlers()),
+            tool_registry,
+            mcp_manager,
+            lsp_manager,
         }
     }
 
@@ -75,6 +84,7 @@ impl AppState {
             diagnostics_service: self.diagnostics_service.clone(),
             vfs: self.vfs.clone(),
             agent_working_dir: self.agent_working_dir.clone(),
+            lsp_manager: self.lsp_manager.clone(),
         }
     }
 }
@@ -106,6 +116,18 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(AppState::new())
+        .setup(|app| {
+            use tauri::Manager;
+            let state = app.state::<AppState>();
+            state.mcp_manager.set_app_handle(app.handle().clone());
+            state.lsp_manager.set_app_handle(app.handle().clone());
+            mcp::McpManager::spawn_health_monitor(state.mcp_manager.clone());
+            let mcp_mgr = state.mcp_manager.clone();
+            tauri::async_runtime::spawn(async move {
+                mcp_mgr.reload_from_disk(None).await;
+            });
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(
@@ -251,7 +273,33 @@ pub fn run() {
             commands::agent::persona_submit_survey,
             commands::agent::persona_synthesize_deep_profile,
             commands::agent::persona_reset_auto,
-            commands::agent::persona_record_turn_completed
+            commands::agent::persona_record_turn_completed,
+            commands::mcp::mcp_list_servers,
+            commands::mcp::mcp_reload_servers,
+            commands::mcp::mcp_add_or_update_server,
+            commands::mcp::mcp_update_server,
+            commands::mcp::mcp_reveal_server_secret,
+            commands::mcp::mcp_remove_server,
+            commands::mcp::mcp_toggle_server,
+            commands::mcp::mcp_restart_server,
+            commands::mcp::mcp_get_server_logs,
+            commands::mcp::mcp_import_external_config,
+            commands::mcp::mcp_list_all_resources,
+            commands::mcp::mcp_list_all_prompts,
+            commands::mcp::mcp_read_resource,
+            commands::mcp::mcp_get_prompt,
+            commands::mcp::mcp_is_tool_auto_approved,
+            commands::lsp::lsp_did_open,
+            commands::lsp::lsp_did_change,
+            commands::lsp::lsp_did_save,
+            commands::lsp::lsp_did_close,
+            commands::lsp::lsp_completion,
+            commands::lsp::lsp_hover,
+            commands::lsp::lsp_goto_definition,
+            commands::lsp::lsp_references,
+            commands::lsp::lsp_get_status,
+            commands::lsp::lsp_get_diagnostics,
+            commands::lsp::lsp_restart_server
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
