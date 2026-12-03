@@ -51,11 +51,24 @@ jobs:
           releaseDraft: false
           prerelease: false
 
-      - name: Package Universal Portable Suite (Windows Runner)
-        if: matrix.os == 'windows-latest'
-        shell: bash
-        run: |
-          node scripts/build-portable-zip.js
-          gh release upload ${{ github.ref_name }} release/Orbital-X-Portable.zip --clobber || true
+  package-universal-portable:
+    needs: build-and-release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Download all 3 OS assets from Release & Package Universal Portable USB Zip
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          gh release download ${{ github.ref_name }} --dir release --pattern "orbital-x.exe" --pattern "*.AppImage" --pattern "*.app.tar.gz" --clobber
+          node scripts/build-portable-zip.js
+          gh release upload ${{ github.ref_name }} release/Orbital-X-Portable.zip --clobber
