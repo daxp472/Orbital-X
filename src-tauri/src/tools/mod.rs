@@ -1,5 +1,6 @@
 pub mod fs_tools;
 pub mod graph_tools;
+pub mod lsp_tools;
 pub mod memory_tools;
 pub mod schemas;
 pub mod terminal_tools;
@@ -32,6 +33,7 @@ pub enum ToolCapability {
     WriteFile,
     ExecuteCommand,
     NetworkRead,
+    ExternalMcp,
 }
 
 #[derive(Debug, Clone)]
@@ -109,6 +111,7 @@ pub struct ToolContext {
     pub diagnostics_service: Arc<RwLock<Option<diagnostics::DiagnosticService>>>,
     pub vfs: Arc<RwLock<Option<vfs::VfsEngine>>>,
     pub agent_working_dir: Arc<RwLock<Option<PathBuf>>>,
+    pub lsp_manager: Arc<crate::lsp::LspManager>,
 }
 
 impl ToolContext {
@@ -275,6 +278,7 @@ impl ToolRegistry {
         fs_tools::register(&reg);
         terminal_tools::register(&reg);
         graph_tools::register(&reg);
+        lsp_tools::register(&reg);
         memory_tools::register(&reg);
         web_tools::register(&reg);
         reg
@@ -291,6 +295,12 @@ impl ToolRegistry {
         }
         if !handler.description().is_empty() {
             if let Ok(mut schemas) = self.dynamic_schemas.write() {
+                schemas.retain(|item| {
+                    item.get("function")
+                        .and_then(|f| f.get("name"))
+                        .and_then(|n| n.as_str())
+                        != Some(primary.as_str())
+                });
                 schemas.push(serde_json::json!({
                     "type": "function",
                     "function": {
@@ -300,6 +310,24 @@ impl ToolRegistry {
                     }
                 }));
             }
+        }
+    }
+
+    /// Unregisters all dynamically registered handlers and schemas matching `prefix`
+    /// (used when disconnecting or restarting an MCP server).
+    pub fn unregister_prefix(&self, prefix: &str) {
+        if let Ok(mut map) = self.handlers.write() {
+            map.retain(|k, _| !k.starts_with(prefix));
+        }
+        if let Ok(mut schemas) = self.dynamic_schemas.write() {
+            schemas.retain(|item| {
+                let name = item
+                    .get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("");
+                !name.starts_with(prefix)
+            });
         }
     }
 

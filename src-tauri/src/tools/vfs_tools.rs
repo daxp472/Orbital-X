@@ -26,6 +26,7 @@ impl ToolHandler for VfsShadowWriteTool {
             let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
             let engine = ctx.get_or_create_vfs_engine()?;
             engine.write_file(Path::new(path_str), content).await?;
+            ctx.lsp_manager.sync_shadow_document(path_str, content).await;
             let diffs = engine.get_pending_diffs().await;
             let file_diff = diffs.into_iter().find(|d| d.path == path_str);
             Ok(ToolOutput::new(serde_json::json!({ "staged": true, "path": path_str, "diff": file_diff })))
@@ -109,6 +110,7 @@ impl ToolHandler for WriteFileTool {
 
             if ctx.mode == AgentMode::Dev {
                 vfs_engine.write_file(Path::new(path), content).await?;
+                ctx.lsp_manager.sync_shadow_document(path, content).await;
                 let diffs = vfs_engine.get_pending_diffs().await;
                 let file_diff = diffs.into_iter().find(|d| d.path == path);
                 return Ok(ToolOutput::new(serde_json::json!({
@@ -121,6 +123,7 @@ impl ToolHandler for WriteFileTool {
             }
 
             vfs_engine.write_file(Path::new(path), content).await?;
+            ctx.lsp_manager.sync_shadow_document(path, content).await;
             let commit_summary = vfs_engine.commit_transaction().await?;
 
             let diff = {
@@ -215,6 +218,7 @@ impl ToolHandler for PatchFileTool {
 
             if ctx.mode == AgentMode::Dev {
                 vfs_engine.write_file(Path::new(path), &patched_content).await?;
+                ctx.lsp_manager.sync_shadow_document(path, &patched_content).await;
                 let diffs = vfs_engine.get_pending_diffs().await;
                 let file_diff = diffs.into_iter().find(|d| d.path == path);
                 return Ok(ToolOutput::new(serde_json::json!({
@@ -227,6 +231,7 @@ impl ToolHandler for PatchFileTool {
             }
 
             vfs_engine.write_file(Path::new(path), &patched_content).await?;
+            ctx.lsp_manager.sync_shadow_document(path, &patched_content).await;
             let commit_summary = vfs_engine.commit_transaction().await?;
 
             let diff = {
