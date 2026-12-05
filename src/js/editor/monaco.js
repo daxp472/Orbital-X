@@ -466,44 +466,944 @@ export function initMonaco(containerElement) {
   if (editors.left) return editors.left;
   loadEditorSettings();
 
-  monaco.editor.defineTheme('orbital-dark-theme', {
-    base: 'vs-dark', inherit: true,
-    rules: [
-      { token: 'comment', foreground: '6e7681', fontStyle: 'italic' },
-      { token: 'keyword', foreground: 'bc8cff', fontStyle: 'bold' },
-      { token: 'string', foreground: '39c5bb' },
-      { token: 'number', foreground: 'f0883e' },
-      { token: 'type', foreground: '58a6ff' },
-      { token: 'function', foreground: '58a6ff' },
-    ],
-    colors: {
-      'editor.background': '#1f1f1f', 'editor.foreground': '#f0f6fc',
-      'editorCursor.foreground': '#39c5bb', 'editor.lineHighlightBackground': '#252526',
-      'editorLineNumber.foreground': '#6e7681', 'editorLineNumber.activeForeground': '#39c5bb',
-      'editor.selectionBackground': '#264f78', 'editor.inactiveSelectionBackground': '#1e3852',
-    }
-  });
+  // ============================================================================
+// Orbital Cobalt Monaco Themes
+// Four themes matching app's [data-theme]: orbit-dark, nebula-light, midnight-slate, high-contrast
+// ============================================================================
 
-  monaco.editor.defineTheme('orbital-light-theme', {
-    base: 'vs', inherit: true,
-    rules: [
-      { token: 'comment', foreground: '6e7781', fontStyle: 'italic' },
-      { token: 'keyword', foreground: '8250df', fontStyle: 'bold' },
-      { token: 'string', foreground: '059669' },
-      { token: 'number', foreground: 'bc4c00' },
-      { token: 'type', foreground: '0066b8' },
-      { token: 'function', foreground: '0066b8' },
-    ],
-    colors: {
-      'editor.background': '#ffffff', 'editor.foreground': '#24292f',
-      'editorCursor.foreground': '#059669', 'editor.lineHighlightBackground': '#f6f8fa',
-      'editorLineNumber.foreground': '#8c959f', 'editorLineNumber.activeForeground': '#059669',
-      'editor.selectionBackground': '#b6e3ff', 'editor.inactiveSelectionBackground': '#d0e8ff',
-    }
-  });
+// 1. ORBIT DARK (default) — Orbital Cobalt palette
+// Canvas: #0B0D12, Surface: #10131A, Elevated: #161A23
+monaco.editor.defineTheme('orbital-cobalt-dark', {
+  base: 'vs-dark', inherit: true,
+  rules: [
+    { token: 'comment', foreground: '6E778A', fontStyle: 'italic' },           // --text-muted, italic ON
+    { token: 'keyword', foreground: 'C5A3FF', fontStyle: 'bold' },             // purple-blue from brand gradient
+    { token: 'keyword.control', foreground: 'C5A3FF', fontStyle: 'bold' },
+    { token: 'keyword.operator', foreground: '82AAFF' },                       // blue variant
+    { token: 'string', foreground: '7FD8BE' },                                 // teal-green from brand gradient end (#34E89E)
+    { token: 'string.regexp', foreground: '9CE5C7' },
+    { token: 'number', foreground: 'E5B567' },                                 // warm amber
+    { token: 'type', foreground: 'FF8C94' },                                   // muted red
+    { token: 'type.identifier', foreground: 'FF8C94' },
+    { token: 'class', foreground: 'FF8C94' },
+    { token: 'interface', foreground: 'FF8C94' },
+    { token: 'enum', foreground: 'FF8C94' },
+    { token: 'function', foreground: '4FC3FF' },                               // bright cyan-blue
+    { token: 'function.call', foreground: '4FC3FF' },
+    { token: 'variable', foreground: 'D0D7E0' },                               // primary text
+    { token: 'variable.parameter', foreground: 'D0D7E0' },
+    { token: 'property', foreground: 'A5B4FC' },                               // soft blue
+    { token: 'constant', foreground: 'F0A56E' },                               // amber-orange
+    { token: 'namespace', foreground: 'C5A3FF' },
+    { token: 'tag', foreground: '82AAFF' },
+    { token: 'attribute.name', foreground: 'A5B4FC' },
+    { token: 'attribute.value', foreground: '7FD8BE' },
+    { token: 'punctuation', foreground: '8B949E' },
+    { token: 'bracket', foreground: '8B949E' },
+  ],
+  colors: {
+    // Core editor surfaces — match Orbital Cobalt elevation ramp exactly
+    'editor.background': '#0B0D12',           // --bg-canvas (deepest)
+    'editor.foreground': '#E6EDF3',           // --text-primary
+    'editorWidget.background': '#10131A',     // --bg-surface (dropdowns, hovers)
+    'editorSuggestWidget.background': '#10131A',
+    'editorSuggestWidget.border': '#1D222E',  // --border-color
+    'editorSuggestWidget.highlightForeground': '#4F7CFF',
+    'editorSuggestWidget.selectedBackground': '#161A23', // --bg-elevated
+    'editorHoverWidget.background': '#10131A',
+    'editorHoverWidget.border': '#1D222E',
+    'editorGhostText.foreground': '#6E778A80', // --text-muted at 50%
+
+    // Gutter & line numbers
+    'editorGutter.background': '#0B0D12',     // same as editor.background (seamless)
+    'editorGutter.modifiedBackground': '#161A23',
+    'editorGutter.addedBackground': '#15251F',  // muted green tint
+    'editorGutter.deletedBackground': '#251D1C', // muted red tint
+    'editorLineNumber.foreground': '#6E778A',   // --text-muted
+    'editorLineNumber.activeForeground': '#4F7CFF', // --color-primary
+
+    // Current line highlight — subtle rgba(255,255,255,0.03) over #0B0D12 ≈ #12151D
+    'editor.lineHighlightBackground': '#12151D', // represents rgba(255,255,255,0.03) over #0B0D12
+    'editor.lineHighlightBorder': '#1D222E',     // --border-color
+
+    // Cursor & selection
+    'editorCursor.foreground': '#4F7CFF',       // --color-primary (brand blue)
+    'editor.selectionBackground': '#1E2A4A',    // blue-tinted, subtle
+    'editor.selectionForeground': '#FFFFFF',
+    'editor.inactiveSelectionBackground': '#162030',
+    'editor.selectionHighlightBackground': '#141E32', // even more subtle
+
+    // Find match
+    'editor.findMatchBackground': '#3D2E0F',    // amber tint
+    'editor.findMatchHighlightBackground': '#2D220F',
+    'editor.findRangeHighlightBackground': '#2D220F',
+
+    // Bracket matching
+    'editorBracketMatch.background': '#1D222E80',
+    'editorBracketMatch.border': '#4F7CFF80',
+
+    // Indent guides — subtle rgba(255,255,255,0.06) ≈ #171C28, active slightly brighter
+    'editorIndentGuide.background': '#171C28',
+    'editorIndentGuide.activeBackground': '#252C3E',
+    'editorActiveIndentGuides.background': '#252C3E',
+
+    // Rulers
+    'editorRuler.foreground': '#1D222E',
+
+    // Code lens
+    'editorCodeLens.foreground': '#6E778A',
+
+    // Link
+    'editorLink.activeForeground': '#4F7CFF',
+
+    // Whitespace
+    'editorWhitespace.foreground': '#252C3E',
+
+    // Diff editor — clean muted gutter colors
+    'diffEditor.insertedTextBackground': '#15251F',   // muted green bg
+    'diffEditor.removedTextBackground': '#251D1C',    // muted red bg
+    'diffEditor.insertedTextBorder': '#1D222E',
+    'diffEditor.removedTextBorder': '#1D222E',
+    'diffEditor.diagonalFill': '#1D222E40',
+    'diffEditor.overviewRulerInsertedForeground': '#34D399',
+    'diffEditor.overviewRulerDeletedForeground': '#F87171',
+    'diffEditor.overviewRulerModifiedForeground': '#60A5FA',
+
+    // Line-level diff (inline)
+    'editorOverviewRuler.border': '#1D222E',
+    'editorOverviewRuler.findMatchForeground': '#D29922',
+    'editorOverviewRuler.errorForeground': '#F85149',
+    'editorOverviewRuler.warningForeground': '#D29922',
+
+    // Inline diff decorations
+    'diff.insertedTextBackground': '#0F1F1A',     // very subtle green line highlight
+    'diff.removedTextBackground': '#211716',      // very subtle red line highlight
+    'diff.insertedLineBackground': '#15251F',     // inserted line bg (gutter)
+    'diff.removedLineBackground': '#251D1C',      // removed line bg (gutter)
+    'diffBorder': '#1D222E',                      // diff border
+
+    // Scrollbar
+    'scrollbarSlider.background': '#2A2F3E80',
+    'scrollbarSlider.hoverBackground': '#3A4154',
+    'scrollbarSlider.activeBackground': '#4A5268',
+
+    // Minimap
+    'minimap.background': '#0B0D12',
+    'minimapSlider.background': '#2A2F3E80',
+    'minimapSlider.hoverBackground': '#3A4154',
+    'minimapSlider.activeBackground': '#4A5268',
+    'minimap.findMatchHighlight': '#D29922',
+    'minimap.errorHighlight': '#F85149',
+    'minimap.warningHighlight': '#D29922',
+
+    // Peek view
+    'peekViewEditor.background': '#0B0D12',
+    'peekViewEditor.matchHighlightBackground': '#3D2E0F',
+    'peekViewResult.background': '#10131A',
+    'peekViewResult.matchHighlightBackground': '#3D2E0F',
+    'peekViewResult.selectionBackground': '#1E2A4A',
+    'peekViewResult.selectionForeground': '#FFFFFF',
+    'peekViewTitle.background': '#10131A',
+    'peekViewTitleLabel.foreground': '#E6EDF3',
+    'peekViewTitleDescription.foreground': '#6E778A',
+
+    // Reference search
+    'editorOverviewRuler.commonContentForeground': '#4F7CFF',
+    'editorOverviewRuler.currentContentForeground': '#34D399',
+    'editorOverviewRuler.incomingContentForeground': '#F87171',
+
+    // Error/warning squiggles
+    'editorError.foreground': '#F85149',
+    'editorWarning.foreground': '#D29922',
+    'editorInfo.foreground': '#4F7CFF',
+    'editorHint.foreground': '#34D399',
+
+    // Input/textarea backgrounds
+    'input.background': '#10131A',
+    'input.foreground': '#E6EDF3',
+    'input.border': '#1D222E',
+    'input.placeholderForeground': '#6E778A',
+    'inputOption.activeBackground': '#161A23',
+    'inputOption.activeBorder': '#4F7CFF',
+    'inputOption.activeForeground': '#E6EDF3',
+    'inputValidation.errorBackground': '#2A1212',
+    'inputValidation.errorBorder': '#F85149',
+    'inputValidation.warningBackground': '#2A2412',
+    'inputValidation.warningBorder': '#D29922',
+    'inputValidation.infoBackground': '#121E2A',
+    'inputValidation.infoBorder': '#4F7CFF',
+
+    // Badge / status
+    'badge.background': '#1E2A4A',
+    'badge.foreground': '#A5B4FC',
+
+    // Progress bar
+    'progressBar.background': '#4F7CFF',
+
+    // List / tree (file explorer, command palette)
+    'list.activeSelectionBackground': '#1E2A4A',
+    'list.activeSelectionForeground': '#FFFFFF',
+    'list.inactiveSelectionBackground': '#162030',
+    'list.inactiveSelectionForeground': '#E6EDF3',
+    'list.hoverBackground': '#161A23',
+    'list.hoverForeground': '#FFFFFF',
+    'list.focusBackground': '#1E2A4A',
+    'list.focusForeground': '#FFFFFF',
+    'list.highlightForeground': '#4F7CFF',
+    'list.dropBackground': '#1E2A4A80',
+
+    // Tab styling
+    'tab.activeBackground': '#0B0D12',
+    'tab.inactiveBackground': '#10131A',
+    'tab.activeForeground': '#E6EDF3',
+    'tab.inactiveForeground': '#8B949E',
+    'tab.border': '#1D222E',
+    'tab.activeBorder': '#4F7CFF',
+    'tab.unfocusedActiveBorder': '#1D222E',
+    'tab.hoverBackground': '#161A23',
+
+    // Panel / terminal
+    'panel.background': '#0B0D12',
+    'panel.border': '#1D222E',
+    'panelTitle.activeBorder': '#4F7CFF',
+    'panelTitle.activeForeground': '#E6EDF3',
+    'panelTitle.inactiveForeground': '#6E778A',
+
+    // Status bar
+    'statusBar.background': '#0B0D12',
+    'statusBar.foreground': '#8B949E',
+    'statusBar.border': '#1D222E',
+    'statusBar.debuggingBackground': '#4F7CFF',
+    'statusBar.debuggingForeground': '#FFFFFF',
+    'statusBarItem.remoteBackground': '#1E2A4A',
+    'statusBarItem.remoteForeground': '#A5B4FC',
+
+    // Activity bar
+    'activityBar.background': '#0B0D12',
+    'activityBar.foreground': '#E6EDF3',
+    'activityBar.border': '#1D222E',
+    'activityBar.activeBackground': '#161A23',
+    'activityBar.activeBorder': '#4F7CFF',
+
+    // Side bar
+    'sideBar.background': '#0B0D12',
+    'sideBar.foreground': '#E6EDF3',
+    'sideBar.border': '#1D222E',
+    'sideBarSectionHeader.background': '#10131A',
+    'sideBarSectionHeader.foreground': '#6E778A',
+    'sideBarTitle.foreground': '#E6EDF3',
+
+    // Title bar
+    'titleBar.activeBackground': '#0B0D12',
+    'titleBar.activeForeground': '#E6EDF3',
+    'titleBar.inactiveBackground': '#0B0D12',
+    'titleBar.inactiveForeground': '#6E778A',
+    'titleBar.border': '#1D222E',
+
+    // Notification toasts
+    'notificationCenterHeader.background': '#10131A',
+    'notificationCenterHeader.foreground': '#E6EDF3',
+    'notifications.background': '#10131A',
+    'notifications.foreground': '#E6EDF3',
+    'notifications.border': '#1D222E',
+    'notificationLink.foreground': '#4F7CFF',
+
+    // Extension buttons
+    'extensionButton.prominentBackground': '#4F7CFF',
+    'extensionButton.prominentForeground': '#FFFFFF',
+    'extensionButton.prominentHoverBackground': '#668DFF',
+
+    // Git decoration
+    'gitDecoration.addedResourceForeground': '#34D399',
+    'gitDecoration.modifiedResourceForeground': '#60A5FA',
+    'gitDecoration.deletedResourceForeground': '#F87171',
+    'gitDecoration.untrackedResourceForeground': '#34D399',
+    'gitDecoration.ignoredResourceForeground': '#6E778A',
+    'gitDecoration.conflictingResourceForeground': '#F87171',
+    'gitDecoration.submoduleResourceForeground': '#8B949E',
+  }
+});
+
+// 2. NEBULA LIGHT — Clean, high-contrast light theme with cobalt accents
+// Canvas: #F7F9FC, Surface: #FFFFFF, Elevated: #FFFFFF
+monaco.editor.defineTheme('orbital-cobalt-light', {
+  base: 'vs', inherit: true,
+  rules: [
+    { token: 'comment', foreground: '7A828E', fontStyle: 'italic' },
+    { token: 'keyword', foreground: '2563EB', fontStyle: 'bold' },
+    { token: 'keyword.control', foreground: '2563EB', fontStyle: 'bold' },
+    { token: 'keyword.operator', foreground: '3B82F6' },
+    { token: 'string', foreground: '0E9F6E' },
+    { token: 'string.regexp', foreground: '16A34A' },
+    { token: 'number', foreground: 'BC4C00' },
+    { token: 'type', foreground: 'DC2626' },
+    { token: 'type.identifier', foreground: 'DC2626' },
+    { token: 'class', foreground: 'DC2626' },
+    { token: 'interface', foreground: 'DC2626' },
+    { token: 'enum', foreground: 'DC2626' },
+    { token: 'function', foreground: '0369A1' },
+    { token: 'function.call', foreground: '0369A1' },
+    { token: 'variable', foreground: '1F2430' },
+    { token: 'variable.parameter', foreground: '1F2430' },
+    { token: 'property', foreground: '1D4ED8' },
+    { token: 'constant', foreground: 'B45309' },
+    { token: 'namespace', foreground: '6D28D9' },
+    { token: 'tag', foreground: '2563EB' },
+    { token: 'attribute.name', foreground: '1D4ED8' },
+    { token: 'attribute.value', foreground: '0E9F6E' },
+    { token: 'punctuation', foreground: '656D76' },
+    { token: 'bracket', foreground: '656D76' },
+  ],
+  colors: {
+    'editor.background': '#F7F9FC',           // --bg-canvas (light)
+    'editor.foreground': '#1F2430',           // --text-primary
+    'editorWidget.background': '#FFFFFF',     // --bg-surface
+    'editorSuggestWidget.background': '#FFFFFF',
+    'editorSuggestWidget.border': '#D0D7DE',  // --border-color
+    'editorSuggestWidget.highlightForeground': '#2563EB',
+    'editorSuggestWidget.selectedBackground': '#EAF0F6', // --bg-hover
+    'editorHoverWidget.background': '#FFFFFF',
+    'editorHoverWidget.border': '#D0D7DE',
+    'editorGhostText.foreground': '#8B949E80',
+
+    'editorGutter.background': '#F7F9FC',
+    'editorGutter.modifiedBackground': '#EAF0F6',
+    'editorGutter.addedBackground': '#E6F4EA',
+    'editorGutter.deletedBackground': '#FCE8E6',
+    'editorLineNumber.foreground': '#8B949E',
+    'editorLineNumber.activeForeground': '#2563EB',
+
+    'editor.lineHighlightBackground': '#EAF0F6', // --bg-hover
+    'editor.lineHighlightBorder': '#D0D7DE',
+
+    'editorCursor.foreground': '#2563EB',       // --color-primary (cobalt)
+    'editor.selectionBackground': '#B6E3FF',
+    'editor.selectionForeground': '#1F2430',
+    'editor.inactiveSelectionBackground': '#D0E8FF',
+    'editor.selectionHighlightBackground': '#D0E8FF',
+
+    'editor.findMatchBackground': '#FEF3C7',
+    'editor.findMatchHighlightBackground': '#FDE68A',
+    'editor.findRangeHighlightBackground': '#FDE68A',
+
+    'editorBracketMatch.background': '#D0D7DE80',
+    'editorBracketMatch.border': '#2563EB80',
+
+    'editorIndentGuide.background': '#D0D7DE',
+    'editorIndentGuide.activeBackground': '#94A3B8',
+    'editorActiveIndentGuides.background': '#94A3B8',
+
+    'editorRuler.foreground': '#D0D7DE',
+
+    'editorCodeLens.foreground': '#8B949E',
+
+    'editorLink.activeForeground': '#2563EB',
+
+    'editorWhitespace.foreground': '#D0D7DE',
+
+    'diffEditor.insertedTextBackground': '#E6F4EA',
+    'diffEditor.removedTextBackground': '#FCE8E6',
+    'diffEditor.insertedTextBorder': '#D0D7DE',
+    'diffEditor.removedTextBorder': '#D0D7DE',
+    'diffEditor.diagonalFill': '#D0D7DE40',
+    'diffEditor.overviewRulerInsertedForeground': '#059669',
+    'diffEditor.overviewRulerDeletedForeground': '#CF222E',
+    'diffEditor.overviewRulerModifiedForeground': '#0969DA',
+
+    'editorOverviewRuler.border': '#D0D7DE',
+    'editorOverviewRuler.findMatchForeground': '#B45309',
+    'editorOverviewRuler.errorForeground': '#CF222E',
+    'editorOverviewRuler.warningForeground': '#B45309',
+
+    'diff.insertedTextBackground': '#E6F4EA',
+    'diff.removedTextBackground': '#FCE8E6',
+    'diff.insertedLineBackground': '#E6F4EA',
+    'diff.removedLineBackground': '#FCE8E6',
+    'diffBorder': '#D0D7DE',
+
+    'scrollbarSlider.background': '#94A3B880',
+    'scrollbarSlider.hoverBackground': '#656D76',
+    'scrollbarSlider.activeBackground': '#4A5568',
+
+    'minimap.background': '#F7F9FC',
+    'minimapSlider.background': '#94A3B880',
+    'minimapSlider.hoverBackground': '#656D76',
+    'minimapSlider.activeBackground': '#4A5568',
+    'minimap.findMatchHighlight': '#B45309',
+    'minimap.errorHighlight': '#CF222E',
+    'minimap.warningHighlight': '#B45309',
+
+    'peekViewEditor.background': '#F7F9FC',
+    'peekViewEditor.matchHighlightBackground': '#FEF3C7',
+    'peekViewResult.background': '#FFFFFF',
+    'peekViewResult.matchHighlightBackground': '#FEF3C7',
+    'peekViewResult.selectionBackground': '#B6E3FF',
+    'peekViewResult.selectionForeground': '#1F2430',
+    'peekViewTitle.background': '#FFFFFF',
+    'peekViewTitleLabel.foreground': '#1F2430',
+    'peekViewTitleDescription.foreground': '#8B949E',
+
+    'editorOverviewRuler.commonContentForeground': '#2563EB',
+    'editorOverviewRuler.currentContentForeground': '#059669',
+    'editorOverviewRuler.incomingContentForeground': '#CF222E',
+
+    'editorError.foreground': '#CF222E',
+    'editorWarning.foreground': '#B45309',
+    'editorInfo.foreground': '#2563EB',
+    'editorHint.foreground': '#059669',
+
+    'input.background': '#FFFFFF',
+    'input.foreground': '#1F2430',
+    'input.border': '#D0D7DE',
+    'input.placeholderForeground': '#8B949E',
+    'inputOption.activeBackground': '#EAF0F6',
+    'inputOption.activeBorder': '#2563EB',
+    'inputOption.activeForeground': '#1F2430',
+    'inputValidation.errorBackground': '#FCE8E6',
+    'inputValidation.errorBorder': '#CF222E',
+    'inputValidation.warningBackground': '#FEF3C7',
+    'inputValidation.warningBorder': '#B45309',
+    'inputValidation.infoBackground': '#EAF0F6',
+    'inputValidation.infoBorder': '#2563EB',
+
+    'badge.background': '#DBEAFE',
+    'badge.foreground': '#1D4ED8',
+
+    'progressBar.background': '#2563EB',
+
+    'list.activeSelectionBackground': '#DBEAFE',
+    'list.activeSelectionForeground': '#1F2430',
+    'list.inactiveSelectionBackground': '#EAF0F6',
+    'list.inactiveSelectionForeground': '#1F2430',
+    'list.hoverBackground': '#EAF0F6',
+    'list.hoverForeground': '#1F2430',
+    'list.focusBackground': '#DBEAFE',
+    'list.focusForeground': '#1F2430',
+    'list.highlightForeground': '#2563EB',
+    'list.dropBackground': '#DBEAFE80',
+
+    'tab.activeBackground': '#F7F9FC',
+    'tab.inactiveBackground': '#EAF0F6',
+    'tab.activeForeground': '#1F2430',
+    'tab.inactiveForeground': '#656D76',
+    'tab.border': '#D0D7DE',
+    'tab.activeBorder': '#2563EB',
+    'tab.unfocusedActiveBorder': '#D0D7DE',
+    'tab.hoverBackground': '#FFFFFF',
+
+    'panel.background': '#F7F9FC',
+    'panel.border': '#D0D7DE',
+    'panelTitle.activeBorder': '#2563EB',
+    'panelTitle.activeForeground': '#1F2430',
+    'panelTitle.inactiveForeground': '#8B949E',
+
+    'statusBar.background': '#F7F9FC',
+    'statusBar.foreground': '#656D76',
+    'statusBar.border': '#D0D7DE',
+    'statusBar.debuggingBackground': '#2563EB',
+    'statusBar.debuggingForeground': '#FFFFFF',
+    'statusBarItem.remoteBackground': '#DBEAFE',
+    'statusBarItem.remoteForeground': '#1D4ED8',
+
+    'activityBar.background': '#F7F9FC',
+    'activityBar.foreground': '#1F2430',
+    'activityBar.border': '#D0D7DE',
+    'activityBar.activeBackground': '#EAF0F6',
+    'activityBar.activeBorder': '#2563EB',
+
+    'sideBar.background': '#F7F9FC',
+    'sideBar.foreground': '#1F2430',
+    'sideBar.border': '#D0D7DE',
+    'sideBarSectionHeader.background': '#FFFFFF',
+    'sideBarSectionHeader.foreground': '#8B949E',
+    'sideBarTitle.foreground': '#1F2430',
+
+    'titleBar.activeBackground': '#F7F9FC',
+    'titleBar.activeForeground': '#1F2430',
+    'titleBar.inactiveBackground': '#F7F9FC',
+    'titleBar.inactiveForeground': '#8B949E',
+    'titleBar.border': '#D0D7DE',
+
+    'notificationCenterHeader.background': '#FFFFFF',
+    'notificationCenterHeader.foreground': '#1F2430',
+    'notifications.background': '#FFFFFF',
+    'notifications.foreground': '#1F2430',
+    'notifications.border': '#D0D7DE',
+    'notificationLink.foreground': '#2563EB',
+
+    'extensionButton.prominentBackground': '#2563EB',
+    'extensionButton.prominentForeground': '#FFFFFF',
+    'extensionButton.prominentHoverBackground': '#3B82F6',
+
+    'gitDecoration.addedResourceForeground': '#059669',
+    'gitDecoration.modifiedResourceForeground': '#0969DA',
+    'gitDecoration.deletedResourceForeground': '#CF222E',
+    'gitDecoration.untrackedResourceForeground': '#059669',
+    'gitDecoration.ignoredResourceForeground': '#8B949E',
+    'gitDecoration.conflictingResourceForeground': '#CF222E',
+    'gitDecoration.submoduleResourceForeground': '#656D76',
+  }
+});
+
+// 3. MIDNIGHT SLATE — Deep blue-grey professional theme with cool accents
+// Canvas: #0F1420, Surface: #111827, Elevated: #161F33
+monaco.editor.defineTheme('orbital-cobalt-slate', {
+  base: 'vs-dark', inherit: true,
+  rules: [
+    { token: 'comment', foreground: '64748B', fontStyle: 'italic' },      // --text-muted (slate 500)
+    { token: 'keyword', foreground: 'A78BFA', fontStyle: 'bold' },        // violet 400
+    { token: 'keyword.control', foreground: 'A78BFA', fontStyle: 'bold' },
+    { token: 'keyword.operator', foreground: '60A5FA' },                  // blue 400
+    { token: 'string', foreground: '34D399' },                            // emerald 400
+    { token: 'string.regexp', foreground: '6EE7B7' },
+    { token: 'number', foreground: 'FBBF24' },                            // amber 400
+    { token: 'type', foreground: 'F87171' },                              // red 400
+    { token: 'type.identifier', foreground: 'F87171' },
+    { token: 'class', foreground: 'F87171' },
+    { token: 'interface', foreground: 'F87171' },
+    { token: 'enum', foreground: 'F87171' },
+    { token: 'function', foreground: '22D3EE' },                          // cyan 400
+    { token: 'function.call', foreground: '22D3EE' },
+    { token: 'variable', foreground: 'E2E8F0' },                          // slate 200
+    { token: 'variable.parameter', foreground: 'E2E8F0' },
+    { token: 'property', foreground: '93C5FD' },                          // blue 300
+    { token: 'constant', foreground: 'FBBF24' },
+    { token: 'namespace', foreground: 'C084FC' },                         // violet 300
+    { token: 'tag', foreground: '60A5FA' },
+    { token: 'attribute.name', foreground: '93C5FD' },
+    { token: 'attribute.value', foreground: '34D399' },
+    { token: 'punctuation', foreground: '94A3B8' },
+    { token: 'bracket', foreground: '94A3B8' },
+  ],
+  colors: {
+    'editor.background': '#0F1420',           // --bg-base (deep midnight)
+    'editor.foreground': '#E2E8F0',           // --text-primary (slate 200)
+    'editorWidget.background': '#111827',     // --bg-surface (slate 900)
+    'editorSuggestWidget.background': '#111827',
+    'editorSuggestWidget.border': '#1F2D4D',  // --bg-hover
+    'editorSuggestWidget.highlightForeground': '#22D3EE',
+    'editorSuggestWidget.selectedBackground': '#161F33', // --bg-card
+    'editorHoverWidget.background': '#111827',
+    'editorHoverWidget.border': '#1F2D4D',
+    'editorGhostText.foreground': '#64748B80',
+
+    'editorGutter.background': '#0F1420',
+    'editorGutter.modifiedBackground': '#161F33',
+    'editorGutter.addedBackground': '#0F201A',
+    'editorGutter.deletedBackground': '#200F12',
+    'editorLineNumber.foreground': '#64748B',
+    'editorLineNumber.activeForeground': '#22D3EE',
+
+    'editor.lineHighlightBackground': '#161F33', // slightly elevated
+    'editor.lineHighlightBorder': '#1F2D4D',
+
+    'editorCursor.foreground': '#22D3EE',       // --accent-cyan
+    'editor.selectionBackground': '#1A3A5C',    // cyan-tinted
+    'editor.selectionForeground': '#FFFFFF',
+    'editor.inactiveSelectionBackground': '#142D4A',
+    'editor.selectionHighlightBackground': '#10253A',
+
+    'editor.findMatchBackground': '#3D3010',
+    'editor.findMatchHighlightBackground': '#2D220F',
+    'editor.findRangeHighlightBackground': '#2D220F',
+
+    'editorBracketMatch.background': '#1F2D4D80',
+    'editorBracketMatch.border': '#22D3EE80',
+
+    'editorIndentGuide.background': '#1A2A4A',
+    'editorIndentGuide.activeBackground': '#2A3F5E',
+    'editorActiveIndentGuides.background': '#2A3F5E',
+
+    'editorRuler.foreground': '#1F2D4D',
+
+    'editorCodeLens.foreground': '#64748B',
+
+    'editorLink.activeForeground': '#22D3EE',
+
+    'editorWhitespace.foreground': '#2A3F5E',
+
+    'diffEditor.insertedTextBackground': '#0F201A',
+    'diffEditor.removedTextBackground': '#200F12',
+    'diffEditor.insertedTextBorder': '#1F2D4D',
+    'diffEditor.removedTextBorder': '#1F2D4D',
+    'diffEditor.diagonalFill': '#1F2D4D40',
+    'diffEditor.overviewRulerInsertedForeground': '#34D399',
+    'diffEditor.overviewRulerDeletedForeground': '#F87171',
+    'diffEditor.overviewRulerModifiedForeground': '#60A5FA',
+
+    'editorOverviewRuler.border': '#1F2D4D',
+    'editorOverviewRuler.findMatchForeground': '#FBBF24',
+    'editorOverviewRuler.errorForeground': '#F87171',
+    'editorOverviewRuler.warningForeground': '#FBBF24',
+
+    'diff.insertedTextBackground': '#0A1A14',
+    'diff.removedTextBackground': '#1A0A0C',
+    'diff.insertedLineBackground': '#0F201A',
+    'diff.removedLineBackground': '#200F12',
+    'diffBorder': '#1F2D4D',
+
+    'scrollbarSlider.background': '#2A3F5E80',
+    'scrollbarSlider.hoverBackground': '#3A506E',
+    'scrollbarSlider.activeBackground': '#4A607E',
+
+    'minimap.background': '#0F1420',
+    'minimapSlider.background': '#2A3F5E80',
+    'minimapSlider.hoverBackground': '#3A506E',
+    'minimapSlider.activeBackground': '#4A607E',
+    'minimap.findMatchHighlight': '#FBBF24',
+    'minimap.errorHighlight': '#F87171',
+    'minimap.warningHighlight': '#FBBF24',
+
+    'peekViewEditor.background': '#0F1420',
+    'peekViewEditor.matchHighlightBackground': '#3D3010',
+    'peekViewResult.background': '#111827',
+    'peekViewResult.matchHighlightBackground': '#3D3010',
+    'peekViewResult.selectionBackground': '#1A3A5C',
+    'peekViewResult.selectionForeground': '#FFFFFF',
+    'peekViewTitle.background': '#111827',
+    'peekViewTitleLabel.foreground': '#E2E8F0',
+    'peekViewTitleDescription.foreground': '#64748B',
+
+    'editorOverviewRuler.commonContentForeground': '#22D3EE',
+    'editorOverviewRuler.currentContentForeground': '#34D399',
+    'editorOverviewRuler.incomingContentForeground': '#F87171',
+
+    'editorError.foreground': '#F87171',
+    'editorWarning.foreground': '#FBBF24',
+    'editorInfo.foreground': '#22D3EE',
+    'editorHint.foreground': '#34D399',
+
+    'input.background': '#111827',
+    'input.foreground': '#E2E8F0',
+    'input.border': '#1F2D4D',
+    'input.placeholderForeground': '#64748B',
+    'inputOption.activeBackground': '#161F33',
+    'inputOption.activeBorder': '#22D3EE',
+    'inputOption.activeForeground': '#E2E8F0',
+    'inputValidation.errorBackground': '#2A1010',
+    'inputValidation.errorBorder': '#F87171',
+    'inputValidation.warningBackground': '#2A2410',
+    'inputValidation.warningBorder': '#FBBF24',
+    'inputValidation.infoBackground': '#101A2A',
+    'inputValidation.infoBorder': '#22D3EE',
+
+    'badge.background': '#1A3A5C',
+    'badge.foreground': '#93C5FD',
+
+    'progressBar.background': '#22D3EE',
+
+    'list.activeSelectionBackground': '#1A3A5C',
+    'list.activeSelectionForeground': '#FFFFFF',
+    'list.inactiveSelectionBackground': '#142D4A',
+    'list.inactiveSelectionForeground': '#E2E8F0',
+    'list.hoverBackground': '#161F33',
+    'list.hoverForeground': '#FFFFFF',
+    'list.focusBackground': '#1A3A5C',
+    'list.focusForeground': '#FFFFFF',
+    'list.highlightForeground': '#22D3EE',
+    'list.dropBackground': '#1A3A5C80',
+
+    'tab.activeBackground': '#0F1420',
+    'tab.inactiveBackground': '#111827',
+    'tab.activeForeground': '#E2E8F0',
+    'tab.inactiveForeground': '#94A3B8',
+    'tab.border': '#1F2D4D',
+    'tab.activeBorder': '#22D3EE',
+    'tab.unfocusedActiveBorder': '#1F2D4D',
+    'tab.hoverBackground': '#161F33',
+
+    'panel.background': '#0F1420',
+    'panel.border': '#1F2D4D',
+    'panelTitle.activeBorder': '#22D3EE',
+    'panelTitle.activeForeground': '#E2E8F0',
+    'panelTitle.inactiveForeground': '#64748B',
+
+    'statusBar.background': '#0F1420',
+    'statusBar.foreground': '#94A3B8',
+    'statusBar.border': '#1F2D4D',
+    'statusBar.debuggingBackground': '#22D3EE',
+    'statusBar.debuggingForeground': '#000000',
+    'statusBarItem.remoteBackground': '#1A3A5C',
+    'statusBarItem.remoteForeground': '#93C5FD',
+
+    'activityBar.background': '#0F1420',
+    'activityBar.foreground': '#E2E8F0',
+    'activityBar.border': '#1F2D4D',
+    'activityBar.activeBackground': '#161F33',
+    'activityBar.activeBorder': '#22D3EE',
+
+    'sideBar.background': '#0F1420',
+    'sideBar.foreground': '#E2E8F0',
+    'sideBar.border': '#1F2D4D',
+    'sideBarSectionHeader.background': '#111827',
+    'sideBarSectionHeader.foreground': '#64748B',
+    'sideBarTitle.foreground': '#E2E8F0',
+
+    'titleBar.activeBackground': '#0F1420',
+    'titleBar.activeForeground': '#E2E8F0',
+    'titleBar.inactiveBackground': '#0F1420',
+    'titleBar.inactiveForeground': '#64748B',
+    'titleBar.border': '#1F2D4D',
+
+    'notificationCenterHeader.background': '#111827',
+    'notificationCenterHeader.foreground': '#E2E8F0',
+    'notifications.background': '#111827',
+    'notifications.foreground': '#E2E8F0',
+    'notifications.border': '#1F2D4D',
+    'notificationLink.foreground': '#22D3EE',
+
+    'extensionButton.prominentBackground': '#22D3EE',
+    'extensionButton.prominentForeground': '#000000',
+    'extensionButton.prominentHoverBackground': '#38BDF8',
+
+    'gitDecoration.addedResourceForeground': '#34D399',
+    'gitDecoration.modifiedResourceForeground': '#60A5FA',
+    'gitDecoration.deletedResourceForeground': '#F87171',
+    'gitDecoration.untrackedResourceForeground': '#34D399',
+    'gitDecoration.ignoredResourceForeground': '#64748B',
+    'gitDecoration.conflictingResourceForeground': '#F87171',
+    'gitDecoration.submoduleResourceForeground': '#94A3B8',
+  }
+});
+
+// 4. HIGH CONTRAST — Maximum accessibility, WCAG AAA compliant
+// Canvas: #000000 (pure black), Surface: #0A0A0A, Elevated: #121212
+monaco.editor.defineTheme('orbital-cobalt-high-contrast', {
+  base: 'vs-dark', inherit: true,
+  rules: [
+    { token: 'comment', foreground: '999999', fontStyle: 'italic' },      // --text-muted
+    { token: 'keyword', foreground: 'FF75FF', fontStyle: 'bold' },        // bright magenta
+    { token: 'keyword.control', foreground: 'FF75FF', fontStyle: 'bold' },
+    { token: 'keyword.operator', foreground: '66CCFF' },                  // bright cyan-blue
+    { token: 'string', foreground: '4DFFFF' },                            // bright cyan
+    { token: 'string.regexp', foreground: '6EFFFF' },
+    { token: 'number', foreground: 'FFCC00' },                            // bright amber/yellow
+    { token: 'type', foreground: 'FF6B6B' },                              // bright red
+    { token: 'type.identifier', foreground: 'FF6B6B' },
+    { token: 'class', foreground: 'FF6B6B' },
+    { token: 'interface', foreground: 'FF6B6B' },
+    { token: 'enum', foreground: 'FF6B6B' },
+    { token: 'function', foreground: '00FFFF' },                          // pure cyan
+    { token: 'function.call', foreground: '00FFFF' },
+    { token: 'variable', foreground: 'FFFFFF' },                          // pure white
+    { token: 'variable.parameter', foreground: 'FFFFFF' },
+    { token: 'property', foreground: '99CCFF' },                          // light blue
+    { token: 'constant', foreground: 'FFCC00' },
+    { token: 'namespace', foreground: 'CC99FF' },                         // bright purple
+    { token: 'tag', foreground: '66CCFF' },
+    { token: 'attribute.name', foreground: '99CCFF' },
+    { token: 'attribute.value', foreground: '4DFFFF' },
+    { token: 'punctuation', foreground: 'CCCCCC' },                       // --text-secondary
+    { token: 'bracket', foreground: 'CCCCCC' },
+  ],
+  colors: {
+    'editor.background': '#000000',           // --bg-base (pure black)
+    'editor.foreground': '#FFFFFF',           // --text-primary (pure white)
+    'editorWidget.background': '#0A0A0A',     // --bg-surface
+    'editorSuggestWidget.background': '#0A0A0A',
+    'editorSuggestWidget.border': '#666666',  // --border-color
+    'editorSuggestWidget.highlightForeground': '#00FFFF',
+    'editorSuggestWidget.selectedBackground': '#121212', // --bg-card
+    'editorHoverWidget.background': '#0A0A0A',
+    'editorHoverWidget.border': '#666666',
+    'editorGhostText.foreground': '#99999980',
+
+    'editorGutter.background': '#000000',
+    'editorGutter.modifiedBackground': '#121212',
+    'editorGutter.addedBackground': '#003300',
+    'editorGutter.deletedBackground': '#330000',
+    'editorLineNumber.foreground': '#999999',
+    'editorLineNumber.activeForeground': '#00FFFF',
+
+    'editor.lineHighlightBackground': '#121212', // --bg-card
+    'editor.lineHighlightBorder': '#444444',     // --border-subtle
+
+    'editorCursor.foreground': '#FFFF00',       // yellow cursor for max visibility (--accent-focus)
+    'editor.selectionBackground': '#004466',    // blue-tinted
+    'editor.selectionForeground': '#FFFFFF',
+    'editor.inactiveSelectionBackground': '#003344',
+    'editor.selectionHighlightBackground': '#002233',
+
+    'editor.findMatchBackground': '#333300',
+    'editor.findMatchHighlightBackground': '#222200',
+    'editor.findRangeHighlightBackground': '#222200',
+
+    'editorBracketMatch.background': '#44444480',
+    'editorBracketMatch.border': '#FFFF0080',
+
+    'editorIndentGuide.background': '#333333',
+    'editorIndentGuide.activeBackground': '#666666',
+    'editorActiveIndentGuides.background': '#666666',
+
+    'editorRuler.foreground': '#444444',
+
+    'editorCodeLens.foreground': '#999999',
+
+    'editorLink.activeForeground': '#00FFFF',
+
+    'editorWhitespace.foreground': '#444444',
+
+    'diffEditor.insertedTextBackground': '#003300',
+    'diffEditor.removedTextBackground': '#330000',
+    'diffEditor.insertedTextBorder': '#666666',
+    'diffEditor.removedTextBorder': '#666666',
+    'diffEditor.diagonalFill': '#66666640',
+    'diffEditor.overviewRulerInsertedForeground': '#00FF00',
+    'diffEditor.overviewRulerDeletedForeground': '#FF4444',
+    'diffEditor.overviewRulerModifiedForeground': '#66CCFF',
+
+    'editorOverviewRuler.border': '#444444',
+    'editorOverviewRuler.findMatchForeground': '#FFCC00',
+    'editorOverviewRuler.errorForeground': '#FF4444',
+    'editorOverviewRuler.warningForeground': '#FFCC00',
+
+    'diff.insertedTextBackground': '#002200',
+    'diff.removedTextBackground': '#220000',
+    'diff.insertedLineBackground': '#003300',
+    'diff.removedLineBackground': '#330000',
+    'diffBorder': '#666666',
+
+    'scrollbarSlider.background': '#66666680',
+    'scrollbarSlider.hoverBackground': '#999999',
+    'scrollbarSlider.activeBackground': '#CCCCCC',
+
+    'minimap.background': '#000000',
+    'minimapSlider.background': '#66666680',
+    'minimapSlider.hoverBackground': '#999999',
+    'minimapSlider.activeBackground': '#CCCCCC',
+    'minimap.findMatchHighlight': '#FFCC00',
+    'minimap.errorHighlight': '#FF4444',
+    'minimap.warningHighlight': '#FFCC00',
+
+    'peekViewEditor.background': '#000000',
+    'peekViewEditor.matchHighlightBackground': '#333300',
+    'peekViewResult.background': '#0A0A0A',
+    'peekViewResult.matchHighlightBackground': '#333300',
+    'peekViewResult.selectionBackground': '#004466',
+    'peekViewResult.selectionForeground': '#FFFFFF',
+    'peekViewTitle.background': '#0A0A0A',
+    'peekViewTitleLabel.foreground': '#FFFFFF',
+    'peekViewTitleDescription.foreground': '#999999',
+
+    'editorOverviewRuler.commonContentForeground': '#00FFFF',
+    'editorOverviewRuler.currentContentForeground': '#00FF00',
+    'editorOverviewRuler.incomingContentForeground': '#FF4444',
+
+    'editorError.foreground': '#FF4444',
+    'editorWarning.foreground': '#FFCC00',
+    'editorInfo.foreground': '#00FFFF',
+    'editorHint.foreground': '#00FF00',
+
+    'input.background': '#0A0A0A',
+    'input.foreground': '#FFFFFF',
+    'input.border': '#888888',              // --border-input
+    'input.placeholderForeground': '#999999',
+    'inputOption.activeBackground': '#121212',
+    'inputOption.activeBorder': '#FFFF00',  // --accent-focus (yellow)
+    'inputOption.activeForeground': '#FFFFFF',
+    'inputValidation.errorBackground': '#2A0000',
+    'inputValidation.errorBorder': '#FF4444',
+    'inputValidation.warningBackground': '#2A2400',
+    'inputValidation.warningBorder': '#FFCC00',
+    'inputValidation.infoBackground': '#001A2A',
+    'inputValidation.infoBorder': '#00FFFF',
+
+    'badge.background': '#004466',
+    'badge.foreground': '#99CCFF',
+
+    'progressBar.background': '#FFFF00',    // yellow
+
+    'list.activeSelectionBackground': '#004466',
+    'list.activeSelectionForeground': '#FFFFFF',
+    'list.inactiveSelectionBackground': '#003344',
+    'list.inactiveSelectionForeground': '#FFFFFF',
+    'list.hoverBackground': '#121212',
+    'list.hoverForeground': '#FFFFFF',
+    'list.focusBackground': '#004466',
+    'list.focusForeground': '#FFFFFF',
+    'list.highlightForeground': '#FFFF00',
+    'list.dropBackground': '#00446680',
+
+    'tab.activeBackground': '#000000',
+    'tab.inactiveBackground': '#0A0A0A',
+    'tab.activeForeground': '#FFFFFF',
+    'tab.inactiveForeground': '#CCCCCC',
+    'tab.border': '#666666',
+    'tab.activeBorder': '#FFFF00',          // yellow focus
+    'tab.unfocusedActiveBorder': '#666666',
+    'tab.hoverBackground': '#121212',
+
+    'panel.background': '#000000',
+    'panel.border': '#666666',
+    'panelTitle.activeBorder': '#FFFF00',
+    'panelTitle.activeForeground': '#FFFFFF',
+    'panelTitle.inactiveForeground': '#999999',
+
+    'statusBar.background': '#000000',
+    'statusBar.foreground': '#CCCCCC',
+    'statusBar.border': '#666666',
+    'statusBar.debuggingBackground': '#FFFF00',
+    'statusBar.debuggingForeground': '#000000',
+    'statusBarItem.remoteBackground': '#004466',
+    'statusBarItem.remoteForeground': '#99CCFF',
+
+    'activityBar.background': '#000000',
+    'activityBar.foreground': '#FFFFFF',
+    'activityBar.border': '#666666',
+    'activityBar.activeBackground': '#121212',
+    'activityBar.activeBorder': '#FFFF00',
+
+    'sideBar.background': '#000000',
+    'sideBar.foreground': '#FFFFFF',
+    'sideBar.border': '#666666',
+    'sideBarSectionHeader.background': '#0A0A0A',
+    'sideBarSectionHeader.foreground': '#999999',
+    'sideBarTitle.foreground': '#FFFFFF',
+
+    'titleBar.activeBackground': '#000000',
+    'titleBar.activeForeground': '#FFFFFF',
+    'titleBar.inactiveBackground': '#000000',
+    'titleBar.inactiveForeground': '#999999',
+    'titleBar.border': '#666666',
+
+    'notificationCenterHeader.background': '#0A0A0A',
+    'notificationCenterHeader.foreground': '#FFFFFF',
+    'notifications.background': '#0A0A0A',
+    'notifications.foreground': '#FFFFFF',
+    'notifications.border': '#666666',
+    'notificationLink.foreground': '#00FFFF',
+
+    'extensionButton.prominentBackground': '#FFFF00',
+    'extensionButton.prominentForeground': '#000000',
+    'extensionButton.prominentHoverBackground': '#FFFF33',
+
+    'gitDecoration.addedResourceForeground': '#00FF00',
+    'gitDecoration.modifiedResourceForeground': '#66CCFF',
+    'gitDecoration.deletedResourceForeground': '#FF4444',
+    'gitDecoration.untrackedResourceForeground': '#00FF00',
+    'gitDecoration.ignoredResourceForeground': '#999999',
+    'gitDecoration.conflictingResourceForeground': '#FF4444',
+    'gitDecoration.submoduleResourceForeground': '#CCCCCC',
+  }
+});
 
   const activeTheme = document.documentElement.getAttribute('data-theme') || 'orbit-dark';
-  const initialMonacoTheme = activeTheme === 'nebula-light' ? 'orbital-light-theme' : 'orbital-dark-theme';
+  const themeMap = {
+    // New theme names
+    'orbit-dark': 'orbital-cobalt-dark',
+    'nebula-light': 'orbital-cobalt-light',
+    'midnight-slate': 'orbital-cobalt-slate',
+    'high-contrast': 'orbital-cobalt-high-contrast',
+    // Legacy aliases (for backward compatibility with persisted state)
+    'theme-dark': 'orbital-cobalt-dark',
+    'dark': 'orbital-cobalt-dark',
+    'theme-light': 'orbital-cobalt-light',
+    'light': 'orbital-cobalt-light',
+    'theme-hc': 'orbital-cobalt-high-contrast',
+    'hc': 'orbital-cobalt-high-contrast',
+    'midnight-blue': 'orbital-cobalt-slate',
+  };
+  const initialMonacoTheme = themeMap[activeTheme] || themeMap['orbit-dark'];
   const s = editorSettings();
 
   editors.left = monaco.editor.create(containerElement, {
@@ -2681,7 +3581,7 @@ export function openSplitRight() {
 
   const s = editorSettings();
   editors.right = monaco.editor.create(document.getElementById('monaco-container-right'), {
-    theme: editors.left?.getOption(monaco.editor.EditorOption.theme) || 'orbital-dark-theme',
+    theme: editors.left?.getOption(monaco.editor.EditorOption.theme) || 'orbital-cobalt-dark',
     automaticLayout: true,
     fontSize: s.fontSize, fontFamily: s.fontFamily, fontLigatures: s.fontLigatures,
     lineHeight: s.lineHeight, letterSpacing: s.letterSpacing,
@@ -3228,43 +4128,24 @@ export function updateFontSize(size) {
 }
 
 export function syncMonacoThemeFromCss(themeName) {
-  const isLight = themeName === 'nebula-light' || document.body.classList.contains('theme-light');
-  const cs = getComputedStyle(document.body);
-  const pick = (v, fb) => {
-    const val = cs.getPropertyValue(v).trim();
-    return /^#[0-9a-fA-F]{3,8}$/.test(val) ? val : fb;
+  // Map app data-theme values to Monaco theme names
+  // Includes legacy aliases for backward compatibility with persisted state
+  const themeMap = {
+    // New theme names
+    'orbit-dark': 'orbital-cobalt-dark',
+    'nebula-light': 'orbital-cobalt-light',
+    'midnight-slate': 'orbital-cobalt-slate',
+    'high-contrast': 'orbital-cobalt-high-contrast',
+    // Legacy aliases
+    'theme-dark': 'orbital-cobalt-dark',
+    'dark': 'orbital-cobalt-dark',
+    'theme-light': 'orbital-cobalt-light',
+    'light': 'orbital-cobalt-light',
+    'theme-hc': 'orbital-cobalt-high-contrast',
+    'hc': 'orbital-cobalt-high-contrast',
+    'midnight-blue': 'orbital-cobalt-slate',
   };
-
-  const bgEditor = pick('--bg-editor', isLight ? '#ffffff' : '#181b24');
-  const fgPrimary = pick('--text-primary', isLight ? '#24292f' : '#e6edf3');
-  const accent = pick('--accent-primary', pick('--accent-cyan', isLight ? '#059669' : '#39c5bb'));
-  const bgLine = pick('--bg-surface', isLight ? '#f6f8fa' : '#1d212b');
-  const fgMuted = pick('--text-muted', isLight ? '#8c959f' : '#6e7681');
-
-  const id = isLight ? 'orbital-light-theme' : 'orbital-dark-theme';
-  monaco.editor.defineTheme(id, {
-    base: isLight ? 'vs' : 'vs-dark',
-    inherit: true,
-    rules: [
-      { token: 'comment', foreground: fgMuted.replace('#', ''), fontStyle: 'italic' },
-      { token: 'keyword', foreground: isLight ? '8250df' : 'bc8cff', fontStyle: 'bold' },
-      { token: 'string', foreground: accent.replace('#', '') },
-      { token: 'number', foreground: isLight ? 'bc4c00' : 'f0883e' },
-      { token: 'type', foreground: isLight ? '0066b8' : '58a6ff' },
-      { token: 'function', foreground: isLight ? '0066b8' : '58a6ff' },
-    ],
-    colors: {
-      'editor.background': bgEditor,
-      'editor.foreground': fgPrimary,
-      'editorCursor.foreground': accent,
-      'editor.lineHighlightBackground': bgLine,
-      'editorLineNumber.foreground': fgMuted,
-      'editorLineNumber.activeForeground': accent,
-      'editor.selectionBackground': isLight ? '#b6e3ff' : '#264f78',
-      'editor.inactiveSelectionBackground': isLight ? '#d0e8ff' : '#1e3852',
-    }
-  });
-  return id;
+  return themeMap[themeName] || themeMap['orbit-dark']; // default to orbit-dark
 }
 
 export function updateTheme(themeName) {
