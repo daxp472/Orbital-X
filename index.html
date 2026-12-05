@@ -10,7 +10,10 @@
   <link rel="stylesheet" href="./src/styles/tokens.css" />
   <link rel="stylesheet" href="./src/styles/themes.css" />
   <link rel="stylesheet" href="./src/styles/layout.css" />
-  <link rel="stylesheet" href="./src/styles/components.css" />
+  <link rel="stylesheet" href="./src/styles/components/chrome.css" />
+  <link rel="stylesheet" href="./src/styles/components/explorer.css" />
+  <link rel="stylesheet" href="./src/styles/components/composer.css" />
+  <link rel="stylesheet" href="./src/styles/components/overlays.css" />
   <link rel="stylesheet" href="./src/styles/polish.css" />
   <!-- Google Fonts: Inter and JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -37,7 +40,7 @@
     <!-- Top Titlebar -->
     <header class="titlebar" id="app-titlebar" data-tauri-drag-region>
       <div class="titlebar-left" data-tauri-drag-region="false">
-        <div class="titlebar-logo" id="btn-about-orbital" title="Orbital X — v2.5.1 (Click for About)" data-tauri-drag-region="false">
+        <div class="titlebar-logo" id="btn-about-orbital" title="Orbital X — v2.5.2 (Click for About)" data-tauri-drag-region="false">
           <img src="/logo.png" alt="Orbital X" class="titlebar-logo-img" />
           <span class="titlebar-brand-name">Orbital X</span>
         </div>
@@ -72,7 +75,7 @@
 
       <div class="titlebar-right" data-tauri-drag-region="false">
         <!-- Quick Mode Pill in Header with Interactive Switcher -->
-        <div style="position: relative;">
+        <div class="header-mode-wrap" style="position: relative;">
           <div class="mode-pill dev" id="header-mode-pill" title="Click to choose Agent Operating Mode">
             <span class="mode-dot"></span>
             <span id="header-mode-text">DEV MODE</span>
@@ -552,18 +555,24 @@
                 Open a workspace or select a file to begin coding.
               </div>
 
-              <div style="display: flex; gap: 8px; margin-top: 8px;">
-                <button class="btn btn-primary" id="btn-welcome-open-folder">Open Workspace Folder</button>
+              <div class="empty-actions-row" style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap;">
+                <button class="btn btn-primary" id="btn-welcome-open-folder">Open Folder</button>
+                <button class="btn btn-secondary" id="btn-welcome-clone">Clone Repo</button>
                 <button class="btn btn-secondary" id="btn-welcome-onboarding">Run Setup Wizard</button>
+              </div>
+
+              <div class="empty-recents">
+                <div class="empty-recents-header">Recent Workspaces</div>
+                <div id="welcome-recents-empty"></div>
               </div>
 
               <div class="shortcut-grid">
                 <div class="shortcut-item"><span>Open Folder</span> <kbd>Ctrl+O</kbd></div>
+                <div class="shortcut-item"><span>Quick Open File</span> <kbd>Ctrl+P</kbd></div>
+                <div class="shortcut-item"><span>Focus Agent Chat</span> <kbd>Ctrl+L</kbd></div>
+                <div class="shortcut-item"><span>Zen Mode</span> <kbd>Ctrl+K</kbd></div>
                 <div class="shortcut-item"><span>Save File</span> <kbd>Ctrl+S</kbd></div>
-                <div class="shortcut-item"><span>Quick Find</span> <kbd>Ctrl+F</kbd></div>
-                <div class="shortcut-item"><span>Toggle Agent</span> <kbd>Ctrl+Shift+A</kbd></div>
-                <div class="shortcut-item"><span>Run Tests</span> <kbd>Ctrl+Shift+T</kbd></div>
-                <div class="shortcut-item"><span>Cycle Mode</span> <kbd>Alt+M</kbd></div>
+                <div class="shortcut-item"><span>Command Palette</span> <kbd>Ctrl+Shift+P</kbd></div>
               </div>
             </div>
           </div>
@@ -872,35 +881,35 @@
           <div class="composer-chips-bar" id="composer-chips-bar" style="display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none;">
             <button class="action-chip" id="chip-tag-codebase" title="Tag entire codebase context and send (Alt+Enter)">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent-cyan)" stroke-width="2" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
-              <span>@codebase</span>
+              <span>@codebase <span class="chip-latency" data-latency="tag-codebase">• 12ms</span></span>
             </button>
             <button class="action-chip" id="chip-tag-graph" title="Query semantic AST dependency graph (@graph)">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent-purple)" stroke-width="2" style="flex-shrink:0;"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
-              <span>@graph</span>
+              <span>@graph <span class="chip-latency" data-latency="tag-graph">• 8ms</span></span>
             </button>
             <button class="action-chip" id="chip-verify-build" title="Test and verify built code/project compilation">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent-green)" stroke-width="2" style="flex-shrink:0;"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
-              <span>Verify Build</span>
+              <span>Verify Build <span class="chip-latency" data-latency="verify-build">• 15ms</span></span>
             </button>
             <button class="action-chip" id="chip-plan" title="Generate structured implementation plan (/plan)">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent-purple)" stroke-width="2" style="flex-shrink:0;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
-              <span>Plan</span>
+              <span>Plan <span class="chip-latency" data-latency="plan">• 22ms</span></span>
             </button>
             <button class="action-chip" id="chip-explain" title="Explain workspace architecture & entrypoints">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent-cyan)" stroke-width="2" style="flex-shrink:0;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-              <span>Architecture</span>
+              <span>Architecture <span class="chip-latency" data-latency="explain">• 18ms</span></span>
             </button>
             <button class="action-chip" id="chip-validate" title="Run tests and validate project health">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent-green)" stroke-width="2" style="flex-shrink:0;"><path d="M10 2v7.31"></path><path d="M14 9.3V2"></path><path d="M8.5 2h7"></path><path d="M14 9.3a6.5 6.5 0 1 1-4 0"></path><path d="M5.52 16h12.96"></path></svg>
-              <span>Run Tests</span>
+              <span>Run Tests <span class="chip-latency" data-latency="validate">• 25ms</span></span>
             </button>
             <button class="action-chip" id="chip-review" title="Review recent file diffs">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent-orange)" stroke-width="2" style="flex-shrink:0;"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
-              <span>Review Diff</span>
+              <span>Review Diff <span class="chip-latency" data-latency="review">• 10ms</span></span>
             </button>
             <button class="action-chip" id="chip-undo" title="Rollback last AI modification">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent-purple)" stroke-width="2" style="flex-shrink:0;"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
-              <span>Undo</span>
+              <span>Undo <span class="chip-latency" data-latency="undo">• 5ms</span></span>
             </button>
           </div>
 
@@ -2325,7 +2334,7 @@
           <img src="/logo.png" alt="Orbital X" style="width: 44px; height: 44px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 18px rgba(57, 197, 187, 0.5);" />
           <div>
             <div style="font-size: 17px; font-weight: 700;" id="welcome-modal-title">Orbital X</div>
-            <div style="font-size: 11px; color: var(--text-muted);">v2.5.1 · The AI-native IDE for everyone</div>
+            <div style="font-size: 11px; color: var(--text-muted);">v2.5.2 · The AI-native IDE for everyone</div>
           </div>
         </div>
 
@@ -2846,7 +2855,7 @@
           <div class="about-logo-halo"></div>
           <img src="/logo.png" alt="Orbital X Planet Logo" class="about-logo-img" />
           <h2 class="about-title">Orbital X</h2>
-          <div class="about-version-badge">Version 2.5.1 • Desktop Release</div>
+          <div class="about-version-badge">Version 2.5.2 • Desktop Release</div>
           <p class="about-tagline">High-Performance, Memory-Conscious AI Desktop Coding IDE</p>
         </div>
 
