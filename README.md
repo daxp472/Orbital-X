@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2.0-blueviolet.svg?logo=tauri)](https://tauri.app)
 [![Rust](https://img.shields.io/badge/Rust-1.90%2B-orange.svg?logo=rust)](https://www.rust-lang.org)
-[![Version](https://img.shields.io/badge/Release-v2.5.1-emerald.svg)](https://github.com/daxp472/Orbital-X/releases/latest)
+[![Version](https://img.shields.io/badge/Release-v2.5.2-emerald.svg)](https://github.com/daxp472/Orbital-X/releases/latest)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-0078d4.svg)](https://github.com/daxp472/Orbital-X/releases/latest)
 [![Tests](https://img.shields.io/badge/cargo%20test-112%2F112%20passed-brightgreen.svg)](.github/workflows/ci.yml)
 
