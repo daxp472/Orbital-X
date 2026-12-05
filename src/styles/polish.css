@@ -1,12 +1,12 @@
-/* ==========================================================================
-   Orbital X — UI Polish Layer (polish.css)
+﻿/* ==========================================================================
+   Orbital X â€” UI Polish Layer (polish.css)
    Accessibility, responsiveness, and theme-consistency fixes layered on top
    of tokens/themes/layout/components. Loaded last so overrides win.
    ========================================================================== */
 
 /* ---------- Crisp Apple HIG .focus-ring utility & Keyboard Focus ---------- */
 .focus-ring {
-  outline: 2px solid var(--accent-primary, var(--border-focus, #39c5bb)) !important;
+  outline: 2px solid var(--accent-primary, var(--border-focus, #4F7CFF)) !important;
   outline-offset: 2px !important;
 }
 
@@ -47,7 +47,7 @@ input:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
 .terminal-session-item:focus-visible {
-  outline: 2px solid var(--accent-primary, var(--border-focus, #39c5bb));
+  outline: 2px solid var(--accent-primary, var(--border-focus, #4F7CFF));
   outline-offset: 2px;
   border-radius: var(--radius-xs, 4px);
 }
@@ -58,7 +58,7 @@ select:focus-visible,
 .select-input:focus-visible {
   outline: none;
   border-color: var(--border-focus, var(--accent-cyan));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--border-focus, #39c5bb) 25%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--border-focus, #4F7CFF) 25%, transparent);
 }
 
 /* ---------- Reduced motion ---------- */
@@ -309,7 +309,7 @@ body.theme-light .settings-sidebar,
 }
 
 /* ==========================================================================
-   Part A/B/C/D — tabs, split editor, status bar, command palette
+   Part A/B/C/D â€” tabs, split editor, status bar, command palette
    ========================================================================== */
 
 /* --- A1: tab drag & drop --- */
@@ -513,7 +513,7 @@ body.theme-light .settings-sidebar,
 }
 
 /* ==========================================================================
-   Part E — professional terminal
+   Part E â€” professional terminal
    ========================================================================== */
 .terminal-tabbar-row {
   display: flex;
@@ -646,11 +646,11 @@ body.theme-light .settings-sidebar,
 }
 
 .term-gutter-circle.term-gutter-done {
-  color: #388bfd; /* blue circle ● */
+  color: #388bfd; /* blue circle â— */
 }
 
 .term-gutter-circle.term-gutter-active {
-  color: #8b949e; /* hollow circle ○ */
+  color: #8b949e; /* hollow circle â—‹ */
 }
 
 .term-gutter-circle.term-gutter-blank {
@@ -773,7 +773,7 @@ body.theme-light .settings-sidebar,
   display: none !important;
 }
 .terminal-inline-run:hover {
-  background: rgba(57, 197, 187, 0.14);
+  background: rgba(var(--accent-cyan-rgb), 0.14);
   color: var(--accent-cyan);
 }
 .term-link {
@@ -813,7 +813,7 @@ body.theme-light .settings-sidebar,
 .terminal-rename-input { z-index: 5; }
 
 /* ==========================================================================
-   Part F — git panel
+   Part F â€” git panel
    ========================================================================== */
 .git-branch-header {
   padding: 8px 10px;
@@ -1035,7 +1035,7 @@ body.theme-light .settings-sidebar,
 }
 
 /* ==========================================================================
-   Part G — settings overhaul
+   Part G â€” settings overhaul
    ========================================================================== */
 .kb-combo {
   font-family: var(--font-mono);
@@ -1060,7 +1060,7 @@ body.theme-light .settings-sidebar,
 }
 
 /* ==========================================================================
-   Parts H/I/J — agent chat & AI panels
+   Parts H/I/J â€” agent chat & AI panels
    ========================================================================== */
 .timeline-compact-divider {
   display: flex;
@@ -1080,8 +1080,8 @@ body.theme-light .settings-sidebar,
   gap: 6px;
   padding: 4px 10px;
   border-radius: var(--radius-full);
-  background: rgba(57, 197, 187, 0.08);
-  border: 1px solid rgba(57, 197, 187, 0.25);
+  background: rgba(var(--accent-cyan-rgb), 0.08);
+  border: 1px solid rgba(var(--accent-cyan-rgb), 0.25);
   color: var(--accent-cyan);
   font-size: 11px;
   font-weight: 500;
@@ -1206,7 +1206,7 @@ body.theme-light .settings-sidebar,
 .debug-card summary { user-select: none; }
 
 /* ==========================================================================
-   Smooth motion pass — splash exit, panels, cards, modals, tabs
+   Smooth motion pass â€” splash exit, panels, cards, modals, tabs
    ========================================================================== */
 
 /* Splash: fade + scale-out instead of a bare opacity swap */
@@ -1367,7 +1367,7 @@ body.theme-light .settings-sidebar,
 }
 .sidebar-outline-section summary::before,
 .sidebar-timeline-section summary::before {
-  content: '▶';
+  content: 'â–¶';
   font-size: 8px;
   transition: transform 0.15s;
 }
@@ -1407,7 +1407,7 @@ body.theme-light .settings-sidebar,
 }
 
 /* ==========================================================================
-   Toast notification polish — glass effect, better sizing, animations
+   Toast notification polish â€” glass effect, better sizing, animations
    ========================================================================== */
 .toast-item {
   min-width: 280px;
@@ -1415,8 +1415,8 @@ body.theme-light .settings-sidebar,
   padding: 0;
   border-radius: var(--radius-md, 12px);
   background: rgba(22, 25, 33, 0.95);
-  backdrop-filter: blur(20px) saturate(1.4);
-  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: var(--glass-blur-lg);
+  -webkit-backdrop-filter: var(--glass-blur-lg);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.3),
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -1531,7 +1531,7 @@ body.theme-light .settings-sidebar,
    UI Polish: Outline/Timeline styling, empty states, terminal share button
    ========================================================================== */
 
-/* Outline & Timeline — better collapsed styling with visible indicators */
+/* Outline & Timeline â€” better collapsed styling with visible indicators */
 .sidebar-outline-section,
 .sidebar-timeline-section {
   border: 1px solid var(--border-subtle);
@@ -1605,7 +1605,7 @@ body.theme-light .settings-sidebar,
   overflow-y: auto;
 }
 
-/* Empty file tree state — more welcoming */
+/* Empty file tree state â€” more welcoming */
 #file-tree-container .empty-state,
 .view-explorer .empty-state {
   text-align: center;
@@ -1616,7 +1616,7 @@ body.theme-light .settings-sidebar,
   margin-bottom: 8px;
 }
 
-/* Terminal share button — compact, icon-only with tooltip */
+/* Terminal share button â€” compact, icon-only with tooltip */
 .terminal-share-btn {
   font-size: 0;
   width: 28px;
@@ -1646,7 +1646,7 @@ body.theme-light .settings-sidebar,
   background: color-mix(in srgb, var(--accent-cyan) 8%, transparent);
 }
 
-/* Explorer top sections — compact filter + favorites/recents */
+/* Explorer top sections â€” compact filter + favorites/recents */
 #explorer-top-sections {
   border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 6px;
@@ -1669,7 +1669,7 @@ body.theme-light .settings-sidebar,
   color: var(--text-secondary);
 }
 
-/* Sidebar header — cleaner look */
+/* Sidebar header â€” cleaner look */
 .sidebar-header {
   border-bottom: 1px solid var(--border-subtle);
   padding: 6px 10px;
@@ -1702,8 +1702,8 @@ body.theme-light .settings-sidebar,
 }
 
 .composer-box:focus-within {
-  border-color: rgba(57, 197, 187, 0.45);
-  box-shadow: 0 0 0 2px rgba(57, 197, 187, 0.12), 0 6px 20px rgba(0, 0, 0, 0.25);
+  border-color: rgba(var(--accent-cyan-rgb), 0.45);
+  box-shadow: 0 0 0 2px rgba(var(--accent-cyan-rgb), 0.12), 0 6px 20px rgba(0, 0, 0, 0.25);
 }
 
 /* Dedicated top bar for modes and model selectors */
@@ -1826,7 +1826,7 @@ body.theme-light .settings-sidebar,
 }
 
 .composer-mode-btn.active {
-  background: rgba(57, 197, 187, 0.15);
+  background: rgba(var(--accent-cyan-rgb), 0.15);
   color: var(--accent-cyan);
   font-weight: 600;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
@@ -1868,8 +1868,8 @@ body.theme-light .settings-sidebar,
   font-size: 11px;
   padding: 3px 8px;
   border-radius: 14px;
-  background: rgba(57, 197, 187, 0.08);
-  border: 1px solid rgba(57, 197, 187, 0.35);
+  background: rgba(var(--accent-cyan-rgb), 0.08);
+  border: 1px solid rgba(var(--accent-cyan-rgb), 0.35);
   color: var(--accent-cyan);
   cursor: pointer;
   white-space: nowrap;
@@ -1885,7 +1885,7 @@ body.theme-light .settings-sidebar,
 }
 
 .composer-speculative-pill:hover {
-  background: rgba(57, 197, 187, 0.15);
+  background: rgba(var(--accent-cyan-rgb), 0.15);
   border-color: var(--accent-cyan);
 }
 
@@ -1929,14 +1929,14 @@ body.theme-light .settings-sidebar,
   color: #0d1117;
   cursor: pointer;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
-  box-shadow: 0 2px 6px rgba(57, 197, 187, 0.35);
+  box-shadow: 0 2px 6px rgba(var(--accent-cyan-rgb), 0.35);
   flex-shrink: 0;
   padding: 0;
 }
 
 .send-circle-btn:hover {
   transform: scale(1.06);
-  box-shadow: 0 4px 12px rgba(57, 197, 187, 0.45);
+  box-shadow: 0 4px 12px rgba(var(--accent-cyan-rgb), 0.45);
 }
 
 .send-circle-btn:active {
@@ -2068,10 +2068,11 @@ body.theme-light .settings-sidebar,
   height: 84vh !important;
   max-height: 84vh !important;
   background: rgba(14, 18, 26, 0.96) !important;
-  backdrop-filter: blur(32px) saturate(190%) !important;
+  backdrop-filter: var(--glass-blur-lg) !important;
+  -webkit-backdrop-filter: var(--glass-blur-lg) !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
   border-radius: 16px !important;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(57, 197, 187, 0.15) !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(var(--accent-cyan-rgb), 0.15) !important;
 }
 
 .memory-manager-tabs {
@@ -2106,10 +2107,10 @@ body.theme-light .settings-sidebar,
 }
 
 .memory-nav-tab.active {
-  background: rgba(57, 197, 187, 0.12) !important;
+  background: rgba(var(--accent-cyan-rgb), 0.12) !important;
   color: var(--accent-cyan) !important;
   font-weight: 600 !important;
-  border-color: rgba(57, 197, 187, 0.35) !important;
+  border-color: rgba(var(--accent-cyan-rgb), 0.35) !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
 }
 
@@ -2118,7 +2119,7 @@ body.theme-light .settings-sidebar,
   font-weight: 700;
   padding: 1px 7px;
   border-radius: 10px;
-  background: rgba(57, 197, 187, 0.18);
+  background: rgba(var(--accent-cyan-rgb), 0.18);
   color: var(--accent-cyan);
 }
 
@@ -2152,11 +2153,11 @@ body.theme-light .settings-sidebar,
 }
 
 .mem-filter-pill.active {
-  background: rgba(57, 197, 187, 0.15) !important;
-  border-color: rgba(57, 197, 187, 0.45) !important;
+  background: rgba(var(--accent-cyan-rgb), 0.15) !important;
+  border-color: rgba(var(--accent-cyan-rgb), 0.45) !important;
   color: var(--accent-cyan) !important;
   font-weight: 600 !important;
-  box-shadow: 0 0 12px rgba(57, 197, 187, 0.2) !important;
+  box-shadow: 0 0 12px rgba(var(--accent-cyan-rgb), 0.2) !important;
 }
 
 .mem-search-box {
@@ -2186,7 +2187,7 @@ body.theme-light .settings-sidebar,
 
 .mem-search-input:focus {
   border-color: var(--accent-cyan) !important;
-  box-shadow: 0 0 0 2px rgba(57, 197, 187, 0.2) !important;
+  box-shadow: 0 0 0 2px rgba(var(--accent-cyan-rgb), 0.2) !important;
   width: 240px;
 }
 
@@ -2213,8 +2214,8 @@ body.theme-light .settings-sidebar,
 
 .memory-modal-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(57, 197, 187, 0.3) !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), 0 0 16px rgba(57, 197, 187, 0.08) !important;
+  border-color: rgba(var(--accent-cyan-rgb), 0.3) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), 0 0 16px rgba(var(--accent-cyan-rgb), 0.08) !important;
 }
 
 .memory-card-header {
@@ -2290,8 +2291,8 @@ body.theme-light .settings-sidebar,
 }
 
 .mem-btn-edit:hover {
-  background: rgba(57, 197, 187, 0.14) !important;
-  border-color: rgba(57, 197, 187, 0.35) !important;
+  background: rgba(var(--accent-cyan-rgb), 0.14) !important;
+  border-color: rgba(var(--accent-cyan-rgb), 0.35) !important;
   color: var(--accent-cyan) !important;
 }
 
@@ -2343,7 +2344,8 @@ body.theme-light .settings-sidebar,
   position: absolute;
   inset: 0;
   background: rgba(10, 14, 20, 0.88);
-  backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: var(--glass-blur-lg);
+  -webkit-backdrop-filter: var(--glass-blur-lg);
   z-index: 50;
   display: flex;
   align-items: center;
@@ -2361,7 +2363,7 @@ body.theme-light .settings-sidebar,
   background: linear-gradient(145deg, rgba(23, 29, 38, 0.95) 0%, rgba(15, 19, 26, 0.98) 100%);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 14px;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(57, 197, 187, 0.15);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(var(--accent-cyan-rgb), 0.15);
   width: 100%;
   max-width: 680px;
   max-height: 90vh;
@@ -2384,7 +2386,7 @@ body.theme-light .settings-sidebar,
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  background: rgba(57, 197, 187, 0.14);
+  background: rgba(var(--accent-cyan-rgb), 0.14);
   color: var(--accent-cyan);
   display: flex;
   align-items: center;
@@ -2452,7 +2454,7 @@ body.theme-light .settings-sidebar,
 
 .mem-form-input:focus, .mem-form-select:focus {
   border-color: var(--accent-cyan) !important;
-  box-shadow: 0 0 0 2px rgba(57, 197, 187, 0.2) !important;
+  box-shadow: 0 0 0 2px rgba(var(--accent-cyan-rgb), 0.2) !important;
 }
 
 .mem-form-stars {
@@ -2496,7 +2498,7 @@ body.theme-light .settings-sidebar,
 
 .mem-form-textarea:focus {
   border-color: var(--accent-cyan) !important;
-  box-shadow: 0 0 0 2px rgba(57, 197, 187, 0.2) !important;
+  box-shadow: 0 0 0 2px rgba(var(--accent-cyan-rgb), 0.2) !important;
 }
 
 .mem-drawer-footer {
@@ -2510,8 +2512,8 @@ body.theme-light .settings-sidebar,
 
 /* Queued message banner */
 .agent-queued-message-banner {
-  background: rgba(57, 197, 187, 0.08);
-  border: 1px solid rgba(57, 197, 187, 0.3);
+  background: rgba(var(--accent-cyan-rgb), 0.08);
+  border: 1px solid rgba(var(--accent-cyan-rgb), 0.3);
   border-radius: 8px;
   padding: 8px 12px;
   margin: 6px 0;
@@ -2536,8 +2538,8 @@ body.theme-light .settings-sidebar,
 }
 
 .mem-tip-box {
-  background: rgba(57, 197, 187, 0.08);
-  border: 1px solid rgba(57, 197, 187, 0.25);
+  background: rgba(var(--accent-cyan-rgb), 0.08);
+  border: 1px solid rgba(var(--accent-cyan-rgb), 0.25);
   border-radius: 10px;
   color: var(--text-secondary);
 }
@@ -2612,3 +2614,4 @@ body.theme-light .settings-sidebar,
 .memory-manager-modal .btn:active {
   transform: scale(0.98);
 }
+
