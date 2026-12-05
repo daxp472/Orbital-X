@@ -984,7 +984,7 @@ export function applyTheme(themeName) {
     norm = 'theme-light';
   } else if (themeName === 'theme-hc' || themeName === 'hc' || themeName === 'high-contrast') {
     norm = 'theme-hc';
-  } else if (themeName === 'midnight-blue') {
+  } else if (themeName === 'midnight-blue' || themeName === 'midnight-slate') {
     norm = 'midnight-blue';
   } else {
     norm = 'theme-dark';
@@ -996,19 +996,26 @@ export function applyTheme(themeName) {
   document.body.classList.remove('theme-dark', 'theme-light', 'theme-hc', 'midnight-blue');
   document.body.classList.add(norm);
 
-  // Set data-theme on documentElement for styling compatibility
-  const legacyDataTheme = norm === 'theme-light' ? 'nebula-light' : (norm === 'theme-hc' ? 'theme-hc' : 'orbit-dark');
-  document.documentElement.setAttribute('data-theme', legacyDataTheme);
+  // Set data-theme on documentElement matching themes.css selectors
+  const dataTheme =
+    norm === 'theme-light'
+      ? 'nebula-light'
+      : norm === 'theme-hc'
+      ? 'high-contrast'
+      : norm === 'midnight-blue'
+      ? 'midnight-slate'
+      : 'orbit-dark';
+  document.documentElement.setAttribute('data-theme', dataTheme);
   document.documentElement.setAttribute('data-theme-name', norm);
   document.documentElement.classList.remove('theme-dark', 'theme-light', 'theme-hc', 'midnight-blue');
   document.documentElement.classList.add(norm);
-  document.body.setAttribute('data-theme', legacyDataTheme);
+  document.body.setAttribute('data-theme', dataTheme);
 
   // Persist to localStorage
   localStorage.setItem('orbital_theme', norm);
 
-  updateTheme(legacyDataTheme);
-  window.dispatchEvent(new CustomEvent('orbital:theme-changed', { detail: { theme: norm, legacyTheme: legacyDataTheme } }));
+  updateTheme(dataTheme);
+  window.dispatchEvent(new CustomEvent('orbital:theme-changed', { detail: { theme: norm, legacyTheme: dataTheme } }));
   persistState();
   notify('themeChanged', norm);
 }
