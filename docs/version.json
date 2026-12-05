@@ -1,13 +1,13 @@
 {
-  "version": "2.5.1",
-  "tag": "v2.5.1",
-  "release_date": "2026-12-03",
-  "download_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.1/Orbital.X_2.5.1_x64-setup.exe",
-  "portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.1/Orbital-X-Portable.zip",
-  "standalone_exe_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.1/orbital-x.exe",
-  "macos_dmg_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.1/Orbital.X_2.5.1_aarch64.dmg",
-  "macos_tar_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.1/Orbital.X_aarch64.app.tar.gz",
-  "linux_appimage_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.1/Orbital.X_2.5.1_amd64.AppImage",
-  "linux_deb_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.1/Orbital.X_2.5.1_amd64.deb",
-  "changelog": "v2.5.1: Native Rust LSP Client (rust-analyzer, tsserver, pyright, gopls + VFS shadow sync), Universal MCP Host & Client (Stdio, Streamable HTTP, Legacy SSE + stream-safe secret masking), and Apple HIG MCP UI."
+  "version": "2.5.2",
+  "tag": "v2.5.2",
+  "release_date": "2026-12-05",
+  "download_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/Orbital.X_2.5.2_x64-setup.exe",
+  "portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/Orbital-X-Portable.zip",
+  "standalone_exe_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/orbital-x.exe",
+  "macos_dmg_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/Orbital.X_2.5.2_aarch64.dmg",
+  "macos_tar_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/Orbital.X_aarch64.app.tar.gz",
+  "linux_appimage_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/Orbital.X_2.5.2_amd64.AppImage",
+  "linux_deb_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/Orbital.X_2.5.2_amd64.deb",
+  "changelog": "v2.5.2: Orbital Cobalt UI & modular CSS architecture, restored Orbital X & AI logos, clean titlebar & welcome layout, verified 4-theme Monaco sync, Native Rust LSP Client, and Sandboxed MCP Host."
 }
