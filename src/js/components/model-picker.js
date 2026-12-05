@@ -16,8 +16,8 @@ export function initModelPicker() {
     });
   }
 
-  // Header Current Model Indicator Pill
-  setupHeaderModelPill();
+  // Remove any legacy header model pill if present (model selector lives in the composer)
+  document.getElementById('header-model-pill')?.remove();
   setupComposerSpeculativeToggle();
 
   document.addEventListener('click', (e) => {

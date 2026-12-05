@@ -183,6 +183,25 @@ export const handleOpenFolder = async () => {
   }
 };
 
+// Shared clone-repo flow (used by both the welcome modal and the editor empty-state card)
+export async function handleCloneRepo() {
+  const url = await showInputDialog('Clone Repository', 'https://github.com/user/repo.git');
+  if (!url || !url.trim()) return;
+  const dest = await showInputDialog('Destination', 'folder name (created in home dir)', 'cloned-repo');
+  if (!dest || !dest.trim()) return;
+  showToast('Cloning repository…', 'info', 2500);
+  try {
+    const home = await invoke('run_command', { command: 'echo $env:USERPROFILE', timeout_seconds: 10 });
+    const homeDir = (home.stdout || '').trim() || '.';
+    const res = await invoke('run_git_command', { args: ['clone', url.trim(), `${homeDir}\\${dest.trim()}`] });
+    if (res.success === false) throw new Error((res.stderr || 'clone failed').slice(0, 200));
+    showToast('Repository cloned — opening…', 'success', 2600);
+    await enterWorkspace(`${homeDir}\\${dest.trim()}`);
+  } catch (e) {
+    showToast(`Clone failed: ${e}`, 'error', 4500);
+  }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   console.log("Orbital X Desktop IDE initializing...");
 
@@ -1902,6 +1921,31 @@ export function openWelcomeScreen() {
   // 1. Populate Recent Workspaces
   const recents = getRecentWorkspaces();
   const host = document.getElementById('welcome-recents');
+  const emptyRecentsHost = document.getElementById('welcome-recents-empty');
+  // Also populate the new empty-state recents container from index.html
+  if (emptyRecentsHost) {
+    emptyRecentsHost.innerHTML = '';
+    if (recents.length === 0) {
+      emptyRecentsHost.innerHTML = '<div style="font-size: 11px; color: var(--text-muted); padding: 8px 0;">No recent workspaces yet.</div>';
+    }
+    for (const r of recents) {
+      const row = document.createElement('button');
+      row.className = 'btn btn-secondary btn-sm';
+      row.style.cssText = 'justify-content: flex-start; text-align: left; display: flex; flex-direction: column; gap: 1px; padding: 6px 10px; border-radius: 6px;';
+      row.innerHTML = `<strong style="font-size: 11.5px; color: var(--text-primary);">${escapeHtml(r.name || 'workspace')}</strong>
+        <span style="font-size: 9.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;">${escapeHtml(r.path)}</span>`;
+      row.addEventListener('click', async () => {
+        try {
+          await enterWorkspace(r.path);
+          showToast(`Opened workspace: ${r.name || r.path}`, 'success', 2200);
+        } catch (e) {
+          modal.style.display = 'flex';
+          showToast(`Could not reopen workspace: ${e}`, 'error', 4000);
+        }
+      });
+      emptyRecentsHost.appendChild(row.cloneNode(true));
+    }
+  }
   if (host) {
     host.innerHTML = '';
     if (recents.length === 0) {
@@ -2045,23 +2089,14 @@ export function openWelcomeScreen() {
     modal.style.display = 'none';
     import('./components/file-tree.js').then(m => { if (m.promptNewFile) m.promptNewFile(null); });
   });
-  document.getElementById('welcome-clone-btn')?.addEventListener('click', async () => {
-    const url = await showInputDialog('Clone Repository', 'https://github.com/user/repo.git');
-    if (!url || !url.trim()) return;
-    const dest = await showInputDialog('Destination', 'folder name (created in home dir)', 'cloned-repo');
-    if (!dest || !dest.trim()) return;
+  document.getElementById('welcome-clone-btn')?.addEventListener('click', () => {
     modal.style.display = 'none';
-    showToast('Cloning repository…', 'info', 2500);
-    try {
-      const home = await invoke('run_command', { command: 'echo $env:USERPROFILE', timeout_seconds: 10 });
-      const homeDir = (home.stdout || '').trim() || '.';
-      const res = await invoke('run_git_command', { args: ['clone', url.trim(), `${homeDir}\\${dest.trim()}`] });
-      if (res.success === false) throw new Error((res.stderr || 'clone failed').slice(0, 200));
-      showToast('Repository cloned — opening…', 'success', 2600);
-      await enterWorkspace(`${homeDir}\\${dest.trim()}`);
-    } catch (e) {
-      showToast(`Clone failed: ${e}`, 'error', 4500);
-    }
+    handleCloneRepo();
+  });
+  // Wire up new empty-state clone button (same handler as welcome modal)
+  document.getElementById('btn-welcome-clone')?.addEventListener('click', () => {
+    modal.style.display = 'none';
+    handleCloneRepo();
   });
 
   document.getElementById('welcome-link-shortcuts')?.addEventListener('click', (e) => { e.preventDefault(); modal.style.display = 'none'; document.getElementById('menu-help')?.click(); });
