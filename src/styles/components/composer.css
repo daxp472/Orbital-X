@@ -315,6 +315,99 @@
   opacity: 1;
 }
 
+/* Inline Stepper Pill & Diagnostic Cards (/doctor, /tokens, /status) */
+.cp-stepper-pill {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  background: var(--accent-cyan-subtle, rgba(79, 124, 255, 0.14));
+  color: var(--accent-cyan, #4F7CFF);
+  border: 1px solid var(--accent-cyan-dim, rgba(79, 124, 255, 0.35));
+}
+
+.ox-doctor-card,
+.ox-tokens-card {
+  background: var(--bg-elevated, #161A23);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ox-card-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary-bright, var(--text-primary));
+}
+
+.ox-pill-meta {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--accent-cyan, #4F7CFF);
+  background: var(--accent-cyan-subtle, rgba(79, 124, 255, 0.12));
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.ox-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  font-size: 11.5px;
+}
+
+.ox-kv-grid > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+
+.ox-kv-grid strong {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.ox-doc-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.ox-doc-badge.ok { background: rgba(48, 209, 88, 0.15); color: #30d158; }
+.ox-doc-badge.warn { background: rgba(255, 159, 10, 0.15); color: #ff9f0a; }
+.ox-doc-badge.err { background: rgba(255, 69, 58, 0.15); color: #ff453a; }
+
+.ox-doc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+}
+
+.ox-doc-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.12));
+  color: var(--text-secondary);
+}
+
+.ox-doc-row:last-child {
+  border-bottom: none;
+}
+
 /* Token Usage Dashboard */
 .usage-stat-card {
   background: var(--bg-surface);
@@ -1785,4 +1878,135 @@ input:checked + .settings-toggle-slider:before {
   color: var(--text-inverse);
 }
 
+
+/* ==========================================================================
+   Command Palette / Slash Command Dropdown (Orbital Cobalt Design)
+   ========================================================================== */
+.command-palette {
+  background-color: var(--bg-elevated, var(--bg-surface));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  z-index: var(--z-popover, 1200);
+  overflow: hidden;
+  backdrop-filter: var(--glass-blur-md, blur(20px));
+}
+
+.command-palette-list {
+  overflow-y: auto;
+  padding: var(--space-2);
+}
+
+.command-palette-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background var(--trans-fast);
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  min-height: 36px;
+}
+
+.command-palette-item:hover,
+.command-palette-item.selected {
+  background-color: var(--bg-hover);
+}
+
+.command-palette-item:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: -2px;
+}
+
+.cp-icon {
+  font-size: 13px;
+  width: 20px;
+  text-align: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.cp-title {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cp-group {
+  font-size: 10px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  margin-left: var(--space-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.cp-section-header {
+  font-size: 10px;
+  font-weight: var(--weight-semibold, 600);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  pointer-events: none;
+  user-select: none;
+}
+
+.cp-badge {
+  font-size: 9px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cp-badge.skill {
+  background: var(--accent-purple-subtle, rgba(188, 140, 255, 0.15));
+  color: var(--accent-purple, #bc8cff);
+  border: 1px solid var(--accent-purple-dim, rgba(188, 140, 255, 0.3));
+}
+
+.cp-badge.dev {
+  background: var(--accent-orange-subtle, rgba(255, 165, 0, 0.15));
+  color: var(--accent-orange, #ffa500);
+  border: 1px solid var(--accent-orange-dim, rgba(255, 165, 0, 0.3));
+}
+
+/* Inline stepper indicator for model, effort, thinking, brainstorm, ultracode */
+.command-palette-item.has-stepper {
+  padding-right: var(--space-8);
+}
+
+.cp-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 1px 6px;
+  background: var(--bg-input, var(--bg-surface));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  font-size: 9px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--accent-cyan);
+  white-space: nowrap;
+}
+
+.cp-stepper-label {
+  opacity: 0.6;
+}
+
+.cp-stepper-value {
+  opacity: 1;
+}
 
