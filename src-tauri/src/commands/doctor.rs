@@ -76,7 +76,7 @@ impl DoctorCheck {
 }
 
 fn current_workspace_root(state: &State<'_, AppState>) -> Option<PathBuf> {
-    state.workspace.lock().ok().and_then(|w| w.get_root())
+    state.workspace.try_lock().ok().and_then(|w| w.get_root())
 }
 
 #[tauri::command]
@@ -194,7 +194,8 @@ async fn check_providers(_state: &State<'_, AppState>) -> Vec<DoctorCheck> {
 
 async fn test_ollama_connection() -> Result<Vec<String>, String> {
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(3))
+        .connect_timeout(std::time::Duration::from_secs(2))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -358,7 +359,7 @@ async fn check_sandbox_and_policy(state: &State<'_, AppState>) -> Vec<DoctorChec
     let mut checks = Vec::new();
 
     // Agent mode
-    let mode = state.active_mode.read().map(|g| *g).unwrap_or(AgentMode::Dev);
+    let mode = state.active_mode.try_read().map(|g| *g).unwrap_or(AgentMode::Dev);
     checks.push(DoctorCheck::ok(
         "agent_mode",
         "policy",
@@ -366,7 +367,7 @@ async fn check_sandbox_and_policy(state: &State<'_, AppState>) -> Vec<DoctorChec
     ).with_details(serde_json::json!({"mode": format!("{:?}", mode)})));
 
     // Sandbox status
-    let iso_engine = state.isolation_engine.read().ok().and_then(|g| g.as_ref().cloned());
+    let iso_engine = state.isolation_engine.try_read().ok().and_then(|g| g.as_ref().cloned());
     if let Some(engine) = iso_engine {
         let sandbox_status: SandboxStatus = engine.get_status().await;
         checks.push(DoctorCheck::ok(
@@ -418,7 +419,7 @@ async fn check_sandbox_and_policy(state: &State<'_, AppState>) -> Vec<DoctorChec
 async fn check_vfs(state: &State<'_, AppState>) -> Vec<DoctorCheck> {
     let mut checks = Vec::new();
 
-    let vfs_engine = state.vfs.read().ok().and_then(|g| g.as_ref().cloned());
+    let vfs_engine = state.vfs.try_read().ok().and_then(|g| g.as_ref().cloned());
     if let Some(vfs) = vfs_engine {
         let status = vfs.get_status().await;
         if status.dirty_count > 0 {
