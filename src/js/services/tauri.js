@@ -313,7 +313,7 @@ async function getInvoke() {
       case 'get_hardware_info':
         return { totalRamBytes: null, gpus: [] };
       case 'get_app_version':
-        return '2.5.2';
+        return '2.5.3';
       case 'get_portable_status':
         return {
           is_portable: false,
