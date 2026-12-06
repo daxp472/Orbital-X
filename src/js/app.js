@@ -2442,7 +2442,7 @@ function initProductionHardening() {
     }
   });
 
-  // P1: global error capture - saves to C drive (~/.orbital/crash.log) or custom directory
+  // P1: global error capture - saves to C:\OrbitalX\crash-logs\crash-<ts>.log
   const reportError = async (message, source) => {
     const detail = `${message}${source ? ` (${source})` : ''}`;
     console.error('[Orbital X Error]', detail);
@@ -2450,9 +2450,9 @@ function initProductionHardening() {
     try {
       const customDir = localStorage.getItem('orbital_crash_log_dir') || null;
       const savedPath = await invoke('save_crash_report', { entry: detail, custom_dir: customDir });
-      showToast('Crash log recorded to disk', 'error', 6000, [
+      showToast('Crash log saved to C:\\OrbitalX\\crash-logs', 'error', 6000, [
         {
-          label: 'Show in Explorer',
+          label: 'Show in folder',
           onClick: () => {
             invoke('open_in_explorer', { path: savedPath }).catch(() => {});
           },

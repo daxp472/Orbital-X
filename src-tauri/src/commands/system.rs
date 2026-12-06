@@ -88,20 +88,32 @@ pub async fn open_folder_dialog(app: AppHandle) -> Result<Option<String>, String
     Ok(result)
 }
 
-/// Save crash report directly to disk on C drive (~/.orbital/crash.log) or custom directory
+fn default_crash_log_dir() -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        let primary = std::path::PathBuf::from(r"C:\OrbitalX\crash-logs");
+        if std::path::Path::new(r"C:\").exists() && std::fs::create_dir_all(&primary).is_ok() {
+            return primary;
+        }
+    }
+    portable::orbital_data_dir().join("crash-logs")
+}
+
+/// Save timestamped crash report directly to C:\OrbitalX\crash-logs (or custom directory)
 #[tauri::command]
 pub fn save_crash_report(entry: String, custom_dir: Option<String>) -> Result<String, String> {
     let base_dir = if let Some(custom) = custom_dir.filter(|s| !s.trim().is_empty()) {
         std::path::PathBuf::from(custom)
     } else {
-        portable::orbital_data_dir()
+        default_crash_log_dir()
     };
 
     if let Err(e) = std::fs::create_dir_all(&base_dir) {
         return Err(format!("Failed to create crash log directory {:?}: {}", base_dir, e));
     }
 
-    let file_path = base_dir.join("crash.log");
+    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f");
+    let file_path = base_dir.join(format!("crash-{}.log", ts));
     use std::io::Write;
     let mut file = std::fs::OpenOptions::new()
         .create(true)
@@ -121,7 +133,7 @@ pub fn open_in_explorer(path: Option<String>, state: State<'_, AppState>) -> Res
     let target = if let Some(p) = path.filter(|s| !s.trim().is_empty()) {
         std::path::PathBuf::from(p)
     } else {
-        let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+        let ws = state.workspace.try_lock().map_err(|e| e.to_string())?;
         ws.get_root().unwrap_or_else(|| dirs::home_dir().unwrap_or_default())
     };
 
@@ -129,11 +141,16 @@ pub fn open_in_explorer(path: Option<String>, state: State<'_, AppState>) -> Res
     {
         if target.is_file() {
             let _ = std::process::Command::new("explorer")
-                .arg(format!("/select,\"{}\"", target.to_string_lossy()))
+                .arg(format!("/select,{}", target.to_string_lossy()))
                 .spawn();
         } else {
+            let dir_to_open = if target.exists() {
+                target
+            } else {
+                target.parent().map(|p| p.to_path_buf()).unwrap_or_else(default_crash_log_dir)
+            };
             let _ = std::process::Command::new("explorer")
-                .arg(target.to_string_lossy().to_string())
+                .arg(dir_to_open.to_string_lossy().to_string())
                 .spawn();
         }
     }
