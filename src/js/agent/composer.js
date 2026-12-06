@@ -3,8 +3,10 @@ import { invoke } from '../services/tauri.js';
 import { showToast } from '../services/notifications.js';
 import { showInputDialog } from '../services/dialogs.js';
 import { getDragSession } from '../components/file-tree.js';
-import { runtimeState, estimateTokens } from './context-engine.js';
-import { escapeHtml, getModeDisplayName, MODE_DESCRIPTIONS, updateStatusBarAgentStatus, updateTokenEstimate } from './stream-renderer.js';
+import { getInstalledSkills } from '../components/skills.js';
+import { runtimeState, estimateTokens, clearAgentContext, compactAgentContext, buildContextWindow, estimateCostCents, refreshCheckpointsView, exportChatToMarkdown } from './context-engine.js';
+import { escapeHtml, getModeDisplayName, MODE_DESCRIPTIONS, updateStatusBarAgentStatus, updateTokenEstimate, appendTimelineCard, appendSessionSummaryCard } from './stream-renderer.js';
+import { setAgentFlags, getAgentFlags } from './state-machine.js';
 
 const agentMessageQueue = runtimeState.queuedMessages;
 const promptHistory = runtimeState.promptHistory;
@@ -254,8 +256,8 @@ export function initChatDropZone() {
       } else {
         try {
           const text = await file.text();
-          if (text.length > 500_000) {
-            showToast(`${file.name} is too large to attach (500KB limit)`, 'warning', 3000);
+          if (text.length > 1_000_000) {
+            showToast(`${file.name} is too large to attach (1MB limit)`, 'warning', 3000);
             continue;
           }
           pendingAttachments.push({ kind: 'drop', label: file.name, content: text });
@@ -371,6 +373,7 @@ export function initComposerBindings({ sendBtn, stopBtn, inputElem, isBusyFn }) 
     inputElem.addEventListener('paste', async (e) => {
       const items = e.clipboardData?.items;
       if (!items) return;
+
       for (const item of items) {
         if (item.type && item.type.startsWith('image/')) {
           e.preventDefault();
@@ -379,6 +382,22 @@ export function initComposerBindings({ sendBtn, stopBtn, inputElem, isBusyFn }) 
             await processAndAttachImage(blob, `screenshot-${Date.now().toString().slice(-4)}.png`);
             showToast('Screenshot attached to prompt', 'success', 2200);
           }
+        }
+      }
+
+      // Task 5: Handle large text paste as an attachment chip (400+ lines)
+      if (e.clipboardData?.getData) {
+        const pastedText = e.clipboardData.getData('text/plain') || '';
+        const lineCount = pastedText.split('\n').length;
+        if (lineCount > 400) {
+          e.preventDefault();
+          pendingAttachments.push({
+            kind: 'paste',
+            label: `Pasted Text • ${lineCount} lines`,
+            content: pastedText,
+          });
+          renderAttachmentChips();
+          showToast(`Large paste (${lineCount} lines) attached as chip`, 'success', 2200);
         }
       }
     });
@@ -648,17 +667,44 @@ export function queueAgentMessage(promptText) {
 
 
 export const SLASH_COMMANDS = [
-  { cmd: '/skill', desc: 'Activate & run a skill (e.g. /skill tdd-workflow <task>)' },
-  { cmd: '/install-skill', desc: 'Install a SKILL.md directly from GitHub URL or owner/repo' },
-  { cmd: '/plan', desc: 'Generate an implementation plan for a task' },
-  { cmd: '/explain', desc: 'Explain the currently open file' },
-  { cmd: '/fix', desc: 'Fix errors in the current file' },
-  { cmd: '/test', desc: 'Generate tests for the current file' },
-  { cmd: '/refactor', desc: 'Suggest refactoring for the current file' },
-  { cmd: '/commit', desc: 'Generate a commit message for staged changes' },
-  { cmd: '/review', desc: 'Code review of the current file' },
-  { cmd: '/docs', desc: 'Generate JSDoc/rustdoc documentation' },
-  { cmd: '/optimize', desc: 'Suggest performance optimizations' },
+  // Tier 1: Always visible
+  { cmd: '/clear', desc: 'Clear conversation history and context window', tier: 1, section: 'Context & Session' },
+  { cmd: '/rewind', desc: 'Open checkpoints view to restore a prior snapshot', tier: 1, section: 'Context & Session' },
+  { cmd: '/compact', desc: 'Compact context window (usage: /compact [focus text])', tier: 1, section: 'Context & Session' },
+  { cmd: '/tokens', desc: 'Show session token usage & cost breakdown', tier: 1, section: 'Context & Session' },
+  { cmd: '/export', desc: 'Export chat session to Markdown', tier: 1, section: 'Context & Session' },
+
+  { cmd: '/model', desc: 'Inline model picker — Space/←→ to cycle, Enter to select', tier: 1, section: 'Model & Flags' },
+  { cmd: '/effort', desc: 'Reasoning effort stepper: [low][medium][high][extra_high][max]', tier: 1, section: 'Model & Flags' },
+  { cmd: '/thinking', desc: 'Toggle thinking mode (extended reasoning)', tier: 1, section: 'Model & Flags' },
+  { cmd: '/brainstorm', desc: 'Toggle brainstorm mode (plan-only, no file writes)', tier: 1, section: 'Model & Flags' },
+
+  { cmd: '/skill', desc: 'Activate & run a skill (e.g. /skill tdd-workflow <task>)', tier: 1, section: 'Skills & MCP' },
+  { cmd: '/mcp', desc: 'List MCP servers & prompts', tier: 1, section: 'Skills & MCP' },
+
+  // Existing commands (Tier 1)
+  { cmd: '/install-skill', desc: 'Install a SKILL.md directly from GitHub URL or owner/repo', tier: 1, section: 'Skills & MCP' },
+  { cmd: '/plan', desc: 'Generate an implementation plan for a task', tier: 1, section: 'Actions' },
+  { cmd: '/explain', desc: 'Explain the currently open file', tier: 1, section: 'Actions' },
+  { cmd: '/fix', desc: 'Fix errors in the current file', tier: 1, section: 'Actions' },
+  { cmd: '/test', desc: 'Generate tests for the current file', tier: 1, section: 'Actions' },
+  { cmd: '/refactor', desc: 'Suggest refactoring for the current file', tier: 1, section: 'Actions' },
+  { cmd: '/commit', desc: 'Generate a commit message for staged changes', tier: 1, section: 'Actions' },
+  { cmd: '/review', desc: 'Code review of the current file', tier: 1, section: 'Actions' },
+  { cmd: '/docs', desc: 'Generate JSDoc/rustdoc documentation', tier: 1, section: 'Actions' },
+  { cmd: '/optimize', desc: 'Suggest performance optimizations', tier: 1, section: 'Actions' },
+
+  // Tier 2: Advanced/Developer (gated by settings toggle)
+  { cmd: '/doctor', desc: 'Run Orbital Doctor (health checks)', tier: 2, devOnly: true, section: 'Advanced' },
+  { cmd: '/ultracode', desc: 'Toggle ultracode mode (deep multi-file loop)', tier: 2, devOnly: true, section: 'Advanced' },
+  { cmd: '/status', desc: 'Show model/provider/effort/thinking/brainstorm/ultracode/context/iterations/queue', tier: 2, devOnly: true, section: 'Advanced' },
+  { cmd: '/context', desc: 'Removable list of context window items', tier: 2, devOnly: true, section: 'Advanced' },
+  { cmd: '/permissions', desc: 'Agent mode quick-switch: [Agent Pro][Dev][User][Ask]', tier: 2, devOnly: true, section: 'Advanced' },
+  { cmd: '/lsp', desc: 'LSP actions: restart_language / get_diagnostics / list_statuses', tier: 2, devOnly: true, section: 'Advanced' },
+  { cmd: '/hooks', desc: 'Hooks management (placeholder)', tier: 2, devOnly: true, section: 'Advanced' },
+  { cmd: '/memory', desc: 'Project memory library (placeholder)', tier: 2, devOnly: true, section: 'Advanced' },
+  { cmd: '/instructions', desc: 'Agent instructions (placeholder)', tier: 2, devOnly: true, section: 'Advanced' },
+  { cmd: '/plugins', desc: 'Plugins manager (placeholder)', tier: 2, devOnly: true, section: 'Advanced' },
 ];
 
 export function buildActiveFilePrompt(instruction) {
@@ -678,7 +724,22 @@ export function expandSlashCommand(raw) {
   if (!trimmed.startsWith('/')) return null;
   const [cmd, ...rest] = trimmed.split(/\s+/);
   const arg = rest.join(' ');
-  switch (cmd.toLowerCase()) {
+  const cmdLower = cmd.toLowerCase();
+
+  // ---- Tier 1 commands (always available) ----
+  switch (cmdLower) {
+    case '/clear': return { text: '', handler: 'clear' };
+    case '/rewind': return { text: '', handler: 'rewind' };
+    case '/compact': return { text: '', handler: 'compact', arg };
+    case '/model': return { text: '', handler: 'model' };
+    case '/effort': return { text: '', handler: 'effort' };
+    case '/thinking': return { text: '', handler: 'thinking' };
+    case '/brainstorm': return { text: '', handler: 'brainstorm' };
+    case '/skill': return { text: arg || '', handler: 'skill' };
+    case '/mcp': return { text: '', handler: 'mcp' };
+    case '/tokens': return { text: '', handler: 'tokens' };
+
+    // Existing passthrough commands
     case '/plan': return { text: arg ? `/plan ${arg}` : trimmed, passthrough: true };
     case '/explain': return { text: buildActiveFilePrompt('Explain the currently open file: what it does, its structure, and anything notable. Be clear and concise.') };
     case '/fix': return { text: buildActiveFilePrompt('Find and fix the errors in this file. Read it first, fix the issues with patch_file, then validate the changes.') };
@@ -688,7 +749,239 @@ export function expandSlashCommand(raw) {
     case '/review': return { text: buildActiveFilePrompt('Review this file like a senior engineer: bugs, security issues, performance, style. Be concise and concrete.') };
     case '/docs': return { text: buildActiveFilePrompt('Generate proper documentation comments (JSDoc / rustdoc / docstring — match the language) for this file\'s functions, and insert them with patch_file.') };
     case '/optimize': return { text: buildActiveFilePrompt('Analyze this file for performance issues and suggest concrete optimizations with expected impact.') };
+    case '/export': return { text: '', handler: 'export' };
+    case '/install-skill': return { text: trimmed, handler: 'install-skill' };
+
+    // ---- Tier 2 commands (always executable when typed) ----
+    case '/doctor': return { text: '', handler: 'doctor' };
+    case '/ultracode': return { text: '', handler: 'ultracode' };
+    case '/status': return { text: '', handler: 'status' };
+    case '/context': return { text: '', handler: 'context' };
+    case '/permissions': return { text: '', handler: 'permissions', arg };
+    case '/lsp': return { text: '', handler: 'lsp', arg };
+    case '/hooks': return { text: '', handler: 'hooks' };
+    case '/memory': return { text: '', handler: 'memory' };
+    case '/instructions': return { text: '', handler: 'instructions' };
+    case '/plugins': return { text: '', handler: 'plugins' };
+  }
+
+  // Direct skill commands: /<skill-id> [task]
+  try {
+    const skills = getInstalledSkills();
+    if (skills.length > 0) {
+      const skillId = cmdLower.slice(1);
+      const matched = skills.find(s => String(s.id || '').toLowerCase() === skillId);
+      if (matched) {
+        const promptText = arg
+          ? `[Skill: ${matched.name || matched.id}] ${arg}`
+          : `Execute the "${matched.name || matched.id}" skill protocol on the active file and workspace.`;
+        return { text: promptText, explicitSkillIds: [matched.id] };
+      }
+    }
+  } catch (_) {}
+
+  return null;
+}
+
+function getStepperValueLabel(cmd) {
+  const flags = getAgentFlags();
+  switch (cmd) {
+    case '/model': return state.ai?.model || 'default';
+    case '/effort': return flags.effort || state.ai?.settings?.effort || 'medium';
+    case '/thinking': return flags.thinking || (state.ai?.settings?.thinkingEnabled ? 'high' : 'off');
+    case '/brainstorm': return (flags.brainstorm ?? state.ai?.settings?.brainstormEnabled) ? 'ON' : 'OFF';
+    case '/ultracode': return (flags.ultracode ?? state.ai?.settings?.ultracodeEnabled) ? 'ON' : 'OFF';
     default: return null;
+  }
+}
+
+export async function executeSlashCommandHandler(expanded, inputEl) {
+  const { handler, arg = '' } = expanded || {};
+  const flags = getAgentFlags();
+
+  switch (handler) {
+    case 'clear': {
+      clearAgentContext();
+      showToast('Conversation and context cleared', 'info', 2000);
+      return;
+    }
+    case 'rewind': {
+      await refreshCheckpointsView();
+      const cv = document.getElementById('agent-checkpoints-view');
+      const tl = document.getElementById('agent-timeline');
+      if (cv && tl) {
+        cv.style.display = 'flex';
+        tl.style.display = 'none';
+      }
+      return;
+    }
+    case 'compact': {
+      await compactAgentContext(false);
+      return;
+    }
+    case 'export': {
+      await exportChatToMarkdown();
+      return;
+    }
+    case 'model': {
+      const { toggleDropdown } = await import('../components/model-picker.js');
+      toggleDropdown('composer');
+      return;
+    }
+    case 'effort': {
+      const efforts = ['low', 'medium', 'high', 'extra_high', 'max'];
+      const cur = flags.effort || 'medium';
+      const next = arg && efforts.includes(arg.trim().toLowerCase())
+        ? arg.trim().toLowerCase()
+        : efforts[(efforts.indexOf(cur) + 1) % efforts.length];
+      setAgentFlags({ effort: next });
+      showToast(`Reasoning effort: ${next}`, 'info', 2000);
+      return;
+    }
+    case 'thinking': {
+      const modes = ['off', 'low', 'medium', 'high'];
+      const cur = flags.thinking || 'off';
+      const next = modes[(modes.indexOf(cur) + 1) % modes.length];
+      setAgentFlags({ thinking: next });
+      showToast(`Thinking mode: ${next}`, 'info', 2000);
+      return;
+    }
+    case 'brainstorm': {
+      const next = !(flags.brainstorm ?? false);
+      setAgentFlags({ brainstorm: next });
+      showToast(`Brainstorm mode: ${next ? 'ON (plan-only)' : 'OFF'}`, 'info', 2200);
+      return;
+    }
+    case 'ultracode': {
+      const next = !(flags.ultracode ?? false);
+      setAgentFlags({ ultracode: next });
+      showToast(`Ultracode mode: ${next ? 'ON (150 steps)' : 'OFF'}`, 'info', 2200);
+      return;
+    }
+    case 'mcp': {
+      const { openMcpModal } = await import('../components/mcp.js');
+      openMcpModal();
+      return;
+    }
+    case 'tokens': {
+      const numCtx = parseInt(state.ai?.settings?.numCtx, 10) || 32768;
+      const msgTokens = (state.conversation || []).reduce((sum, m) => sum + estimateTokens(m.content || ''), 0);
+      const draftTokens = estimateTokens(inputEl?.value || '');
+      const pct = Math.min(100, Math.round(((msgTokens + draftTokens) / numCtx) * 100));
+      const estCents = estimateCostCents(state.ai?.provider, state.ai?.model, msgTokens, 0);
+      const html = `
+        <div class="ox-tokens-card">
+          <div class="ox-card-hdr"><span>📊 Session Token &amp; Context Usage</span><span class="ox-pill-meta">${pct}% of ${numCtx.toLocaleString()}</span></div>
+          <div class="ox-kv-grid">
+            <div><span>Conversation</span><strong>${msgTokens.toLocaleString()} tok</strong></div>
+            <div><span>Turns</span><strong>${(state.conversation || []).length}</strong></div>
+            <div><span>Est. Cost</span><strong>$${(estCents / 100).toFixed(4)}</strong></div>
+            <div><span>Model</span><strong>${escapeHtml(state.ai?.model || 'default')}</strong></div>
+          </div>
+        </div>`;
+      appendTimelineCard('assistant', html, Date.now(), { rawHtml: true });
+      return;
+    }
+    case 'status': {
+      const numCtx = parseInt(state.ai?.settings?.numCtx, 10) || 32768;
+      const maxIter = flags.ultracode ? 150 : (parseInt(state.ai?.settings?.maxIterations, 10) || 60);
+      const html = `
+        <div class="ox-tokens-card">
+          <div class="ox-card-hdr"><span>⚙️ Agent Runtime Status</span><span class="ox-pill-meta">${escapeHtml(getModeDisplayName(state.agentMode))}</span></div>
+          <div class="ox-kv-grid">
+            <div><span>Provider</span><strong>${escapeHtml(state.ai?.provider || 'ollama')}</strong></div>
+            <div><span>Model</span><strong>${escapeHtml(state.ai?.model || 'default')}</strong></div>
+            <div><span>Effort</span><strong>${escapeHtml(flags.effort || 'medium')}</strong></div>
+            <div><span>Thinking</span><strong>${escapeHtml(String(flags.thinking || 'off'))}</strong></div>
+            <div><span>Brainstorm</span><strong>${flags.brainstorm ? 'ON' : 'OFF'}</strong></div>
+            <div><span>Ultracode</span><strong>${flags.ultracode ? 'ON' : 'OFF'}</strong></div>
+            <div><span>Context Limit</span><strong>${numCtx.toLocaleString()} tok</strong></div>
+            <div><span>Max Iterations / Queue</span><strong>${maxIter} / ${agentMessageQueue.length}</strong></div>
+          </div>
+        </div>`;
+      appendTimelineCard('assistant', html, Date.now(), { rawHtml: true });
+      return;
+    }
+    case 'context': {
+      const attCount = pendingAttachments.length;
+      const imgCount = pendingImages.length;
+      const turns = (state.conversation || []).length;
+      const md = [
+        `### Active Context Window`,
+        `- **Workspace:** \`${state.workspace?.rootPath || 'None'}\``,
+        `- **Conversation turns:** ${turns}`,
+        `- **Pending attachments:** ${attCount} text, ${imgCount} image(s)`,
+        `- Use \`/compact\` to summarize history or \`/clear\` to reset.`,
+      ].join('\n');
+      appendTimelineCard('assistant', md, Date.now());
+      return;
+    }
+    case 'permissions': {
+      const target = arg.trim().toLowerCase();
+      if (['agent_pro', 'dev', 'user', 'ask'].includes(target)) {
+        switchMode(target);
+      } else {
+        document.getElementById('header-mode-pill')?.click();
+      }
+      return;
+    }
+    case 'lsp': {
+      if (arg.trim().toLowerCase() === 'restart') {
+        const statuses = await invoke('lsp_get_status').catch(() => []);
+        for (const s of statuses) {
+          await invoke('lsp_restart_server', { language: s.language }).catch(() => {});
+        }
+        showToast('Restarted active LSP servers', 'success', 2200);
+        return;
+      }
+      const statuses = await invoke('lsp_get_status').catch(() => []);
+      const diags = await invoke('lsp_get_diagnostics', { path: null }).catch(() => []);
+      const lines = [
+        `### Native LSP Status`,
+        ...(statuses.length
+          ? statuses.map(s => `- **${s.serverName}** (\`${s.language}\`): \`${s.status}\`${s.error ? ` — ${s.error}` : ''}`)
+          : ['- No language servers detected for this workspace yet.']),
+        `- **Active diagnostics:** ${Array.isArray(diags) ? diags.length : 0}`,
+      ];
+      appendTimelineCard('assistant', lines.join('\n'), Date.now());
+      return;
+    }
+    case 'doctor': {
+      showToast('Running Orbital Doctor diagnostics…', 'info', 2000);
+      try {
+        const res = await invoke('run_orbital_doctor');
+        const badgeCls = res.overallStatus === 'healthy' ? 'ok' : (res.overallStatus === 'degraded' ? 'warn' : 'err');
+        const rows = (res.checks || []).map(c => {
+          const icon = c.status === 'ok' ? '✅' : (c.status === 'warning' ? '⚠️' : (c.status === 'unavailable' ? 'ℹ️' : '❌'));
+          return `<div class="ox-doc-row"><span>${icon} <strong>${escapeHtml(c.name)}</strong> <small>(${escapeHtml(c.category)})</small></span><span>${escapeHtml(c.message)}</span></div>`;
+        }).join('');
+        const html = `
+          <div class="ox-doctor-card">
+            <div class="ox-card-hdr"><span>🩺 Orbital Doctor</span><span class="ox-doc-badge ${badgeCls}">${escapeHtml(String(res.overallStatus || 'unknown').toUpperCase())}</span></div>
+            <div class="ox-doc-list">${rows}</div>
+          </div>`;
+        appendTimelineCard('assistant', html, Date.now(), { rawHtml: true });
+      } catch (err) {
+        appendTimelineCard('assistant', `Orbital Doctor failed: ${err}`, Date.now());
+      }
+      return;
+    }
+    case 'memory': {
+      document.getElementById('rail-memory')?.click();
+      return;
+    }
+    case 'instructions': {
+      document.getElementById('rail-skills')?.click();
+      return;
+    }
+    case 'plugins': {
+      document.getElementById('rail-extensions')?.click();
+      return;
+    }
+    case 'hooks': {
+      appendTimelineCard('assistant', '### Lifecycle Hooks\nHooks run via Orbital X `PolicyEngine` pre-tool and post-tool gates (`src-tauri/src/policy.rs`). Configure mode rules in **Settings → Security & Modes**.', Date.now());
+      return;
+    }
   }
 }
 
@@ -713,7 +1006,8 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
   const list = dd.querySelector('.command-palette-list');
   let lastSection = '';
   items.forEach((item, i) => {
-    if (kind !== 'slash' && item.section && item.section !== lastSection) {
+    // Show section headers for both slash and at kinds
+    if (item.section && item.section !== lastSection) {
       lastSection = item.section;
       const hdr = document.createElement('div');
       hdr.className = 'cp-section-header';
@@ -723,8 +1017,25 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
     const el = document.createElement('div');
     el.className = `command-palette-item${i === index ? ' selected' : ''}`;
     if (kind === 'slash') {
-      const icon = item.type === 'mcp_prompt' ? '🔌' : '⌘';
+      let icon = item.type === 'mcp_prompt' ? '🔌' : '⌘';
+      if (item.devOnly) icon = '⚙️'; // gear for dev-only
+      if (item.skillId) icon = '⚡';  // lightning for skill commands
       el.innerHTML = `<span class="cp-icon">${icon}</span><span class="cp-title" style="font-family: var(--font-mono);">${escapeHtml(item.cmd)}</span><span class="cp-group">${escapeHtml(item.desc)}</span>`;
+      const stepperVal = getStepperValueLabel(item.cmd);
+      if (stepperVal !== null) {
+        const pill = document.createElement('span');
+        pill.className = 'cp-stepper-pill';
+        pill.textContent = stepperVal;
+        el.appendChild(pill);
+      }
+      // Add skill badge for direct skill commands
+      if (item.skillId) {
+        const badge = document.createElement('span');
+        badge.className = 'cp-badge skill';
+        badge.textContent = 'Skill';
+        badge.style.cssText = 'margin-left: 8px; font-size: 9px; padding: 1px 5px; background: var(--accent-purple-subtle, rgba(188, 140, 255, 0.15)); color: var(--accent-purple, #bc8cff); border-radius: 3px; font-weight: 600;';
+        el.appendChild(badge);
+      }
     } else {
       const icon = item.type === 'skill' ? '⚡' :
                    item.type === 'mcp_server' ? '🔌' :
@@ -793,6 +1104,8 @@ export async function handleComposerInput(inputEl) {
   // Slash command dropdown — only at the very start of the message
   if (value.startsWith('/') && !value.includes(' ') && caret <= value.length) {
     const q = value.slice(1).toLowerCase();
+    // Read advanced slash commands toggle
+    const advancedSlashEnabled = localStorage.getItem('orbital_advanced_slash_commands') === 'true';
     let mcpPrompts = [];
     try {
       const rawPrompts = await invoke('mcp_list_all_prompts');
@@ -806,7 +1119,25 @@ export async function handleComposerInput(inputEl) {
         }));
       }
     } catch (_) {}
-    const items = [...SLASH_COMMANDS, ...mcpPrompts].filter(c => c.cmd.slice(1).toLowerCase().includes(q));
+    // Filter slash commands: always include tier 1, include tier 2 only if advanced enabled
+    const availableCommands = SLASH_COMMANDS.filter(c => c.tier === 1 || (c.tier === 2 && advancedSlashEnabled));
+    // Add direct skill commands when advanced mode is enabled
+    let skillCommands = [];
+    if (advancedSlashEnabled) {
+      try {
+        const { getInstalledSkills } = await import('../components/skills.js');
+        const skills = getInstalledSkills().filter(s => s.enabled);
+        skillCommands = skills.map(s => ({
+          cmd: `/${s.id}`,
+          desc: s.name + (s.whenToUse ? ' — ' + s.whenToUse : ''),
+          tier: 2,
+          devOnly: true,
+          skillId: s.id,
+          section: 'Skills & MCP'
+        }));
+      } catch (_) {}
+    }
+    const items = [...availableCommands, ...skillCommands, ...mcpPrompts].filter(c => c.cmd.slice(1).toLowerCase().includes(q));
     slashState = { open: true, items, index: 0 };
     renderComposerDropdown('slash', items, 0, inputEl);
     return;
@@ -912,6 +1243,19 @@ export async function handleComposerInput(inputEl) {
 export function composerDropdownKeydown(e, inputEl) {
   const active = slashState.open ? slashState : (atState.open ? atState : null);
   if (!active) return false;
+  const item = active.items[active.index];
+
+  // Handle inline steppers (model, effort, thinking, brainstorm, ultracode) with Space/ArrowLeft/ArrowRight
+  const stepperCommands = ['/model', '/effort', '/thinking', '/brainstorm', '/ultracode'];
+  const isStepper = item && stepperCommands.includes(item.cmd);
+
+  if (isStepper && (e.key === ' ' || e.key === 'Space' || e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    e.preventDefault();
+    e.stopPropagation();
+    handleStepperKeydown(e.key, item, inputEl);
+    return true;
+  }
+
   if (e.key === 'ArrowDown') {
     e.preventDefault();
     active.index = (active.index + 1) % active.items.length;
@@ -937,6 +1281,72 @@ export function composerDropdownKeydown(e, inputEl) {
     return true;
   }
   return false;
+}
+
+async function handleStepperKeydown(key, item, inputEl) {
+  const { getAgentFlags, setAgentFlags } = await import('./state-machine.js');
+  const flags = getAgentFlags();
+  let newValue;
+
+  switch (item.cmd) {
+    case '/model': {
+      const providers = Object.keys(state.ai.defaultModels || {});
+      const currentProvider = state.ai.provider || providers[0] || 'anthropic';
+      const models = state.ai.defaultModels[currentProvider] || [];
+      const currentIdx = models.indexOf(state.ai.model);
+      if (key === ' ' || key === 'Space' || key === 'ArrowRight') {
+        newValue = models[(currentIdx + 1) % models.length];
+      } else {
+        newValue = models[(currentIdx - 1 + models.length) % models.length];
+      }
+      // Switch provider if needed
+      if (!models.includes(newValue)) {
+        for (const [prov, modList] of Object.entries(state.ai.defaultModels)) {
+          if (modList.includes(newValue)) {
+            state.ai.provider = prov;
+            break;
+          }
+        }
+      }
+      state.ai.model = newValue;
+      await persistState();
+      break;
+    }
+    case '/effort': {
+      const efforts = ['low', 'medium', 'high', 'extra_high', 'max'];
+      const currentIdx = efforts.indexOf(flags.effort || 'medium');
+      if (key === ' ' || key === 'Space' || key === 'ArrowRight') {
+        newValue = efforts[(currentIdx + 1) % efforts.length];
+      } else {
+        newValue = efforts[(currentIdx - 1 + efforts.length) % efforts.length];
+      }
+      setAgentFlags({ effort: newValue });
+      break;
+    }
+    case '/thinking': {
+      const modes = ['off', 'low', 'medium', 'high'];
+      const currentIdx = modes.indexOf(flags.thinking || 'off');
+      if (key === ' ' || key === 'Space' || key === 'ArrowRight') {
+        newValue = modes[(currentIdx + 1) % modes.length];
+      } else {
+        newValue = modes[(currentIdx - 1 + modes.length) % modes.length];
+      }
+      setAgentFlags({ thinking: newValue });
+      break;
+    }
+    case '/brainstorm': {
+      const newValue = !(flags.brainstorm ?? false);
+      setAgentFlags({ brainstorm: newValue });
+      break;
+    }
+    case '/ultracode': {
+      const newValue = !(flags.ultracode ?? false);
+      setAgentFlags({ ultracode: newValue });
+      break;
+    }
+  }
+  // Re-render dropdown with same items and index
+  renderComposerDropdown('slash', slashState.items, slashState.index, inputEl);
 }
 
 let workspaceFileCache = null;
@@ -1077,7 +1487,10 @@ export async function attachmentsToContextBlock() {
   if (pendingAttachments.length === 0) return '';
   const parts = [];
   for (const [i, a] of pendingAttachments.entries()) {
-    const cap = a.content.length > 12000 ? a.content.slice(0, 12000) + '\n…[truncated]' : a.content;
+    // Task 5: Exempt paste attachments from the 12000 char cap — they preserve full text
+    const cap = (a.kind === 'paste' || a.content.length <= 60000)
+      ? a.content
+      : a.content.slice(0, 12000) + '\n…[truncated]';
     parts.push(`### Attachment ${i + 1}: ${a.label}\n\`\`\`\n${cap}\n\`\`\``);
   }
   return `\n\n--- Attached context ---\n${parts.join('\n\n')}`;
