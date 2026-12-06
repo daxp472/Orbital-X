@@ -1439,10 +1439,14 @@ export function appendTimelineCard(role, text, timestamp = Date.now(), opts = {}
   }
 
   const bodyEl = card.querySelector('.timeline-card-body');
-  const { thinking, display } = role === 'assistant' ? extractThinking(text) : { thinking: null, display: text };
-  renderThinkingSection(card, thinking);
-  bodyEl.innerHTML = formatMarkdown(display);
-  enhanceRenderedBody(bodyEl);
+  if (opts.rawHtml) {
+    bodyEl.innerHTML = text;
+  } else {
+    const { thinking, display } = role === 'assistant' ? extractThinking(text) : { thinking: null, display: text };
+    renderThinkingSection(card, thinking);
+    bodyEl.innerHTML = formatMarkdown(display);
+    enhanceRenderedBody(bodyEl);
+  }
 
   // Render attached screenshot & image gallery
   if (opts.images && Array.isArray(opts.images) && opts.images.length > 0) {
