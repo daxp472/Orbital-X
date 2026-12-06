@@ -66,16 +66,29 @@ By participating in this project, you agree to be respectful, inclusive, and con
 npm run dev
 
 # Launch Tauri desktop window (terminal 2)
-npx tauri dev
+npm run tauri dev
 ```
 
-> **Note:** If you see `Port 1420 is already in use`, the `scripts/dev-runner.js` handles this gracefully by reusing the active dev server.
+> **Note:** If you see `Port 1420 is already in use`, `scripts/dev-runner.js` handles this gracefully by reusing the active dev server.
+
+### Previewing the Website (`docs/`)
+
+```bash
+# Serve the static website locally
+npx serve docs
+```
 
 ### Building for Production
 
 ```bash
-# Build optimized frontend + package NSIS installer
-npx tauri build --bundles nsis
+# Verify frontend bundle
+npm run build
+
+# Verify Rust backend
+cargo check --manifest-path src-tauri/Cargo.toml
+
+# Build optimized frontend + package Windows NSIS installer
+npm run tauri build -- --bundles nsis
 ```
 
 The installer appears at:
@@ -89,50 +102,50 @@ src-tauri/target/release/bundle/nsis/Orbital X_<version>_x64-setup.exe
 
 ```
 Orbital-X/
-├── index.html                    # Main application HTML shell
+├── index.html                        # Main application HTML shell
+├── docs/                             # Official Orbital X Website & Docs Hub
+│   ├── index.html                    # Landing page & feature showcase
+│   ├── docs.html                     # Documentation hub
+│   ├── download.html                 # Cross-platform & portable downloads
+│   ├── whats-new.html                # Release notes & changelog
+│   ├── report-issue.html             # Issue reporting page
+│   ├── app.js                        # Website interactivity & OS detection
+│   └── style.css                     # Website design system
 ├── src/
 │   ├── js/
-│   │   ├── app.js                # Application entry point & shortcut wiring
-│   │   ├── state/
-│   │   │   └── store.js          # Global state management (localStorage)
-│   │   ├── services/
-│   │   │   └── tauri.js          # Tauri IPC bridge & native file picker
-│   │   ├── components/
-│   │   │   ├── agent.js          # AI agent orchestrator & policy enforcement
-│   │   │   ├── chat-sessions.js  # Chat history & session persistence
-│   │   │   ├── extensions.js     # Extensions catalog UI
-│   │   │   ├── file-tree.js      # Workspace file explorer
-│   │   │   ├── memory.js         # Project memory sidebar component
-│   │   │   ├── model-picker.js   # LLM model selector popover
-│   │   │   ├── settings.js       # Settings modal & API key management
-│   │   │   ├── source-control.js # Git status & commit view
-│   │   │   └── terminal.js       # Integrated terminal engine
-│   │   ├── editor/
-│   │   │   └── monaco.js         # Monaco editor integration & tabs
-│   │   └── onboarding/
-│   │       └── wizard.js         # First-launch onboarding flow
+│   │   ├── app.js                    # Entry point, layout, crash reporting & shortcuts
+│   │   ├── state/store.js            # Global state management
+│   │   ├── services/                 # Tauri IPC bridge, keybindings, dialogs, orchestrator
+│   │   ├── agent/                    # AI composer, slash menu, state-machine, context-engine, diff-deck
+│   │   ├── components/               # File tree, terminal, MCP, LSP, skills, settings, source-control
+│   │   ├── editor/monaco.js          # Monaco editor integration, tabs & theme sync
+│   │   └── onboarding/wizard.js      # First-launch onboarding flow
 │   └── styles/
-│       ├── tokens.css            # Design tokens (spacing, radii, etc.)
-│       ├── themes.css            # Theme definitions (Orbit Dark, Nebula Light, Midnight Blue)
-│       ├── layout.css            # Desktop shell layout (titlebar, sidebar, panels)
-│       └── components.css        # UI component styles (buttons, modals, inputs)
+│       ├── tokens.css                # Orbital Cobalt design tokens (spacing, radii, palette)
+│       ├── themes.css                # Themes (Orbit Dark, Nebula Light, Midnight Slate)
+│       ├── layout.css                # Desktop shell layout (titlebar, sidebar, panels)
+│       └── components/               # Modular UI styles (chrome, explorer, composer, overlays)
 ├── src-tauri/
-│   ├── Cargo.toml                # Rust dependencies
-│   ├── tauri.conf.json           # Tauri build configuration
+│   ├── Cargo.toml                    # Rust dependencies
+│   ├── tauri.conf.json               # Tauri build configuration
 │   └── src/
-│       ├── lib.rs                # Tauri command registrations (IPC handlers)
-│       ├── main.rs               # Tauri application entry point
-│       ├── providers.rs          # AI provider adapters (Claude, OpenAI, Gemini, Ollama)
-│       ├── workspace.rs          # File system operations & diff generation
-│       ├── memory.rs             # Durable project memory (CRUD + deduplication)
-│       ├── terminal.rs           # Shell command execution with safety policy
-│       ├── policy.rs             # Permission enforcement (Agent Pro/Dev/User modes)
-│       └── tools.rs              # Tool definitions for AI function calling
-├── scripts/
-│   └── dev-runner.js             # Smart dev server launcher (handles port conflicts)
-└── .orbital/
-    └── memory.json               # Per-project durable AI memory store
+│       ├── lib.rs                    # Tauri command registrations (IPC handlers)
+│       ├── commands/                 # Modular IPC commands (agent, doctor, lsp, mcp, policy, system, vfs, workspace)
+│       ├── tools/                    # Modular ToolRegistry & schemas
+│       ├── lsp/                      # Native Rust LSP client & manager
+│       ├── mcp/                      # Universal MCP host (stdio & HTTP transports)
+│       ├── vfs/                      # Virtual File System & 2PC transaction bridge (core security boundary)
+│       ├── isolation/                # Sandboxed runner & env scrubber (core security boundary)
+│       ├── policy.rs                 # Kernel-enforced tri-mode PolicyEngine (core security boundary)
+│       ├── providers.rs              # AI provider adapters (Claude, OpenAI, Gemini, Ollama)
+│       └── skills.rs                 # Custom SKILL.md loader & registry
+└── .orbital/                         # Per-project durable AI memory & settings
 ```
+
+### Pull Request Scope & Security Boundaries
+- Keep PRs focused (ideally **300–1,000 LOC** per issue) and isolated to the modules listed in the issue.
+- Do **not** modify core VFS 2PC commit logic (`src-tauri/src/vfs/`), `PolicyEngine` security rules (`src-tauri/src/policy.rs`), or process isolation boundaries (`src-tauri/src/isolation/`) unless explicitly requested.
+- Follow Orbital X's **Orbital Cobalt** design tokens (`src/styles/tokens.css` & `src/styles/themes.css`) — avoid hardcoded hex colors.
 
 ### Data Flow: Agent Request
 
