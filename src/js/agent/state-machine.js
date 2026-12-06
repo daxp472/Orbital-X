@@ -107,6 +107,7 @@ import {
   renderQueuedMessagesTray,
   queueAgentMessage,
   expandSlashCommand,
+  executeSlashCommandHandler,
   dismissComposerDropdown,
   handleComposerInput,
   composerDropdownKeydown,
@@ -322,6 +323,25 @@ let queuedMessages = [];
 let promptHistory = [];
 let promptHistoryIndex = -1;
 let currentPromptDraft = '';
+
+// High-capacity pipeline agent flags (set by slash palette / composer toggles)
+let agentFlags = {
+  effort: undefined,       // 'low' | 'medium' | 'high' | 'extra_high' | 'max'
+  thinking: undefined,     // boolean
+  brainstorm: undefined,   // boolean — plan-only mode
+  ultracode: undefined,    // boolean — deep multi-file loop
+};
+
+export function getAgentFlags() {
+  return { ...agentFlags };
+}
+
+export function setAgentFlags(flags = {}) {
+  if (flags.effort !== undefined) agentFlags.effort = flags.effort;
+  if (flags.thinking !== undefined) agentFlags.thinking = flags.thinking;
+  if (flags.brainstorm !== undefined) agentFlags.brainstorm = flags.brainstorm;
+  if (flags.ultracode !== undefined) agentFlags.ultracode = flags.ultracode;
+}
 
 export function stopAgentTurn() {
   if (activeTurnId) {
@@ -925,11 +945,29 @@ export async function handleSend() {
         : `Execute the "${matched.name}" skill protocol on the active file and workspace.`;
       showToast(`⚡ Activated skill: ${matched.name}`, 'success', 2000);
     } else {
-      const expanded = expandSlashCommand(promptText);
-      if (expanded && !expanded.passthrough) {
+      let expanded = expandSlashCommand(promptText);
+      if (!expanded) {
+        try {
+          const { refreshSkills } = await import('../components/skills.js');
+          await refreshSkills();
+          expanded = expandSlashCommand(promptText);
+        } catch (_) {}
+      }
+      if (expanded && expanded.handler) {
+        inputElem.value = '';
+        inputElem.style.height = 'auto';
+        updateTokenEstimate('');
+        await executeSlashCommandHandler(expanded, inputElem);
+        return;
+      }
+      if (expanded && Array.isArray(expanded.explicitSkillIds) && expanded.explicitSkillIds.length > 0) {
+        explicitSkillIds = expanded.explicitSkillIds;
+        promptText = expanded.text;
+        showToast(`⚡ Activated skill: ${explicitSkillIds[0]}`, 'success', 2000);
+      } else if (expanded && !expanded.passthrough) {
         promptText = expanded.text;
       } else if (!expanded) {
-        showToast(`Unknown command — try ${SLASH_COMMANDS.slice(0, 4).map(c => c.cmd).join(', ')}…`, 'info', 2600);
+        showToast('Unknown slash command — type / to browse available commands', 'info', 2600);
         return;
       }
     }
@@ -1049,12 +1087,31 @@ export async function dispatchAgentTurn(messages, { onToken, onStatus, onToolArg
   const npRaw = parseInt(s.numPredict, 10);
   const numCtx = getEffectiveNumCtx();
   const evidenceLedger = getActiveEvidenceLedger();
+
+  // Agent flag state (set by slash palette / composer) — merged with settings
+  const flags = getAgentFlags();
+  const rawThinking = flags.thinking ?? s.thinkingEnabled;
+  const thinkingBool =
+    typeof rawThinking === 'string'
+      ? rawThinking !== 'off' && rawThinking !== 'false'
+      : rawThinking;
+  const effort =
+    flags.effort ??
+    (typeof rawThinking === 'string' && thinkingBool ? rawThinking : s.effort);
+  const brainstorm = flags.brainstorm ?? s.brainstormEnabled;
+  const ultracode = flags.ultracode ?? s.ultracodeEnabled;
+
   const options = {
     numCtx: provider === 'ollama' ? numCtx : undefined,
     keepAlive: provider === 'ollama' ? (s.keepAlive || '30m') : undefined,
     temperature: Number.isFinite(tempRaw) ? tempRaw : undefined,
     // Task 1: Enable agent to write long files without premature token cutoffs
-    numPredict: Number.isFinite(npRaw) ? npRaw : 8192,
+    numPredict: Number.isFinite(npRaw) ? npRaw : 16384,
+    // High-capacity pipeline flags (pass-through; undefined fields are dropped in JSON)
+    effort: effort !== undefined ? effort : undefined,
+    thinking: thinkingBool !== undefined ? Boolean(thinkingBool) : undefined,
+    brainstorm: brainstorm !== undefined ? brainstorm : undefined,
+    ultracode: ultracode !== undefined ? ultracode : undefined,
   };
 
   const turnId = 'turn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
@@ -1094,7 +1151,15 @@ export async function runAgentLoop(initialUserPrompt, activeTask = null, plan = 
   const turnModifiedFiles = new Map();
   runtimeState.turnModifiedFiles = turnModifiedFiles;
   let iteration = 0;
-  const maxIterations = parseInt(state.ai.settings?.maxIterations, 10) || 60;
+
+  // High-capacity pipeline flags
+  const flags = getAgentFlags();
+  const isBrainstorm = flags.brainstorm === true;
+  const isUltracode = flags.ultracode === true;
+
+  // ultracode ON: deep multi-file loop — raise maxIterations to 150
+  const maxIterations = isUltracode ? 150 : (parseInt(state.ai.settings?.maxIterations, 10) || 60);
+
   let hasSavedMemoryThisTurn = false;
   let noToolStallCount = 0;   // consecutive turns with content but no tool calls
   let emptyResponseCount = 0; // consecutive empty model responses (retry, then stop)
@@ -1209,9 +1274,9 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   const personaBlock = pConst ? `\n\n## [SYSTEM & PERSONA: ${pId.toUpperCase()}]\n${pConst}` : '';
   const liveTodoBlock = buildLiveTodoBlock(plan || state.orchestrator?.activePlan);
 
-  const mcpCapabilitiesBlock = buildMcpCapabilitiesBlock(getCachedMcpServers(), promptText);
+  const mcpCapabilitiesBlock = buildMcpCapabilitiesBlock(getCachedMcpServers(), initialUserPrompt);
 
-  const systemPrompt = assembleStructuredPrompt({
+  let systemPrompt = assembleStructuredPrompt({
     mode: state.agentMode,
     workspaceRoot: state.workspace.rootPath || 'None',
     activeEditorContext,
@@ -1229,6 +1294,14 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     modeInstructions,
     feedbackDirectives: getFeedbackDirectivesForPrompt(),
   });
+
+  // High-capacity pipeline: append per-turn flag directives to system prompt
+  if (isBrainstorm) {
+    systemPrompt += '\n\n## [BRAINSTORM MODE: PLAN-ONLY]\nBrainstorm mode is ON: plan-only, propose changes but do not write files. Use read-only tools (read_file, search_files, list_files, find_symbol, get_project_structure) and present your plan. File mutations are disabled.';
+  }
+  if (isUltracode) {
+    systemPrompt += '\n\n## [ULTRADEEP MODE: DEEP MULTI-FILE LOOP]\nUltracode mode is ON: execute deep multi-file edits with LSP diagnostics + VFS checkpoint verification before finishing. Maximize iteration budget for thorough multi-file changes. Verify each change with validate_changes and diagnostics before proceeding.';
+  }
 
   const turnAssistantMid = newMessageId();
   activeTurnCard = beginStreamingCard();
@@ -1805,6 +1878,18 @@ export async function processToolCallWithPolicy(toolCall) {
     updateToolBoxStatus(toolBoxId, `Blocked: ${decision.reason}`, 'denied');
     appendTimelineCard('assistant', `🛑 **Security Violation**: ${decision.reason}`);
     return { error: `Security Policy Violation: ${decision.reason}` };
+  }
+
+  // Task 3: Brainstorm mode — block mutating tool calls
+  const isBrainstorm = (getAgentFlags().brainstorm ?? state.ai.settings?.brainstormEnabled) === true;
+  const MUTATING_TOOLS_DENYLIST = ['write_file', 'patch_file', 'create_file', 'delete_file',
+    'run_command', 'bash', 'execute', 'shell', 'edit_file', 'create_directory',
+    'delete_directory', 'delete_folder', 'rename_file', 'batch_delete_files',
+    'vfs_shadow_write', 'vfs_commit', 'vfs_rollback'];
+  if (isBrainstorm && MUTATING_TOOLS_DENYLIST.includes(name)) {
+    updateToolBoxStatus(toolBoxId, 'Blocked (Brainstorm Mode)', 'denied');
+    appendTimelineCard('assistant', `[brainstorm mode] File mutations disabled — plan only. Use read-only tools and present your plan.`);
+    return { error: `[brainstorm mode] File mutations disabled — plan only. Use read-only tools and present your plan.` };
   }
 
   // Handle special two-stage workflow for batch_delete_files
