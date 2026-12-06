@@ -66,7 +66,7 @@ export function estimateMessagesTokens(messages = []) {
   return total;
 }
 
-export function needsAutoCompaction(messages, numCtx = 8192, systemPromptTokens = 0) {
+export function needsAutoCompaction(messages, numCtx = 32768, systemPromptTokens = 0) {
   const used = estimateMessagesTokens(messages) + systemPromptTokens;
   return used >= Math.floor(numCtx * 0.82);
 }
@@ -194,7 +194,7 @@ export function assembleStructuredPrompt({
   feedbackDirectives = '',
 }) {
   return `You are Orbital X, a fast, local-first Rust/Tauri AI coding IDE engineered by Dax Patel and the Orbital X Team.
-Mode: ${String(mode).toUpperCase()} | Workspace: ${workspaceRoot || 'None'}.${activeEditorContext}${personaBlock}${activeSkillDirectives}${liveTodoBlock}${skillsDigest}${mcpCapabilitiesBlock}${memoryContext}${completedActionsBlock}${userDecisionsBlock}${continuityBlock}${promptPackText}${taskPromptSection}
+Mode: ${String(mode).toUpperCase()} | Workspace: ${workspaceRoot || 'None'}.${activeEditorContext}
 
 ${modeInstructions}
 ${feedbackDirectives}
@@ -203,7 +203,7 @@ ${feedbackDirectives}
 - Line-Numbered Reads & Targeted Edits: Prefer \`read_file_lines\` / \`read_file\` (which returns \`line | code\`) before editing, and use \`patch_file\` with \`old_text\` + \`new_content\` (or \`start_line\`..\`end_line\`) for surgical edits.
 - File Mutations: When asked to create, edit, or update files, ALWAYS call \`write_file\` or \`patch_file\` directly — never leave code only in chat markdown.
 - Empirical Grounding (ψ = min(ω_logic, ω_evidence)): Verify changes with \`validate_changes\`, diagnostics, or test/build commands before claiming success.
-- Tool Strategy: Orient first (\`get_project_structure\`/\`list_files\`), read before editing (\`search_files\`/\`find_symbol\`), verify after changing code, keep paths strictly relative to workspace root, and never repeat actions in \`COMPLETED ACTIONS\`.`;
+- Tool Strategy: Orient first (\`get_project_structure\`/\`list_files\`), read before editing (\`search_files\`/\`find_symbol\`), verify after changing code, keep paths strictly relative to workspace root, and never repeat actions in \`COMPLETED ACTIONS\`.${skillsDigest}${mcpCapabilitiesBlock}${promptPackText}${personaBlock}${activeSkillDirectives}${liveTodoBlock}${memoryContext}${completedActionsBlock}${userDecisionsBlock}${continuityBlock}${taskPromptSection}`;
 }
 
 
@@ -337,7 +337,7 @@ export function compactAgentContext(isAutomatic = false) {
 export function getEffectiveNumCtx() {
   const s = state.ai.settings || {};
   let n = parseInt(s.numCtx, 10);
-  if (!Number.isFinite(n) || n < 1024) n = 8192;
+  if (!Number.isFinite(n) || n < 1024) n = 32768;
   return n;
 }
 
