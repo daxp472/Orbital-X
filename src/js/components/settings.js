@@ -2715,6 +2715,16 @@ function setupDeveloperOptions() {
         showToast(e.target.checked ? 'Agent debug trace enabled' : 'Agent debug trace disabled', 'info', 2000);
       });
     }
+
+    // 13. Advanced Slash Commands Toggle
+    const advancedSlashToggle = document.getElementById('cfg-advanced-slash-commands');
+    if (advancedSlashToggle) {
+      advancedSlashToggle.checked = localStorage.getItem('orbital_advanced_slash_commands') === 'true';
+      advancedSlashToggle.addEventListener('change', (e) => {
+        localStorage.setItem('orbital_advanced_slash_commands', e.target.checked ? 'true' : 'false');
+        showToast(e.target.checked ? '✓ Advanced & Developer slash commands enabled' : 'Advanced slash commands disabled', 'info', 2000);
+      });
+    }
   });
 }
 
@@ -2735,5 +2745,10 @@ function loadDevOptionsIntoUI() {
   const agentDebugDev = document.getElementById('cfg-agent-debug-dev');
   if (agentDebugDev) {
     agentDebugDev.checked = !!state.ai?.debugMode;
+  }
+
+  const advancedSlashToggle = document.getElementById('cfg-advanced-slash-commands');
+  if (advancedSlashToggle) {
+    advancedSlashToggle.checked = localStorage.getItem('orbital_advanced_slash_commands') === 'true';
   }
 }
