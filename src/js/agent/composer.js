@@ -667,44 +667,44 @@ export function queueAgentMessage(promptText) {
 
 
 export const SLASH_COMMANDS = [
-  // Tier 1: Always visible
-  { cmd: '/clear', desc: 'Clear conversation history and context window', tier: 1, section: 'Context & Session' },
-  { cmd: '/rewind', desc: 'Open checkpoints view to restore a prior snapshot', tier: 1, section: 'Context & Session' },
-  { cmd: '/compact', desc: 'Compact context window (usage: /compact [focus text])', tier: 1, section: 'Context & Session' },
-  { cmd: '/tokens', desc: 'Show session token usage & cost breakdown', tier: 1, section: 'Context & Session' },
-  { cmd: '/export', desc: 'Export chat session to Markdown', tier: 1, section: 'Context & Session' },
+  // SESSION
+  { cmd: '/clear', desc: 'Clear conversation history and context window', tier: 1, section: 'SESSION', instant: true },
+  { cmd: '/rewind', desc: 'Open checkpoints view to restore a prior snapshot', tier: 1, section: 'SESSION', instant: true },
+  { cmd: '/compact', desc: 'Compact context window (optional focus text)', tier: 1, section: 'SESSION' },
+  { cmd: '/tokens', desc: 'Show session token usage and cost breakdown', tier: 1, section: 'SESSION', instant: true },
+  { cmd: '/export', desc: 'Export chat session to Markdown', tier: 1, section: 'SESSION', instant: true },
 
-  { cmd: '/model', desc: 'Inline model picker — Space/←→ to cycle, Enter to select', tier: 1, section: 'Model & Flags' },
-  { cmd: '/effort', desc: 'Reasoning effort stepper: [low][medium][high][extra_high][max]', tier: 1, section: 'Model & Flags' },
-  { cmd: '/thinking', desc: 'Toggle thinking mode (extended reasoning)', tier: 1, section: 'Model & Flags' },
-  { cmd: '/brainstorm', desc: 'Toggle brainstorm mode (plan-only, no file writes)', tier: 1, section: 'Model & Flags' },
+  // MODEL & REASONING
+  { cmd: '/model', desc: 'Switch active AI model or provider', tier: 1, section: 'MODEL & REASONING', instant: true },
+  { cmd: '/effort', desc: 'Adjust reasoning effort level', tier: 1, section: 'MODEL & REASONING' },
+  { cmd: '/thinking', desc: 'Toggle extended thinking for supported models', tier: 1, section: 'MODEL & REASONING' },
+  { cmd: '/brainstorm', desc: 'Toggle brainstorm mode (plan-only, no file writes)', tier: 1, section: 'MODEL & REASONING' },
 
-  { cmd: '/skill', desc: 'Activate & run a skill (e.g. /skill tdd-workflow <task>)', tier: 1, section: 'Skills & MCP' },
-  { cmd: '/mcp', desc: 'List MCP servers & prompts', tier: 1, section: 'Skills & MCP' },
+  // SKILLS & TOOLS
+  { cmd: '/skill', desc: 'Browse and attach an installed skill to your prompt', tier: 1, section: 'SKILLS & TOOLS' },
+  { cmd: '/mcp', desc: 'Open MCP Server Manager (tools, resources & secrets)', tier: 1, section: 'SKILLS & TOOLS', instant: true },
+  { cmd: '/install-skill', desc: 'Install a SKILL.md from GitHub URL or owner/repo', tier: 1, section: 'SKILLS & TOOLS' },
+  { cmd: '/plan', desc: 'Generate an implementation plan before editing', tier: 1, section: 'SKILLS & TOOLS' },
+  { cmd: '/explain', desc: 'Explain the currently open file', tier: 1, section: 'SKILLS & TOOLS' },
+  { cmd: '/fix', desc: 'Find and fix errors in the current file', tier: 1, section: 'SKILLS & TOOLS' },
+  { cmd: '/test', desc: 'Generate tests for the current file', tier: 1, section: 'SKILLS & TOOLS' },
+  { cmd: '/refactor', desc: 'Refactor the current file cleanly', tier: 1, section: 'SKILLS & TOOLS' },
+  { cmd: '/commit', desc: 'Draft a conventional commit message for staged changes', tier: 1, section: 'SKILLS & TOOLS' },
+  { cmd: '/review', desc: 'Run a senior code review on the current file', tier: 1, section: 'SKILLS & TOOLS' },
+  { cmd: '/docs', desc: 'Generate documentation comments for the current file', tier: 1, section: 'SKILLS & TOOLS' },
+  { cmd: '/optimize', desc: 'Analyze performance bottlenecks in the current file', tier: 1, section: 'SKILLS & TOOLS' },
 
-  // Existing commands (Tier 1)
-  { cmd: '/install-skill', desc: 'Install a SKILL.md directly from GitHub URL or owner/repo', tier: 1, section: 'Skills & MCP' },
-  { cmd: '/plan', desc: 'Generate an implementation plan for a task', tier: 1, section: 'Actions' },
-  { cmd: '/explain', desc: 'Explain the currently open file', tier: 1, section: 'Actions' },
-  { cmd: '/fix', desc: 'Fix errors in the current file', tier: 1, section: 'Actions' },
-  { cmd: '/test', desc: 'Generate tests for the current file', tier: 1, section: 'Actions' },
-  { cmd: '/refactor', desc: 'Suggest refactoring for the current file', tier: 1, section: 'Actions' },
-  { cmd: '/commit', desc: 'Generate a commit message for staged changes', tier: 1, section: 'Actions' },
-  { cmd: '/review', desc: 'Code review of the current file', tier: 1, section: 'Actions' },
-  { cmd: '/docs', desc: 'Generate JSDoc/rustdoc documentation', tier: 1, section: 'Actions' },
-  { cmd: '/optimize', desc: 'Suggest performance optimizations', tier: 1, section: 'Actions' },
-
-  // Tier 2: Advanced/Developer (gated by settings toggle)
-  { cmd: '/doctor', desc: 'Run Orbital Doctor (health checks)', tier: 2, devOnly: true, section: 'Advanced' },
-  { cmd: '/ultracode', desc: 'Toggle ultracode mode (deep multi-file loop)', tier: 2, devOnly: true, section: 'Advanced' },
-  { cmd: '/status', desc: 'Show model/provider/effort/thinking/brainstorm/ultracode/context/iterations/queue', tier: 2, devOnly: true, section: 'Advanced' },
-  { cmd: '/context', desc: 'Removable list of context window items', tier: 2, devOnly: true, section: 'Advanced' },
-  { cmd: '/permissions', desc: 'Agent mode quick-switch: [Agent Pro][Dev][User][Ask]', tier: 2, devOnly: true, section: 'Advanced' },
-  { cmd: '/lsp', desc: 'LSP actions: restart_language / get_diagnostics / list_statuses', tier: 2, devOnly: true, section: 'Advanced' },
-  { cmd: '/hooks', desc: 'Hooks management (placeholder)', tier: 2, devOnly: true, section: 'Advanced' },
-  { cmd: '/memory', desc: 'Project memory library (placeholder)', tier: 2, devOnly: true, section: 'Advanced' },
-  { cmd: '/instructions', desc: 'Agent instructions (placeholder)', tier: 2, devOnly: true, section: 'Advanced' },
-  { cmd: '/plugins', desc: 'Plugins manager (placeholder)', tier: 2, devOnly: true, section: 'Advanced' },
+  // DEVELOPER (Tier 2 — gated by Settings toggle)
+  { cmd: '/doctor', desc: 'Run Orbital Doctor health & diagnostics check', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
+  { cmd: '/ultracode', desc: 'Toggle ultracode deep multi-file execution (150 steps)', tier: 2, devOnly: true, section: 'DEVELOPER' },
+  { cmd: '/status', desc: 'Inspect active model, flags, context limit & queue', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
+  { cmd: '/context', desc: 'Inspect active workspace, turns & attachment sizes', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
+  { cmd: '/permissions', desc: 'Switch agent operating mode (Pro / Dev / User / Ask)', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
+  { cmd: '/lsp', desc: 'Inspect or restart Native Rust LSP language servers', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
+  { cmd: '/hooks', desc: 'View PolicyEngine lifecycle hook rules', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
+  { cmd: '/memory', desc: 'Open Project Memory & Rules panel', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
+  { cmd: '/instructions', desc: 'Open Skills & Agent Instructions panel', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
+  { cmd: '/plugins', desc: 'Open Extensions & Plugins manager', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
 ];
 
 export function buildActiveFilePrompt(instruction) {
@@ -783,14 +783,45 @@ export function expandSlashCommand(raw) {
   return null;
 }
 
+function isFlagTrue(val) {
+  return val === true || (typeof val === 'string' && val !== 'off' && val !== 'false');
+}
+
+function getSlashCommandSvg(cmd, item) {
+  if (item?.skillId || cmd === '/skill' || cmd === '/install-skill') {
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>';
+  }
+  if (cmd === '/mcp' || item?.type === 'mcp_prompt') {
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v6M8 8h8l-1 6H9L8 8zM12 14v8"></path></svg>';
+  }
+  switch (cmd) {
+    case '/clear': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14H6L5 6"></path></svg>';
+    case '/rewind': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>';
+    case '/compact': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>';
+    case '/tokens':
+    case '/status':
+    case '/context': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>';
+    case '/export': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>';
+    case '/model': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect></svg>';
+    case '/effort': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20V10M18 20V4M6 20v-4"></path></svg>';
+    case '/thinking':
+    case '/brainstorm': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.7.6 1 1.3 1 2.3h6c0-1 .3-1.7 1-2.3A7 7 0 0 0 12 2z"></path></svg>';
+    case '/doctor': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>';
+    case '/ultracode': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>';
+    case '/permissions': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>';
+    case '/lsp': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>';
+    default: return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
+  }
+}
+
 function getStepperValueLabel(cmd) {
   const flags = getAgentFlags();
   switch (cmd) {
     case '/model': return state.ai?.model || 'default';
     case '/effort': return flags.effort || state.ai?.settings?.effort || 'medium';
-    case '/thinking': return flags.thinking || (state.ai?.settings?.thinkingEnabled ? 'high' : 'off');
-    case '/brainstorm': return (flags.brainstorm ?? state.ai?.settings?.brainstormEnabled) ? 'ON' : 'OFF';
-    case '/ultracode': return (flags.ultracode ?? state.ai?.settings?.ultracodeEnabled) ? 'ON' : 'OFF';
+    case '/thinking': return isFlagTrue(flags.thinking ?? state.ai?.settings?.thinkingEnabled) ? 'ON' : 'OFF';
+    case '/brainstorm': return isFlagTrue(flags.brainstorm ?? state.ai?.settings?.brainstormEnabled) ? 'ON' : 'OFF';
+    case '/ultracode': return isFlagTrue(flags.ultracode ?? state.ai?.settings?.ultracodeEnabled) ? 'ON' : 'OFF';
     default: return null;
   }
 }
@@ -839,11 +870,9 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
       return;
     }
     case 'thinking': {
-      const modes = ['off', 'low', 'medium', 'high'];
-      const cur = flags.thinking || 'off';
-      const next = modes[(modes.indexOf(cur) + 1) % modes.length];
+      const next = !isFlagTrue(flags.thinking);
       setAgentFlags({ thinking: next });
-      showToast(`Thinking mode: ${next}`, 'info', 2000);
+      showToast(`Thinking mode: ${next ? 'ON' : 'OFF'}`, 'info', 2000);
       return;
     }
     case 'brainstorm': {
@@ -985,28 +1014,52 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
   }
 }
 
-let slashState = { open: false, items: [], index: 0 };
+let slashState = { open: false, items: [], index: 0, subMode: null };
 let atState = { open: false, items: [], index: 0 };
+let pendingSkills = []; // [{ id, name }]
+
+export function consumePendingSkills() {
+  const ids = pendingSkills.map(s => s.id);
+  pendingSkills = [];
+  renderAttachmentChips();
+  return ids;
+}
+
+export function attachSkillChip(skill) {
+  if (!skill?.id) return;
+  if (!pendingSkills.some(s => s.id === skill.id)) {
+    pendingSkills.push({ id: skill.id, name: skill.name || skill.id });
+    renderAttachmentChips();
+  }
+}
 
 export function dismissComposerDropdown() {
   document.getElementById('composer-slash-dropdown')?.remove();
   document.getElementById('composer-at-dropdown')?.remove();
   slashState.open = false;
+  slashState.subMode = null;
   atState.open = false;
 }
 
 export function renderComposerDropdown(kind, items, index, inputEl) {
+  const prevSubMode = slashState.subMode;
   dismissComposerDropdown();
+  slashState.subMode = prevSubMode;
   if (items.length === 0) return;
+  slashState.open = kind === 'slash';
+  slashState.items = kind === 'slash' ? items : slashState.items;
+  slashState.index = kind === 'slash' ? index : slashState.index;
+
   const dd = document.createElement('div');
   dd.id = `composer-${kind}-dropdown`;
   dd.className = 'command-palette';
-  dd.style.cssText = 'position: fixed; width: 440px; max-width: 92vw; z-index: 2600;';
-  dd.innerHTML = `<div class="command-palette-list" style="max-height: 260px;"></div>`;
+  dd.style.cssText = 'position: fixed; width: min(540px, 94vw); z-index: 2600;';
+  dd.innerHTML = `<div class="command-palette-list"></div>`;
   const list = dd.querySelector('.command-palette-list');
   let lastSection = '';
+  const flags = getAgentFlags();
+
   items.forEach((item, i) => {
-    // Show section headers for both slash and at kinds
     if (item.section && item.section !== lastSection) {
       lastSection = item.section;
       const hdr = document.createElement('div');
@@ -1017,24 +1070,77 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
     const el = document.createElement('div');
     el.className = `command-palette-item${i === index ? ' selected' : ''}`;
     if (kind === 'slash') {
-      let icon = item.type === 'mcp_prompt' ? '🔌' : '⌘';
-      if (item.devOnly) icon = '⚙️'; // gear for dev-only
-      if (item.skillId) icon = '⚡';  // lightning for skill commands
-      el.innerHTML = `<span class="cp-icon">${icon}</span><span class="cp-title" style="font-family: var(--font-mono);">${escapeHtml(item.cmd)}</span><span class="cp-group">${escapeHtml(item.desc)}</span>`;
-      const stepperVal = getStepperValueLabel(item.cmd);
-      if (stepperVal !== null) {
+      const iconSvg = getSlashCommandSvg(item.cmd, item);
+      const badgeHtml = item.skillId
+        ? '<span class="cp-badge skill">Skill</span>'
+        : (item.devOnly && item.cmd !== '/ultracode' ? '<span class="cp-badge dev">Dev</span>' : '');
+
+      el.innerHTML = `
+        <span class="cp-icon">${iconSvg}</span>
+        <div class="cp-row-main">
+          <div class="cp-row-top">
+            <span class="cp-title">${escapeHtml(item.cmd)}</span>
+            ${badgeHtml}
+          </div>
+          <div class="cp-group">${escapeHtml(item.desc)}</div>
+        </div>`;
+
+      // Interactive 5-step Effort Segmented Bar (click or drag)
+      if (item.cmd === '/effort') {
+        const curEffort = flags.effort || state.ai?.settings?.effort || 'medium';
+        const steps = [
+          { val: 'low', label: 'Low' },
+          { val: 'medium', label: 'Med' },
+          { val: 'high', label: 'High' },
+          { val: 'extra_high', label: 'X-High' },
+          { val: 'max', label: 'Max' },
+        ];
+        const bar = document.createElement('div');
+        bar.className = 'cp-effort-bar';
+        let dragging = false;
+        const applySeg = (segVal) => {
+          setAgentFlags({ effort: segVal });
+          bar.querySelectorAll('.cp-effort-seg').forEach(b => b.classList.toggle('active', b.dataset.val === segVal));
+        };
+        steps.forEach((st) => {
+          const seg = document.createElement('button');
+          seg.type = 'button';
+          seg.className = `cp-effort-seg${curEffort === st.val ? ' active' : ''}`;
+          seg.dataset.val = st.val;
+          seg.textContent = st.label;
+          seg.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dragging = true;
+            applySeg(st.val);
+          });
+          seg.addEventListener('mouseenter', () => {
+            if (dragging) applySeg(st.val);
+          });
+          bar.appendChild(seg);
+        });
+        window.addEventListener('mouseup', () => { dragging = false; }, { once: true });
+        el.appendChild(bar);
+      } else if (item.cmd === '/thinking' || item.cmd === '/brainstorm' || item.cmd === '/ultracode') {
+        const flagKey = item.cmd.slice(1);
+        const isOn = isFlagTrue(flags[flagKey]);
+        const tBtn = document.createElement('button');
+        tBtn.type = 'button';
+        tBtn.className = `cp-toggle-btn${isOn ? ' on' : ''}`;
+        tBtn.innerHTML = `<span class="cp-toggle-track"><span class="cp-toggle-thumb"></span></span><span>${isOn ? 'ON' : 'OFF'}</span>`;
+        tBtn.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const next = !isFlagTrue(getAgentFlags()[flagKey]);
+          setAgentFlags({ [flagKey]: next });
+          renderComposerDropdown('slash', slashState.items, slashState.index, inputEl);
+        });
+        el.appendChild(tBtn);
+      } else if (item.cmd === '/model') {
         const pill = document.createElement('span');
         pill.className = 'cp-stepper-pill';
-        pill.textContent = stepperVal;
+        pill.textContent = state.ai?.model || 'default';
         el.appendChild(pill);
-      }
-      // Add skill badge for direct skill commands
-      if (item.skillId) {
-        const badge = document.createElement('span');
-        badge.className = 'cp-badge skill';
-        badge.textContent = 'Skill';
-        badge.style.cssText = 'margin-left: 8px; font-size: 9px; padding: 1px 5px; background: var(--accent-purple-subtle, rgba(188, 140, 255, 0.15)); color: var(--accent-purple, #bc8cff); border-radius: 3px; font-weight: 600;';
-        el.appendChild(badge);
       }
     } else {
       const icon = item.type === 'skill' ? '⚡' :
@@ -1045,20 +1151,79 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
                    item.type === 'symbol' ? '🔣' :
                    item.type === 'codebase' ? '🌐' : '📄';
       const labelText = typeof item === 'object' ? item.label : String(item);
-      const descText = (typeof item === 'object' && item.desc) ? `<span class="cp-group" style="font-size: 10px; margin-left: 8px; opacity: 0.7;">${escapeHtml(item.desc)}</span>` : '';
-      el.innerHTML = `<span class="cp-icon">${icon}</span><span class="cp-title" style="font-family: var(--font-mono); font-size: 11px;">${escapeHtml(labelText)}</span>${descText}`;
+      const descText = (typeof item === 'object' && item.desc) ? `<div class="cp-group">${escapeHtml(item.desc)}</div>` : '';
+      el.innerHTML = `<span class="cp-icon">${icon}</span><div class="cp-row-main"><span class="cp-title">${escapeHtml(labelText)}</span>${descText}</div>`;
     }
-    el.addEventListener('mousedown', (e) => { e.preventDefault(); selectComposerDropdownItem(kind, item, inputEl); });
+    el.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.cp-effort-bar, .cp-toggle-btn')) return;
+      e.preventDefault();
+      selectComposerDropdownItem(kind, item, inputEl);
+    });
     list.appendChild(el);
   });
   document.body.appendChild(dd);
   const rect = inputEl.getBoundingClientRect();
-  dd.style.left = `${Math.min(rect.left, window.innerWidth - 460)}px`;
+  dd.style.left = `${Math.min(rect.left, window.innerWidth - 560)}px`;
   dd.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+}
+
+async function openSkillSubPicker(inputEl) {
+  const { getInstalledSkills, refreshSkills } = await import('../components/skills.js');
+  let skills = getInstalledSkills();
+  if (!skills.length) {
+    await refreshSkills();
+    skills = getInstalledSkills();
+  }
+  const items = [
+    { cmd: '← Back', desc: 'Return to slash commands', _back: true, section: 'INSTALLED SKILLS' },
+    ...skills.map(s => ({
+      cmd: `/${s.id}`,
+      desc: s.whenToUse || s.description || s.name || 'Attach skill protocol',
+      skillId: s.id,
+      skillName: s.name || s.id,
+      section: 'INSTALLED SKILLS',
+    })),
+  ];
+  slashState = { open: true, items, index: items.length > 1 ? 1 : 0, subMode: 'skills' };
+  renderComposerDropdown('slash', items, slashState.index, inputEl);
 }
 
 export async function selectComposerDropdownItem(kind, item, inputEl) {
   if (kind === 'slash') {
+    if (item._back) {
+      slashState.subMode = null;
+      await handleComposerInput(inputEl);
+      return;
+    }
+    if (item.cmd === '/skill') {
+      await openSkillSubPicker(inputEl);
+      return;
+    }
+    if (item.skillId) {
+      attachSkillChip({ id: item.skillId, name: item.skillName || item.skillId });
+      inputEl.value = '';
+      dismissComposerDropdown();
+      inputEl.focus();
+      updateTokenEstimate('');
+      return;
+    }
+    if (item.cmd === '/effort' || item.cmd === '/thinking' || item.cmd === '/brainstorm' || item.cmd === '/ultracode') {
+      // Keep popup open & toggle/cycle cleanly
+      await handleStepperKeydown(' ', item, inputEl);
+      return;
+    }
+    if (item.instant) {
+      const expanded = expandSlashCommand(item.cmd);
+      inputEl.value = '';
+      inputEl.style.height = 'auto';
+      dismissComposerDropdown();
+      updateTokenEstimate('');
+      if (expanded && expanded.handler) {
+        await executeSlashCommandHandler(expanded, inputEl);
+      }
+      inputEl.focus();
+      return;
+    }
     if (item.type === 'mcp_prompt' && item.server && item.promptName) {
       inputEl.value = `${item.cmd} `;
       try {
@@ -1082,7 +1247,6 @@ export async function selectComposerDropdownItem(kind, item, inputEl) {
       inputEl.value = item.cmd + ' ';
     }
   } else {
-    // Replace the partial @token with the chosen context token or file
     const label = typeof item === 'object' ? item.label : String(item);
     const caret = inputEl.selectionStart ?? inputEl.value.length;
     const before = inputEl.value.slice(0, caret);
@@ -1324,14 +1488,8 @@ async function handleStepperKeydown(key, item, inputEl) {
       break;
     }
     case '/thinking': {
-      const modes = ['off', 'low', 'medium', 'high'];
-      const currentIdx = modes.indexOf(flags.thinking || 'off');
-      if (key === ' ' || key === 'Space' || key === 'ArrowRight') {
-        newValue = modes[(currentIdx + 1) % modes.length];
-      } else {
-        newValue = modes[(currentIdx - 1 + modes.length) % modes.length];
-      }
-      setAgentFlags({ thinking: newValue });
+      const next = !isFlagTrue(flags.thinking);
+      setAgentFlags({ thinking: next });
       break;
     }
     case '/brainstorm': {
@@ -1508,11 +1666,24 @@ export function renderAttachmentChips() {
   }
   host.innerHTML = '';
 
-  if (pendingAttachments.length === 0 && pendingImages.length === 0) {
+  if (pendingAttachments.length === 0 && pendingImages.length === 0 && pendingSkills.length === 0) {
     host.style.display = 'none';
     return;
   }
   host.style.display = 'flex';
+
+  // Render active Skill chips
+  for (const sk of pendingSkills) {
+    const chip = document.createElement('span');
+    chip.className = 'attachment-chip skill-chip';
+    chip.title = `Active skill: ${sk.id}`;
+    chip.innerHTML = `⚡ <span>${escapeHtml(sk.name)}</span> <button class="chip-x" title="Remove skill">×</button>`;
+    chip.querySelector('.chip-x').addEventListener('click', () => {
+      pendingSkills = pendingSkills.filter(x => x.id !== sk.id);
+      renderAttachmentChips();
+    });
+    host.appendChild(chip);
+  }
 
   // Render text / context attachment chips
   for (const a of pendingAttachments) {

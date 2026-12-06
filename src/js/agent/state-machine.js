@@ -114,6 +114,7 @@ import {
   addAttachment,
   clearAttachments,
   attachmentsToContextBlock,
+  consumePendingSkills,
   clearImages,
   isVisionCapableModel,
   processAndAttachImage,
@@ -866,7 +867,7 @@ export async function handleSend() {
   }
 
   // H3: expand slash commands & direct skill commands (including `npx skills add ...`)
-  let explicitSkillIds = [];
+  let explicitSkillIds = consumePendingSkills();
   const isNpxSkillsAdd = /^\s*(?:npx\s+)?skills\s+add\s+/i.test(promptText);
   if (promptText.startsWith('/') || isNpxSkillsAdd) {
     const trimmedCmd = promptText.trim();
