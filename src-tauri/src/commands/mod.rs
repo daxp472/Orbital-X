@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod doctor;
 pub mod lsp;
 pub mod mcp;
 pub mod policy;

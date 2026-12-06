@@ -275,6 +275,7 @@ pub fn run() {
             commands::agent::persona_reset_auto,
             commands::agent::persona_record_turn_completed,
             commands::mcp::mcp_list_servers,
+            commands::doctor::run_orbital_doctor,
             commands::mcp::mcp_reload_servers,
             commands::mcp::mcp_add_or_update_server,
             commands::mcp::mcp_update_server,

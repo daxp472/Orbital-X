@@ -1,0 +1,624 @@
+use crate::{
+    isolation::runner::SandboxStatus,
+    mcp::config::{load_merged_config, workspace_mcp_config_path},
+    policy::{AgentMode, PolicyEngine},
+    skills::SkillService,
+    AppState,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use tauri::State;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoctorResult {
+    pub timestamp: String,
+    pub overall_status: String, // "healthy" | "degraded" | "unhealthy"
+    pub checks: Vec<DoctorCheck>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoctorCheck {
+    pub name: String,
+    pub category: String,
+    pub status: String, // "ok" | "warning" | "error" | "unavailable"
+    pub message: String,
+    pub details: Option<serde_json::Value>,
+}
+
+impl DoctorCheck {
+    fn ok(name: &str, category: &str, message: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            category: category.to_string(),
+            status: "ok".to_string(),
+            message: message.to_string(),
+            details: None,
+        }
+    }
+
+    fn warning(name: &str, category: &str, message: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            category: category.to_string(),
+            status: "warning".to_string(),
+            message: message.to_string(),
+            details: None,
+        }
+    }
+
+    fn error(name: &str, category: &str, message: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            category: category.to_string(),
+            status: "error".to_string(),
+            message: message.to_string(),
+            details: None,
+        }
+    }
+
+    fn unavailable(name: &str, category: &str, message: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            category: category.to_string(),
+            status: "unavailable".to_string(),
+            message: message.to_string(),
+            details: None,
+        }
+    }
+
+    fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = Some(details);
+        self
+    }
+}
+
+fn current_workspace_root(state: &State<'_, AppState>) -> Option<PathBuf> {
+    state.workspace.lock().ok().and_then(|w| w.get_root())
+}
+
+#[tauri::command]
+pub async fn run_orbital_doctor(state: State<'_, AppState>) -> Result<DoctorResult, String> {
+    let mut checks = Vec::new();
+    let ws_root = current_workspace_root(&state);
+
+    // 1. Provider / API Key Status
+    checks.extend(check_providers(&state).await);
+
+    // 2. LSP Status
+    checks.extend(check_lsp(&state).await);
+
+    // 3. MCP Config Validity
+    checks.extend(check_mcp_config(&ws_root));
+
+    // 4. Sandbox + PolicyEngine Mode
+    checks.extend(check_sandbox_and_policy(&state).await);
+
+    // 5. VFS Uncommitted Changes
+    checks.extend(check_vfs(&state).await);
+
+    // 6. Rules / Skill Syntax
+    checks.extend(check_skills(&ws_root));
+
+    // Compute overall status
+    let has_error = checks.iter().any(|c| c.status == "error");
+    let has_warning = checks.iter().any(|c| c.status == "warning");
+    let overall_status = if has_error {
+        "unhealthy"
+    } else if has_warning {
+        "degraded"
+    } else {
+        "healthy"
+    };
+
+    Ok(DoctorResult {
+        timestamp: chrono::Local::now().to_rfc3339(),
+        overall_status: overall_status.to_string(),
+        checks,
+    })
+}
+
+async fn check_providers(_state: &State<'_, AppState>) -> Vec<DoctorCheck> {
+    let mut checks = Vec::new();
+
+    // Anthropic
+    let anthropic_key = std::env::var("ANTHROPIC_API_KEY").ok().filter(|s| !s.trim().is_empty());
+    if anthropic_key.is_some() {
+        checks.push(DoctorCheck::ok(
+            "anthropic_key",
+            "providers",
+            "ANTHROPIC_API_KEY is set",
+        ));
+    } else {
+        checks.push(DoctorCheck::warning(
+            "anthropic_key",
+            "providers",
+            "ANTHROPIC_API_KEY not set (required for Anthropic models)",
+        ));
+    }
+
+    // OpenAI
+    let openai_key = std::env::var("OPENAI_API_KEY").ok().filter(|s| !s.trim().is_empty());
+    if openai_key.is_some() {
+        checks.push(DoctorCheck::ok(
+            "openai_key",
+            "providers",
+            "OPENAI_API_KEY is set",
+        ));
+    } else {
+        checks.push(DoctorCheck::warning(
+            "openai_key",
+            "providers",
+            "OPENAI_API_KEY not set (required for OpenAI models)",
+        ));
+    }
+
+    // Gemini
+    let gemini_key = std::env::var("GEMINI_API_KEY").ok().filter(|s| !s.trim().is_empty());
+    if gemini_key.is_some() {
+        checks.push(DoctorCheck::ok(
+            "gemini_key",
+            "providers",
+            "GEMINI_API_KEY is set",
+        ));
+    } else {
+        checks.push(DoctorCheck::warning(
+            "gemini_key",
+            "providers",
+            "GEMINI_API_KEY not set (required for Gemini models)",
+        ));
+    }
+
+    // Ollama connectivity test
+    match test_ollama_connection().await {
+        Ok(models) => {
+            checks.push(DoctorCheck::ok(
+                "ollama_connection",
+                "providers",
+                &format!("Ollama reachable at http://127.0.0.1:11434 ({} models)", models.len()),
+            ).with_details(serde_json::json!({"models": models})));
+        }
+        Err(e) => {
+            checks.push(DoctorCheck::unavailable(
+                "ollama_connection",
+                "providers",
+                &format!("Ollama not reachable: {}", e),
+            ));
+        }
+    }
+
+    checks
+}
+
+async fn test_ollama_connection() -> Result<Vec<String>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let resp = client
+        .get("http://127.0.0.1:11434/api/tags")
+        .send()
+        .await
+        .map_err(|e| format!("Connection failed: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let mut models = Vec::new();
+    if let Some(list) = json.get("models").and_then(|m| m.as_array()) {
+        for m in list {
+            if let Some(name) = m.get("name").and_then(|n| n.as_str()) {
+                models.push(name.to_string());
+            } else if let Some(model) = m.get("model").and_then(|n| n.as_str()) {
+                models.push(model.to_string());
+            }
+        }
+    }
+    Ok(models)
+}
+
+async fn check_lsp(state: &State<'_, AppState>) -> Vec<DoctorCheck> {
+    let mut checks = Vec::new();
+    let lsp_manager = state.lsp_manager.clone();
+    let statuses = lsp_manager.list_statuses();
+
+    if statuses.is_empty() {
+        checks.push(DoctorCheck::warning(
+            "lsp_servers",
+            "lsp",
+            "No LSP servers detected for current workspace",
+        ));
+        return checks;
+    }
+
+    for status in statuses {
+        let check_status = match status.status.as_str() {
+            "ready" => "ok",
+            "idle" | "starting" => "warning",
+            "unavailable" | "error" => "error",
+            _ => "warning",
+        };
+
+        let message = match status.status.as_str() {
+            "ready" => format!("{} is ready ({} open docs, {} diagnostics)", status.server_name, status.open_documents, status.diagnostic_count),
+            "idle" => format!("{} is idle", status.server_name),
+            "starting" => format!("{} is starting...", status.server_name),
+            "unavailable" => format!("{} is unavailable: {}", status.server_name, status.error.clone().unwrap_or_else(|| "Unknown error".to_string())),
+            "error" => format!("{} error: {}", status.server_name, status.error.clone().unwrap_or_else(|| "Unknown error".to_string())),
+            _ => format!("{} status: {}", status.server_name, status.status),
+        };
+
+        let check = match check_status {
+            "ok" => DoctorCheck::ok(&format!("lsp_{}", status.server_name), "lsp", &message),
+            "warning" => DoctorCheck::warning(&format!("lsp_{}", status.server_name), "lsp", &message),
+            "error" => DoctorCheck::error(&format!("lsp_{}", status.server_name), "lsp", &message),
+            _ => DoctorCheck::warning(&format!("lsp_{}", status.server_name), "lsp", &message),
+        };
+
+        checks.push(check.with_details(serde_json::json!({
+            "language": format!("{:?}", status.language),
+            "server_name": status.server_name,
+            "command": status.command,
+            "status": status.status,
+            "error": status.error,
+            "open_documents": status.open_documents,
+            "diagnostic_count": status.diagnostic_count,
+        })));
+    }
+
+    checks
+}
+
+fn check_mcp_config(ws_root: &Option<PathBuf>) -> Vec<DoctorCheck> {
+    let mut checks = Vec::new();
+
+    // Global MCP config
+    let global_path = crate::mcp::config::global_mcp_config_path();
+    let global_config = load_merged_config(None);
+
+    if global_config.mcp_servers.is_empty() {
+        checks.push(DoctorCheck::warning(
+            "mcp_global_config",
+            "mcp",
+            "No global MCP servers configured",
+        ));
+    } else {
+        let mut server_details = Vec::new();
+        for (name, cfg) in &global_config.mcp_servers {
+            let status = if cfg.disabled { "disabled" } else { "configured" };
+            server_details.push(serde_json::json!({
+                "name": name,
+                "transport": format!("{:?}", cfg.resolved_transport()),
+                "status": status,
+                "auto_approve": cfg.auto_approve,
+            }));
+        }
+        checks.push(DoctorCheck::ok(
+            "mcp_global_config",
+            "mcp",
+            &format!("{} global MCP server(s) configured", global_config.mcp_servers.len()),
+        ).with_details(serde_json::json!({"servers": server_details})));
+    }
+
+    // Workspace MCP config
+    if let Some(root) = ws_root {
+        let ws_path = workspace_mcp_config_path(root);
+        if ws_path.exists() {
+            let ws_config = load_merged_config(Some(root));
+            let mut server_details = Vec::new();
+            for (name, cfg) in &ws_config.mcp_servers {
+                let status = if cfg.disabled { "disabled" } else { "configured" };
+                server_details.push(serde_json::json!({
+                    "name": name,
+                    "transport": format!("{:?}", cfg.resolved_transport()),
+                    "status": status,
+                    "auto_approve": cfg.auto_approve,
+                }));
+            }
+            checks.push(DoctorCheck::ok(
+                "mcp_workspace_config",
+                "mcp",
+                &format!("{} workspace MCP server(s) configured", ws_config.mcp_servers.len()),
+            ).with_details(serde_json::json!({"servers": server_details})));
+        } else {
+            checks.push(DoctorCheck::ok(
+                "mcp_workspace_config",
+                "mcp",
+                "No workspace MCP config (optional)",
+            ));
+        }
+    }
+
+    // Validate JSON syntax of config files
+    for (label, path) in [
+        ("global", global_path),
+        ("workspace", ws_root.as_ref().map(|p: &PathBuf| workspace_mcp_config_path(p.as_path())).unwrap_or_default()),
+    ] {
+        if path.exists() {
+            let content = std::fs::read_to_string(&path).unwrap_or_default();
+            if let Err(e) = serde_json::from_str::<serde_json::Value>(&content) {
+                checks.push(DoctorCheck::error(
+                    &format!("mcp_{}_config_syntax", label),
+                    "mcp",
+                    &format!("{} MCP config has invalid JSON: {}", label, e),
+                ));
+            }
+        }
+    }
+
+    checks
+}
+
+async fn check_sandbox_and_policy(state: &State<'_, AppState>) -> Vec<DoctorCheck> {
+    let mut checks = Vec::new();
+
+    // Agent mode
+    let mode = state.active_mode.read().map(|g| *g).unwrap_or(AgentMode::Dev);
+    checks.push(DoctorCheck::ok(
+        "agent_mode",
+        "policy",
+        &format!("Active mode: {:?}", mode),
+    ).with_details(serde_json::json!({"mode": format!("{:?}", mode)})));
+
+    // Sandbox status
+    let iso_engine = state.isolation_engine.read().ok().and_then(|g| g.as_ref().cloned());
+    if let Some(engine) = iso_engine {
+        let sandbox_status: SandboxStatus = engine.get_status().await;
+        checks.push(DoctorCheck::ok(
+            "sandbox_status",
+            "policy",
+            &format!("Sandbox active: {} ({} MB max memory, {}% CPU, {} max processes, {} staged files)",
+                sandbox_status.platform,
+                sandbox_status.max_memory_mb,
+                sandbox_status.max_cpu_percent,
+                sandbox_status.max_active_processes,
+                sandbox_status.active_staging_files),
+        ).with_details(serde_json::json!({
+            "is_active": sandbox_status.is_active,
+            "platform": sandbox_status.platform,
+            "max_memory_mb": sandbox_status.max_memory_mb,
+            "max_cpu_percent": sandbox_status.max_cpu_percent,
+            "max_active_processes": sandbox_status.max_active_processes,
+            "active_staging_files": sandbox_status.active_staging_files,
+        })));
+    } else {
+        checks.push(DoctorCheck::unavailable(
+            "sandbox_status",
+            "policy",
+            "Isolation engine not initialized",
+        ));
+    }
+
+    // Check PolicyEngine behavior for current mode
+    let test_tools = vec!["read_file", "write_file", "run_command", "delete_file"];
+    let mut policy_details = HashMap::new();
+    for tool in test_tools {
+        let dec = PolicyEngine::evaluate(mode, tool, "test", false);
+        policy_details.insert(tool.to_string(), serde_json::json!({
+            "allowed": dec.allowed,
+            "requires_approval": dec.requires_approval,
+            "risk": format!("{:?}", dec.risk),
+            "reason": dec.reason,
+        }));
+    }
+    checks.push(DoctorCheck::ok(
+        "policy_evaluation",
+        "policy",
+        &format!("PolicyEngine evaluated for {:?} mode", mode),
+    ).with_details(serde_json::json!({"tool_decisions": policy_details})));
+
+    checks
+}
+
+async fn check_vfs(state: &State<'_, AppState>) -> Vec<DoctorCheck> {
+    let mut checks = Vec::new();
+
+    let vfs_engine = state.vfs.read().ok().and_then(|g| g.as_ref().cloned());
+    if let Some(vfs) = vfs_engine {
+        let status = vfs.get_status().await;
+        if status.dirty_count > 0 {
+            checks.push(DoctorCheck::warning(
+                "vfs_uncommitted_changes",
+                "vfs",
+                &format!("{} uncommitted file(s) in VFS shadow layer", status.dirty_count),
+            ).with_details(serde_json::json!({
+                "dirty_count": status.dirty_count,
+                "dirty_files": status.dirty_files,
+                "checkpoint_count": status.checkpoint_count,
+            })));
+        } else {
+            checks.push(DoctorCheck::ok(
+                "vfs_uncommitted_changes",
+                "vfs",
+                "No uncommitted changes in VFS shadow layer",
+            ).with_details(serde_json::json!({
+                "dirty_count": 0,
+                "checkpoint_count": status.checkpoint_count,
+            })));
+        }
+    } else {
+        checks.push(DoctorCheck::unavailable(
+            "vfs_uncommitted_changes",
+            "vfs",
+            "VFS engine not initialized",
+        ));
+    }
+
+    checks
+}
+
+fn check_skills(ws_root: &Option<PathBuf>) -> Vec<DoctorCheck> {
+    let mut checks = Vec::new();
+
+    let skills = SkillService::list(ws_root.as_deref());
+    if skills.is_empty() {
+        checks.push(DoctorCheck::warning(
+            "skills_loaded",
+            "skills",
+            "No skills loaded (workspace agent.md, .orbital/skills/*, or global skills)",
+        ));
+    } else {
+        let mut skill_details = Vec::new();
+        let mut parse_errors = 0;
+        for skill in &skills {
+            let id = skill["id"].as_str().unwrap_or("unknown").to_string();
+            let name = skill["name"].as_str().unwrap_or("unnamed").to_string();
+            let scope = skill["scope"].as_str().unwrap_or("unknown").to_string();
+            let enabled = skill["enabled"].as_bool().unwrap_or(true);
+
+            // Try to read the full skill to validate syntax
+            let read_result = SkillService::read(&id, ws_root.as_deref());
+            let has_body = read_result.is_ok() && read_result.as_ref().map(|v| v["body"].as_str().unwrap_or("").len() > 0).unwrap_or(false);
+            let parse_ok = read_result.is_ok();
+
+            if !parse_ok {
+                parse_errors += 1;
+            }
+
+            skill_details.push(serde_json::json!({
+                "id": id,
+                "name": name,
+                "scope": scope,
+                "enabled": enabled,
+                "parse_ok": parse_ok,
+                "has_body": has_body,
+            }));
+        }
+
+        if parse_errors > 0 {
+            checks.push(DoctorCheck::error(
+                "skills_syntax",
+                "skills",
+                &format!("{} skill(s) have syntax/parse errors", parse_errors),
+            ).with_details(serde_json::json!({"skills": skill_details})));
+        } else {
+            checks.push(DoctorCheck::ok(
+                "skills_syntax",
+                "skills",
+                &format!("All {} skill(s) parse successfully", skills.len()),
+            ).with_details(serde_json::json!({"skills": skill_details})));
+        }
+    }
+
+    // Validate SKILL.md frontmatter for all discovered skills
+    let mut frontmatter_errors = 0;
+    let mut total_skills = 0;
+
+    // Check workspace skills
+    if let Some(root) = ws_root {
+        let ws_skills_dir = root.join(".orbital").join("skills");
+        if let Ok(entries) = std::fs::read_dir(&ws_skills_dir) {
+            for entry in entries.filter_map(|e| e.ok()) {
+                if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                    total_skills += 1;
+                    let skill_md = entry.path().join("SKILL.md");
+                    if skill_md.exists() {
+                        let content = std::fs::read_to_string(&skill_md).unwrap_or_default();
+                        if !validate_skill_frontmatter(&content) {
+                            frontmatter_errors += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Check global skills
+    let global_skills_dir = crate::portable::orbital_data_dir().join("skills");
+    if let Ok(entries) = std::fs::read_dir(&global_skills_dir) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                total_skills += 1;
+                let skill_md = entry.path().join("SKILL.md");
+                if skill_md.exists() {
+                    let content = std::fs::read_to_string(&skill_md).unwrap_or_default();
+                    if !validate_skill_frontmatter(&content) {
+                        frontmatter_errors += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if frontmatter_errors > 0 {
+        checks.push(DoctorCheck::error(
+            "skills_frontmatter",
+            "skills",
+            &format!("{} of {} skill(s) have invalid YAML frontmatter", frontmatter_errors, total_skills),
+        ));
+    } else if total_skills > 0 {
+        checks.push(DoctorCheck::ok(
+            "skills_frontmatter",
+            "skills",
+            &format!("All {} skill(s) have valid YAML frontmatter", total_skills),
+        ));
+    }
+
+    checks
+}
+
+fn validate_skill_frontmatter(content: &str) -> bool {
+    let trimmed = content.trim_start();
+    let rest = match trimmed.strip_prefix("---") {
+        Some(r) => r,
+        None => return false, // No frontmatter start
+    };
+    let end = match rest.find("\n---") {
+        Some(e) => e,
+        None => return false, // No frontmatter end
+    };
+    let frontmatter = &rest[..end];
+
+    // Check for required fields
+    let has_name = frontmatter.lines().any(|l| l.trim().starts_with("name:"));
+    let has_description = frontmatter.lines().any(|l| l.trim().starts_with("description:"));
+    let has_when_to_use = frontmatter.lines().any(|l| l.trim().starts_with("whenToUse:"))
+        || frontmatter.lines().any(|l| l.trim().starts_with("when_to_use:"));
+
+    has_name && has_description && has_when_to_use
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_skill_frontmatter_valid() {
+        let content = r#"---
+name: Test Skill
+description: A test skill
+whenToUse: For testing
+---
+Body content"#;
+        assert!(validate_skill_frontmatter(content));
+    }
+
+    #[test]
+    fn test_validate_skill_frontmatter_missing_fields() {
+        let content = r#"---
+name: Test Skill
+---
+Body content"#;
+        assert!(!validate_skill_frontmatter(content));
+    }
+
+    #[test]
+    fn test_validate_skill_frontmatter_no_frontmatter() {
+        let content = "Just body content";
+        assert!(!validate_skill_frontmatter(content));
+    }
+
+    #[test]
+    fn test_doctor_check_creation() {
+        let check = DoctorCheck::ok("test", "category", "message");
+        assert_eq!(check.status, "ok");
+        assert_eq!(check.name, "test");
+        assert_eq!(check.category, "category");
+        assert_eq!(check.message, "message");
+    }
+}
