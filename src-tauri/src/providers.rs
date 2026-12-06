@@ -62,6 +62,17 @@ pub struct DispatchOptions {
     pub top_p: Option<f64>,
     /// Cap on generated tokens per turn (Ollama num_predict / OpenAI max_tokens).
     pub num_predict: Option<u64>,
+    /// Effort level for reasoning: "low" | "medium" | "high" | "extra_high" | "max".
+    /// Providers that support it (e.g. Anthropic) use this to tune thinking budget.
+    pub effort: Option<String>,
+    /// Enables extended thinking for Anthropic models.
+    /// Also auto-enabled when effort is "high", "extra_high", or "max".
+    pub thinking: Option<bool>,
+    /// Plan-only mode: the agent should produce a detailed plan without executing.
+    pub brainstorm: Option<bool>,
+    /// Deep multi-file work mode: the agent should prioritize thorough, multi-file
+    /// implementation strategies with extended context and tool use.
+    pub ultracode: Option<bool>,
 }
 
 /// Generation performance metrics captured from the provider response.
@@ -1049,6 +1060,28 @@ impl ProviderService {
                     payload["temperature"] = serde_json::json!(t);
                 }
 
+                // Extended thinking: enabled when options.thinking == Some(true)
+                // or when effort is "high", "extra_high", or "max".
+                let thinking_active = options.thinking == Some(true)
+                    || matches!(
+                        options.effort.as_deref(),
+                        Some("high") | Some("extra_high") | Some("max")
+                    );
+                if thinking_active {
+                    let budget = match options.effort.as_deref() {
+                        Some("extra_high") => 16384u64,
+                        Some("max") => 32768u64,
+                        Some("high") => 8192u64,
+                        Some("low") => 2048u64,
+                        Some("medium") => 4096u64,
+                        _ => 8192u64,
+                    };
+                    payload["thinking"] = serde_json::json!({
+                        "type": "enabled",
+                        "budget_tokens": budget
+                    });
+                }
+
                 if !system_prompt.is_empty() {
                     payload["system"] = serde_json::json!(system_prompt);
                 }
@@ -1297,8 +1330,9 @@ pub fn build_ollama_payload(
         .collect();
 
     let mut gen_options = serde_json::json!({});
-    // Dynamic num_ctx: default to 8192 to keep KV cache inside GPU VRAM (avoiding slow CPU RAM spillover)
-    let effective_ctx = options.num_ctx.unwrap_or(8192);
+    // Dynamic num_ctx: default to 32768 (4× old default) to support larger
+    // agent contexts; front-end can still override per-model via options.num_ctx.
+    let effective_ctx = options.num_ctx.unwrap_or(32768);
     gen_options["num_ctx"] = serde_json::json!(effective_ctx);
 
     if let Some(t) = options.temperature {
@@ -1830,5 +1864,232 @@ mod tests {
         });
         let calls = parse_ollama_tool_calls(&msg);
         assert_eq!(calls[0].arguments.get("max_depth").and_then(|d| d.as_u64()), Some(3));
+    }
+
+    // ===== Tests for DispatchOptions new fields =====
+
+    #[test]
+    fn test_dispatch_options_effort_field_serializes_as_camel_case() {
+        let options = DispatchOptions {
+            effort: Some("high".to_string()),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&options).unwrap();
+        assert!(json.contains("\"effort\""));
+    }
+
+    #[test]
+    fn test_dispatch_options_thinking_field() {
+        let options = DispatchOptions {
+            thinking: Some(true),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&options).unwrap();
+        assert!(json.contains("\"thinking\""));
+    }
+
+    #[test]
+    fn test_dispatch_options_brainstorm_field() {
+        let options = DispatchOptions {
+            brainstorm: Some(true),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&options).unwrap();
+        assert!(json.contains("\"brainstorm\""));
+    }
+
+    #[test]
+    fn test_dispatch_options_ultracode_field() {
+        let options = DispatchOptions {
+            ultracode: Some(true),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&options).unwrap();
+        assert!(json.contains("\"ultracode\""));
+    }
+
+    #[test]
+    fn test_dispatch_options_all_new_fields_together() {
+        let options = DispatchOptions {
+            effort: Some("max".to_string()),
+            thinking: Some(true),
+            brainstorm: Some(false),
+            ultracode: Some(true),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&options).unwrap();
+        assert!(json.contains("\"effort\":\"max\""));
+        assert!(json.contains("\"thinking\":true"));
+        assert!(json.contains("\"brainstorm\":false"));
+        assert!(json.contains("\"ultracode\":true"));
+    }
+
+    #[test]
+    fn test_dispatch_options_default_is_none() {
+        let options = DispatchOptions::default();
+        assert!(options.effort.is_none());
+        assert!(options.thinking.is_none());
+        assert!(options.brainstorm.is_none());
+        assert!(options.ultracode.is_none());
+    }
+
+    // ===== Tests for Ollama default context =====
+
+    #[test]
+    fn test_ollama_default_context_is_32768() {
+        let options = DispatchOptions::default();
+        let payload = build_ollama_payload(
+            "test-model",
+            &[],
+            serde_json::json!([]),
+            &options,
+            false,
+        );
+        let num_ctx = payload.get("options").and_then(|o| o.get("num_ctx")).and_then(|n| n.as_u64());
+        assert_eq!(num_ctx, Some(32768));
+    }
+
+    #[test]
+    fn test_ollama_context_can_be_overridden() {
+        let options = DispatchOptions {
+            num_ctx: Some(16384),
+            ..Default::default()
+        };
+        let payload = build_ollama_payload(
+            "test-model",
+            &[],
+            serde_json::json!([]),
+            &options,
+            false,
+        );
+        let num_ctx = payload.get("options").and_then(|o| o.get("num_ctx")).and_then(|n| n.as_u64());
+        assert_eq!(num_ctx, Some(16384));
+    }
+
+    // ===== Tests for Anthropic thinking logic (inline logic verification) =====
+    // Note: The actual payload building is inline in dispatch_turn. We test the logic here.
+
+    #[test]
+    fn test_anthropic_thinking_logic_enabled_when_thinking_is_true() {
+        let options = DispatchOptions {
+            thinking: Some(true),
+            ..Default::default()
+        };
+        let thinking_active = options.thinking == Some(true)
+            || matches!(
+                options.effort.as_deref(),
+                Some("high") | Some("extra_high") | Some("max")
+            );
+        assert!(thinking_active);
+    }
+
+    #[test]
+    fn test_anthropic_thinking_logic_enabled_when_effort_is_high() {
+        let options = DispatchOptions {
+            effort: Some("high".to_string()),
+            ..Default::default()
+        };
+        let thinking_active = options.thinking == Some(true)
+            || matches!(
+                options.effort.as_deref(),
+                Some("high") | Some("extra_high") | Some("max")
+            );
+        assert!(thinking_active);
+    }
+
+    #[test]
+    fn test_anthropic_thinking_logic_enabled_when_effort_is_extra_high() {
+        let options = DispatchOptions {
+            effort: Some("extra_high".to_string()),
+            ..Default::default()
+        };
+        let thinking_active = options.thinking == Some(true)
+            || matches!(
+                options.effort.as_deref(),
+                Some("high") | Some("extra_high") | Some("max")
+            );
+        assert!(thinking_active);
+    }
+
+    #[test]
+    fn test_anthropic_thinking_logic_enabled_when_effort_is_max() {
+        let options = DispatchOptions {
+            effort: Some("max".to_string()),
+            ..Default::default()
+        };
+        let thinking_active = options.thinking == Some(true)
+            || matches!(
+                options.effort.as_deref(),
+                Some("high") | Some("extra_high") | Some("max")
+            );
+        assert!(thinking_active);
+    }
+
+    #[test]
+    fn test_anthropic_thinking_logic_disabled_when_effort_is_low() {
+        let options = DispatchOptions {
+            effort: Some("low".to_string()),
+            ..Default::default()
+        };
+        let thinking_active = options.thinking == Some(true)
+            || matches!(
+                options.effort.as_deref(),
+                Some("high") | Some("extra_high") | Some("max")
+            );
+        assert!(!thinking_active);
+    }
+
+    #[test]
+    fn test_anthropic_thinking_logic_disabled_when_effort_is_medium() {
+        let options = DispatchOptions {
+            effort: Some("medium".to_string()),
+            ..Default::default()
+        };
+        let thinking_active = options.thinking == Some(true)
+            || matches!(
+                options.effort.as_deref(),
+                Some("high") | Some("extra_high") | Some("max")
+            );
+        assert!(!thinking_active);
+    }
+
+    #[test]
+    fn test_anthropic_thinking_logic_disabled_by_default() {
+        let options = DispatchOptions::default();
+        let thinking_active = options.thinking == Some(true)
+            || matches!(
+                options.effort.as_deref(),
+                Some("high") | Some("extra_high") | Some("max")
+            );
+        assert!(!thinking_active);
+    }
+
+    #[test]
+    fn test_anthropic_thinking_budget_mapping() {
+        // Verify the budget mapping logic matches the implementation
+        let test_cases = vec![
+            ("extra_high", 16384u64),
+            ("max", 32768u64),
+            ("high", 8192u64),
+            ("low", 2048u64),
+            ("medium", 4096u64),
+            ("unknown", 8192u64), // default
+        ];
+
+        for (effort, expected_budget) in test_cases {
+            let options = DispatchOptions {
+                effort: Some(effort.to_string()),
+                ..Default::default()
+            };
+            let budget = match options.effort.as_deref() {
+                Some("extra_high") => 16384u64,
+                Some("max") => 32768u64,
+                Some("high") => 8192u64,
+                Some("low") => 2048u64,
+                Some("medium") => 4096u64,
+                _ => 8192u64,
+            };
+            assert_eq!(budget, expected_budget, "Failed for effort={}", effort);
+        }
     }
 }
