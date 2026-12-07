@@ -2563,6 +2563,23 @@ function updateEmptyState(panel) {
 // Open / switch / close
 // ---------------------------------------------------------------------------
 
+/**
+ * Version-locked Monaco buffer update using pushEditOperations so cursor/undo
+ * history is preserved rather than wiped by raw model.setValue().
+ */
+function applyContentVersionLocked(model, newContent) {
+  if (!model || typeof newContent !== 'string') return false;
+  if (model.getValue() === newContent) return true;
+  const expectedVersionId = model.getVersionId();
+  if (model.getVersionId() !== expectedVersionId) return false;
+  model.pushEditOperations(
+    [],
+    [{ range: model.getFullModelRange(), text: newContent }],
+    () => null
+  );
+  return true;
+}
+
 export function openFileInTab(fileData, opts = {}) {
   const { path, relative_path, content } = fileData;
   const panel = opts.panel || getActivePanel();
@@ -2597,12 +2614,12 @@ export function openFileInTab(fileData, opts = {}) {
     tabDirtyMap.set(tab.id, false);
   } else {
     if (!opts.preview) tab.isPreview = false;
-    // Refresh stale content when re-opening
+    // Refresh stale content when re-opening (version-locked)
     if (tab.content !== content) {
       tab.content = content;
       tab.originalContent = content;
       const model = editorModels.get(path);
-      if (model && model.getValue() !== content) model.setValue(content);
+      if (model) applyContentVersionLocked(model, content);
       tab.isDirty = false;
       tabDirtyMap.set(tab.id, false);
     }
@@ -4326,10 +4343,89 @@ function updateVfsReviewBarUI(targetPath = null) {
   }
 }
 
+function findReviewKey(filePath) {
+  if (!filePath) return null;
+  if (pendingVfsReviews.has(filePath)) return filePath;
+  const norm = filePath.replace(/\\/g, '/').toLowerCase();
+  for (const key of pendingVfsReviews.keys()) {
+    const kNorm = key.replace(/\\/g, '/').toLowerCase();
+    if (kNorm === norm || kNorm.endsWith('/' + norm) || norm.endsWith('/' + kNorm)) {
+      return key;
+    }
+  }
+  return null;
+}
+
+function clearReviewVisuals(review) {
+  if (!review?.editor) return;
+  if (review.decorations?.length) {
+    try { review.editor.deltaDecorations(review.decorations, []); } catch (_) {}
+  }
+  if (review.viewZoneIds?.length) {
+    try {
+      review.editor.changeViewZones((accessor) => {
+        for (const zid of review.viewZoneIds) accessor.removeZone(zid);
+      });
+    } catch (_) {}
+  }
+}
+
+function computeLineDiffOps(oldLines, newLines) {
+  // Guard against huge files (>1500x1500 DP); fall back to simple set diff
+  if (oldLines.length * newLines.length > 1500000) {
+    const oldSet = new Set(oldLines);
+    const ops = [];
+    for (let j = 0; j < newLines.length; j++) {
+      ops.push({ type: oldSet.has(newLines[j]) ? 'equal' : 'add', line: newLines[j], newLineNum: j + 1 });
+    }
+    return ops;
+  }
+
+  const m = oldLines.length;
+  const n = newLines.length;
+  const dp = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      if (oldLines[i] === newLines[j]) {
+        dp[i][j] = dp[i + 1][j + 1] + 1;
+      } else {
+        dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+      }
+    }
+  }
+
+  const ops = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (oldLines[i] === newLines[j]) {
+      ops.push({ type: 'equal', line: newLines[j], newLineNum: j + 1 });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      ops.push({ type: 'del', line: oldLines[i], afterNewLine: j });
+      i++;
+    } else {
+      ops.push({ type: 'add', line: newLines[j], newLineNum: j + 1 });
+      j++;
+    }
+  }
+  while (i < m) {
+    ops.push({ type: 'del', line: oldLines[i], afterNewLine: j });
+    i++;
+  }
+  while (j < n) {
+    ops.push({ type: 'add', line: newLines[j], newLineNum: j + 1 });
+    j++;
+  }
+  return ops;
+}
+
 export function showVfsFileReview(filePath, oldContent, newContent, diff = null) {
   const filename = filePath.split(/[/\\]/).pop();
+  const isNew = Boolean(diff?.status === 'Created' || (!oldContent && diff?.original_content == null));
 
-  // 1. Open or focus file tab with the new proposed content in Monaco
+  // 1. Open or focus file tab with the new proposed content (version-locked)
   openFileInTab({
     name: filename,
     path: filePath,
@@ -4341,59 +4437,117 @@ export function showVfsFileReview(filePath, oldContent, newContent, diff = null)
   const model = ed?.getModel();
   if (!ed || !model) return;
 
-  // 2. Compute lines added and modified into hunks
-  const oldLines = oldContent.split('\n');
-  const newLines = newContent.split('\n');
-  const oldSet = new Set(oldLines);
+  // Clear previous review decorations and view zones for this path
+  const existingKey = findReviewKey(filePath);
+  if (existingKey) {
+    clearReviewVisuals(pendingVfsReviews.get(existingKey));
+  }
+
+  // 2. Compute LCS line diff for inline green (+) lines & red (-) view zones
+  const oldLines = (oldContent || '') === '' ? [] : (oldContent || '').split('\n');
+  const newLines = (newContent || '').split('\n');
+  const ops = computeLineDiffOps(oldLines, newLines);
 
   const decorations = [];
   const hunks = [];
+  const delBlocks = []; // { afterNewLine, lines: [] }
   let currentHunk = null;
   let addedCount = 0;
+  let deletedCount = 0;
+  let activeDelBlock = null;
 
-  for (let i = 0; i < newLines.length; i++) {
-    const line = newLines[i];
-    if (!oldSet.has(line)) {
-      addedCount++;
-      const lineNum = i + 1;
-      decorations.push({
-        range: new monaco.Range(lineNum, 1, lineNum, 1),
-        options: {
-          isWholeLine: true,
-          className: 'inline-diff-add',
-          overviewRuler: {
-            color: '#30d158',
-            position: monaco.editor.OverviewRulerPosition.Right,
-          },
-        },
-      });
-
-      if (!currentHunk) {
-        currentHunk = { startLine: lineNum, endLine: lineNum, hunkIndex: hunks.length };
-      } else if (currentHunk.endLine === lineNum - 1) {
-        currentHunk.endLine = lineNum;
+  for (const op of ops) {
+    if (op.type === 'del') {
+      deletedCount++;
+      if (activeDelBlock && activeDelBlock.afterNewLine === op.afterNewLine) {
+        activeDelBlock.lines.push(op.line);
       } else {
-        hunks.push(currentHunk);
-        currentHunk = { startLine: lineNum, endLine: lineNum, hunkIndex: hunks.length };
+        activeDelBlock = { afterNewLine: op.afterNewLine, lines: [op.line] };
+        delBlocks.push(activeDelBlock);
+      }
+    } else {
+      activeDelBlock = null;
+      if (op.type === 'add') {
+        addedCount++;
+        const lineNum = op.newLineNum;
+        decorations.push({
+          range: new monaco.Range(lineNum, 1, lineNum, 1),
+          options: {
+            isWholeLine: true,
+            className: 'inline-diff-add',
+            linesDecorationsClassName: 'inline-diff-add-gutter',
+            overviewRuler: {
+              color: '#30d158',
+              position: monaco.editor.OverviewRulerPosition.Right,
+            },
+          },
+        });
+
+        if (!currentHunk) {
+          currentHunk = { startLine: lineNum, endLine: lineNum, hunkIndex: hunks.length };
+        } else if (currentHunk.endLine === lineNum - 1) {
+          currentHunk.endLine = lineNum;
+        } else {
+          hunks.push(currentHunk);
+          currentHunk = { startLine: lineNum, endLine: lineNum, hunkIndex: hunks.length };
+        }
       }
     }
   }
   if (currentHunk) hunks.push(currentHunk);
 
+  // Add overview ruler markers for deleted blocks and render inline red ViewZones
+  const viewZoneIds = [];
+  if (delBlocks.length > 0) {
+    for (const blk of delBlocks) {
+      const anchor = Math.min(Math.max(1, blk.afterNewLine + 1), Math.max(1, newLines.length));
+      decorations.push({
+        range: new monaco.Range(anchor, 1, anchor, 1),
+        options: {
+          overviewRuler: {
+            color: '#ff453a',
+            position: monaco.editor.OverviewRulerPosition.Right,
+          },
+        },
+      });
+    }
+    ed.changeViewZones((accessor) => {
+      for (const blk of delBlocks) {
+        const domNode = document.createElement('div');
+        domNode.className = 'inline-diff-del-zone';
+        for (const l of blk.lines) {
+          const lineEl = document.createElement('div');
+          lineEl.className = 'inline-diff-del-zone-line';
+          lineEl.textContent = `- ${l}`;
+          domNode.appendChild(lineEl);
+        }
+        const zid = accessor.addZone({
+          afterLineNumber: blk.afterNewLine,
+          heightInLines: blk.lines.length,
+          domNode,
+          suppressMouseDown: true,
+        });
+        viewZoneIds.push(zid);
+      }
+    });
+  }
+
   // Apply decorations
   const appliedDecorations = ed.deltaDecorations([], decorations);
-  const deletedCount = Math.max(0, oldLines.length - (newLines.length - addedCount));
 
   pendingVfsReviews.set(filePath, {
     filePath,
-    oldContent,
-    newContent,
+    oldContent: oldContent || '',
+    newContent: newContent || '',
+    isNew,
+    versionId: model.getVersionId(),
     decorations: appliedDecorations,
+    viewZoneIds,
     editor: ed,
     addedCount,
     deletedCount,
     hunks,
-    oldLinesChunk: [oldContent],
+    oldLinesChunk: [oldContent || ''],
   });
 
   // Reveal first changed line
@@ -4404,59 +4558,150 @@ export function showVfsFileReview(filePath, oldContent, newContent, diff = null)
   updateVfsReviewBarUI(filePath);
 }
 
-export async function acceptVfsFile(filePath) {
-  const review = pendingVfsReviews.get(filePath);
-  if (!review) return;
-
-  // Clear decorations
-  if (review.editor && review.decorations) {
-    review.editor.deltaDecorations(review.decorations, []);
-  }
-
-  // Save to disk
-  try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('save_file', {
-      path: filePath,
-      content: review.newContent,
-      description: 'Accepted AI Changes via VFS Review'
+function closeDeletedFileTabs(filePath) {
+  const norm = filePath.replace(/\\/g, '/').toLowerCase();
+  for (const pnl of ['left', 'right']) {
+    const p = panelState(pnl);
+    const matching = p.tabs.filter(t => {
+      const tNorm = (t.path || '').replace(/\\/g, '/').toLowerCase();
+      return tNorm === norm || tNorm.endsWith('/' + norm) || norm.endsWith('/' + tNorm);
     });
-    try { await invoke('vfs_commit_transaction', {}); } catch (_) {}
-  } catch (e) {
-    console.error("VFS accept error:", e);
+    for (const tab of matching) {
+      closeTabInternal(tab.id, pnl, { force: true });
+    }
+  }
+  const model = editorModels.get(filePath);
+  if (model) {
+    try { model.dispose(); } catch (_) {}
+    editorModels.delete(filePath);
+  }
+}
+
+export async function acceptVfsFile(filePath, fallbackMeta = null) {
+  const reviewKey = findReviewKey(filePath);
+  const review = reviewKey ? pendingVfsReviews.get(reviewKey) : null;
+  if (review) {
+    clearReviewVisuals(review);
   }
 
-  pendingVfsReviews.delete(filePath);
+  const { invoke } = await import('../services/tauri.js');
+  try {
+    const summary = await invoke('vfs_commit_file', { path: filePath });
+    const committedAny = (summary?.committed_files?.length || 0) + (summary?.created_files?.length || 0) + (summary?.deleted_files?.length || 0);
+    const contentToSave = review?.newContent ?? fallbackMeta?.newContent;
+    if (committedAny === 0 && typeof contentToSave === 'string') {
+      await invoke('save_file', {
+        path: filePath,
+        content: contentToSave,
+        description: 'Accepted AI Changes via VFS Review'
+      });
+    }
+  } catch (e) {
+    console.error('VFS accept error:', e);
+    const { showToast } = await import('../services/notifications.js');
+    showToast(`Accept failed for ${filePath.split(/[/\\]/).pop()}: ${e}`, 'error', 3200);
+    return;
+  }
+
+  // Mark open tab clean so user isn't prompted with unsaved state
+  const norm = filePath.replace(/\\/g, '/').toLowerCase();
+  for (const pnl of ['left', 'right']) {
+    const p = panelState(pnl);
+    const tab = p.tabs.find(t => {
+      const tNorm = (t.path || '').replace(/\\/g, '/').toLowerCase();
+      return tNorm === norm || tNorm.endsWith('/' + norm) || norm.endsWith('/' + tNorm);
+    });
+    if (tab) {
+      tab.originalContent = tab.content;
+      tab.isDirty = false;
+      tabDirtyMap.set(tab.id, false);
+    }
+  }
+  renderTabs('left');
+  renderTabs('right');
+
+  if (reviewKey) pendingVfsReviews.delete(reviewKey);
   updateVfsReviewBarUI();
+  import('../services/changed-files.js').then(c => c.resolveFileMutation(filePath)).catch(() => {});
+  window.dispatchEvent(new CustomEvent('orbital:vfs-file-resolved', { detail: { path: filePath, action: 'accepted' } }));
+  import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
+  window.dispatchEvent(new CustomEvent('orbital:git-status-changed'));
   const { showToast } = await import('../services/notifications.js');
   showToast(`Accepted changes in ${filePath.split(/[/\\]/).pop()}`, 'success', 2200);
 }
 
-export async function rejectVfsFile(filePath) {
-  const review = pendingVfsReviews.get(filePath);
-  if (!review) return;
-
-  // Clear decorations
-  if (review.editor && review.decorations) {
-    review.editor.deltaDecorations(review.decorations, []);
+export async function rejectVfsFile(filePath, fallbackMeta = null) {
+  const reviewKey = findReviewKey(filePath);
+  const review = reviewKey ? pendingVfsReviews.get(reviewKey) : null;
+  if (review) {
+    clearReviewVisuals(review);
   }
 
-  // Revert model content to original code
-  const ed = review.editor || editors[getActivePanel()];
-  if (ed && ed.getModel()) {
-    ed.getModel().setValue(review.oldContent);
+  const { invoke } = await import('../services/tauri.js');
+  let originalContent = review ? review.oldContent : (fallbackMeta?.oldContent ?? null);
+  let isNew = review ? review.isNew : (fallbackMeta?.isNew ?? null);
+
+  if (originalContent === null && isNew === null) {
+    try {
+      const diffs = await invoke('vfs_get_pending_diffs');
+      const norm = filePath.replace(/\\/g, '/').toLowerCase();
+      const match = Array.isArray(diffs) ? diffs.find(d => (d.path || '').replace(/\\/g, '/').toLowerCase() === norm || norm.endsWith('/' + (d.path || '').replace(/\\/g, '/').toLowerCase())) : null;
+      if (match) {
+        originalContent = match.original_content ?? null;
+        isNew = match.status === 'Created';
+      }
+    } catch (_) {}
   }
 
-  // Discard in VFS
+  let revertRes = null;
   try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('vfs_discard_changes', { path: filePath });
-  } catch (_) {}
+    revertRes = await invoke('revert_file_to_baseline', {
+      path: filePath,
+      originalContent: originalContent,
+      isNew: isNew
+    });
+  } catch (e) {
+    console.error('VFS reject error:', e);
+    try { await invoke('vfs_rollback_file', { path: filePath }); } catch (_) {}
+  }
 
-  pendingVfsReviews.delete(filePath);
+  if (revertRes?.deleted || isNew) {
+    closeDeletedFileTabs(filePath);
+  } else if (typeof originalContent === 'string') {
+    const model = editorModels.get(filePath) || (review?.editor || editors[getActivePanel()])?.getModel();
+    if (model) applyContentVersionLocked(model, originalContent);
+    const norm = filePath.replace(/\\/g, '/').toLowerCase();
+    for (const pnl of ['left', 'right']) {
+      const p = panelState(pnl);
+      const tab = p.tabs.find(t => {
+        const tNorm = (t.path || '').replace(/\\/g, '/').toLowerCase();
+        return tNorm === norm || tNorm.endsWith('/' + norm) || norm.endsWith('/' + tNorm);
+      });
+      if (tab) {
+        tab.content = originalContent;
+        tab.originalContent = originalContent;
+        tab.isDirty = false;
+        tabDirtyMap.set(tab.id, false);
+      }
+    }
+    renderTabs('left');
+    renderTabs('right');
+  }
+
+  if (reviewKey) pendingVfsReviews.delete(reviewKey);
   updateVfsReviewBarUI();
+  import('../services/changed-files.js').then(c => c.resolveFileMutation(filePath)).catch(() => {});
+  window.dispatchEvent(new CustomEvent('orbital:vfs-file-resolved', { detail: { path: filePath, action: 'rejected' } }));
+  import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
+  window.dispatchEvent(new CustomEvent('orbital:git-status-changed'));
   const { showToast } = await import('../services/notifications.js');
-  showToast(`Rejected changes in ${filePath.split(/[/\\]/).pop()}`, 'info', 2200);
+  showToast(
+    (revertRes?.deleted || isNew)
+      ? `Rejected & deleted new file ${filePath.split(/[/\\]/).pop()}`
+      : `Rejected changes in ${filePath.split(/[/\\]/).pop()}`,
+    'info',
+    2200
+  );
 }
 
 export async function acceptAllVfsFiles() {
@@ -4468,6 +4713,10 @@ export async function acceptAllVfsFiles() {
     const { commitVfsAll } = await import('../services/tauri.js');
     await commitVfsAll();
   } catch (_) {}
+  import('../services/changed-files.js').then(c => c.clearSessionChangedFiles()).catch(() => {});
+  window.dispatchEvent(new CustomEvent('orbital:vfs-file-resolved', { detail: { all: true, action: 'accepted' } }));
+  import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
+  window.dispatchEvent(new CustomEvent('orbital:git-status-changed'));
   const { showToast } = await import('../services/notifications.js');
   showToast('Accepted all pending file changes', 'success', 2500);
 }
@@ -4478,9 +4727,23 @@ export async function rejectAllVfsFiles() {
     await rejectVfsFile(path);
   }
   try {
+    const { invoke } = await import('../services/tauri.js');
+    const remaining = await invoke('vfs_get_pending_diffs').catch(() => []);
+    if (Array.isArray(remaining)) {
+      for (const d of remaining) {
+        await rejectVfsFile(d.path, {
+          oldContent: d.original_content ?? null,
+          isNew: d.status === 'Created'
+        });
+      }
+    }
     const { rollbackVfsAll } = await import('../services/tauri.js');
     await rollbackVfsAll();
   } catch (_) {}
+  import('../services/changed-files.js').then(c => c.clearSessionChangedFiles()).catch(() => {});
+  window.dispatchEvent(new CustomEvent('orbital:vfs-file-resolved', { detail: { all: true, action: 'rejected' } }));
+  import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
+  window.dispatchEvent(new CustomEvent('orbital:git-status-changed'));
   const { showToast } = await import('../services/notifications.js');
   showToast('Rejected all pending file changes', 'info', 2500);
 }

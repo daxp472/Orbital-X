@@ -1559,10 +1559,20 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
               console.log(`[Agent Interceptor] Writing extracted code block to disk: ${cleanPath}`);
               try {
                 let originalContent = '';
+                let fileExisted = false;
                 try {
                   const prev = await invoke('read_file', { path: cleanPath });
                   originalContent = prev?.content || '';
+                  fileExisted = true;
                 } catch (_) {}
+
+                // Guard against overwriting existing files with lazy placeholder/elision snippets
+                const elisionPattern = /(?:\.{3}\s*existing\s*(?:code|implementation)?\s*\.{3}|rest of (?:code|file|implementation) unchanged|remaining code unchanged|\/\/\s*\.{3}\s*rest of|#\s*\.{3}\s*rest of|\/\*\s*\.{3}\s*existing)/i;
+                if (fileExisted && originalContent.trim().length > 0 && elisionPattern.test(block.code)) {
+                  console.warn(`[Agent Interceptor] Blocked placeholder/elision overwrite on ${cleanPath}`);
+                  showToast(`⚠️ Skipped auto-write on ${cleanPath}: snippet contains placeholder elision`, 'warning', 3000);
+                  continue;
+                }
 
                 await invoke('save_file', {
                   path: cleanPath,
@@ -1573,6 +1583,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
                 turnModifiedFiles.set(cleanPath, {
                   oldContent: originalContent,
                   newContent: block.code,
+                  isNew: !fileExisted,
                   diff: null
                 });
                 window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: 'write_file', path: cleanPath, source: 'ai' } }));
@@ -2176,18 +2187,25 @@ export async function processToolCallWithPolicy(toolCall) {
 
     // If writing or patching a file succeeded, stage for review and update Monaco diff
     if (['write_file', 'patch_file'].includes(name) && args && args.path) {
-      let postToolFileContent = args.content;
-      if (!postToolFileContent) {
+      let postToolFileContent = output?.diff?.shadow_content ?? args.content;
+      if (postToolFileContent === undefined || postToolFileContent === null) {
         try {
-          const post = await invoke('read_file', { path: args.path });
-          postToolFileContent = post?.content || '';
+          const post = await invoke('vfs_read_file', { path: args.path });
+          postToolFileContent = typeof post === 'string' ? post : '';
         } catch (_) {
-          postToolFileContent = '';
+          try {
+            const post = await invoke('read_file', { path: args.path });
+            postToolFileContent = post?.content || '';
+          } catch (_) {
+            postToolFileContent = '';
+          }
         }
       }
+      const isNewFile = output?.diff?.status === 'Created' || (!preToolFileContent && name === 'write_file');
       runtimeState.turnModifiedFiles?.set(args.path, {
         oldContent: preToolFileContent,
         newContent: postToolFileContent,
+        isNew: isNewFile,
         diff: output?.diff || null
       });
       try {
@@ -2196,13 +2214,10 @@ export async function processToolCallWithPolicy(toolCall) {
       } catch (e) {
         console.warn('Failed to launch in-editor file review:', e);
       }
-      window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: name, path: args.path, source: 'ai' } }));
+      window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: name, path: args.path, isNew: isNewFile, source: 'ai' } }));
       window.dispatchEvent(new CustomEvent('orbital:file-written', { detail: { path: args.path } }));
+      import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
       showToast(`✅ Agent modified: ${args.path.split(/[/\\]/).pop()}`, 'success', 2200);
-      try {
-        const fileData = await invoke('read_file', { path: args.path });
-        openFileInTab(fileData);
-      } catch (_) {}
     } else if (name === 'delete_file' && args.path) {
       window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: 'delete_file', path: args.path, source: 'ai' } }));
       showToast(`✅ Agent deleted: ${args.path}`, 'success', 2500);

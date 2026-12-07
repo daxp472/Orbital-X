@@ -145,6 +145,22 @@ export function clearSessionChangedFiles() {
   updateChangedFilesUI();
 }
 
+export function resolveFileMutation(rawPath) {
+  const norm = normalizeFilePath(rawPath);
+  if (norm && canonicalFilesMap.has(norm.canonicalKey)) {
+    canonicalFilesMap.delete(norm.canonicalKey);
+  } else if (typeof rawPath === 'string') {
+    const lower = rawPath.replace(/\\/g, '/').toLowerCase();
+    for (const key of canonicalFilesMap.keys()) {
+      if (key === lower || lower.endsWith('/' + key) || key.endsWith('/' + lower)) {
+        canonicalFilesMap.delete(key);
+        break;
+      }
+    }
+  }
+  updateChangedFilesUI();
+}
+
 export function getChangedFilesSummary() {
   const all = Array.from(canonicalFilesMap.values()).sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
   return {

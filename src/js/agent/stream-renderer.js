@@ -1102,6 +1102,7 @@ export function renderTurnFileReviewDeck(card, modifiedFilesMap) {
     const filename = filePath.split(/[\\/]/).pop() || filePath;
     const row = document.createElement('div');
     row.className = 'deck-file-row';
+    row.dataset.filePath = filePath;
     row.style.cssText = 'display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.04); font-size: 11px;';
 
     row.innerHTML = `
@@ -1126,14 +1127,27 @@ export function renderTurnFileReviewDeck(card, modifiedFilesMap) {
 
     row.querySelector('.btn-deck-accept')?.addEventListener('click', async () => {
       const { acceptVfsFile } = await import('../editor/monaco.js');
-      await acceptVfsFile(filePath);
-      row.querySelector('.row-actions').innerHTML = '<span style="color: #22c55e; font-size: 10px; font-weight: 600;">✓ Accepted</span>';
+      await acceptVfsFile(filePath, { newContent: info?.newContent });
+      const actionsEl = row.querySelector('.row-actions');
+      if (actionsEl) actionsEl.innerHTML = '<span style="color: #22c55e; font-size: 10px; font-weight: 600;">✓ Accepted</span>';
+      if (!deck.querySelector('.btn-deck-accept, .btn-deck-reject')) {
+        const hdrActions = deck.querySelector('.btn-deck-accept-all')?.parentElement;
+        if (hdrActions) hdrActions.innerHTML = '<span style="color: #22c55e; font-size: 10px; font-weight: 600;">✓ All Resolved</span>';
+      }
     });
 
     row.querySelector('.btn-deck-reject')?.addEventListener('click', async () => {
       const { rejectVfsFile } = await import('../editor/monaco.js');
-      await rejectVfsFile(filePath);
-      row.querySelector('.row-actions').innerHTML = '<span style="color: #ef4444; font-size: 10px; font-weight: 600;">✕ Reverted</span>';
+      await rejectVfsFile(filePath, {
+        oldContent: info?.oldContent,
+        isNew: Boolean(info?.isNew || info?.diff?.status === 'Created' || (info && !info.oldContent && info.oldContent !== undefined && info.diff?.original_content == null)),
+      });
+      const actionsEl = row.querySelector('.row-actions');
+      if (actionsEl) actionsEl.innerHTML = '<span style="color: #ef4444; font-size: 10px; font-weight: 600;">✕ Reverted</span>';
+      if (!deck.querySelector('.btn-deck-accept, .btn-deck-reject')) {
+        const hdrActions = deck.querySelector('.btn-deck-accept-all')?.parentElement;
+        if (hdrActions) hdrActions.innerHTML = '<span style="color: #94a3b8; font-size: 10px; font-weight: 600;">✓ All Resolved</span>';
+      }
     });
 
     rowsContainer.appendChild(row);
@@ -1156,6 +1170,34 @@ export function renderTurnFileReviewDeck(card, modifiedFilesMap) {
   });
 
   card.appendChild(deck);
+
+  const syncDeckListener = (e) => {
+    if (!deck.isConnected) {
+      window.removeEventListener('orbital:vfs-file-resolved', syncDeckListener);
+      return;
+    }
+    const detail = e.detail || {};
+    const badgeHtml = detail.action === 'accepted'
+      ? '<span style="color: #22c55e; font-size: 10px; font-weight: 600;">✓ Accepted</span>'
+      : '<span style="color: #ef4444; font-size: 10px; font-weight: 600;">✕ Reverted</span>';
+    if (detail.all) {
+      deck.querySelectorAll('.row-actions').forEach(el => { el.innerHTML = badgeHtml; });
+    } else if (detail.path) {
+      const normTarget = detail.path.replace(/\\/g, '/').toLowerCase();
+      deck.querySelectorAll('.deck-file-row').forEach(r => {
+        const rp = (r.dataset.filePath || '').replace(/\\/g, '/').toLowerCase();
+        if (rp === normTarget || rp.endsWith('/' + normTarget) || normTarget.endsWith('/' + rp)) {
+          const act = r.querySelector('.row-actions');
+          if (act) act.innerHTML = badgeHtml;
+        }
+      });
+    }
+    if (!deck.querySelector('.btn-deck-accept, .btn-deck-reject')) {
+      const hdrActions = deck.querySelector('.btn-deck-accept-all')?.parentElement;
+      if (hdrActions) hdrActions.innerHTML = '<span style="color: #94a3b8; font-size: 10px; font-weight: 600;">✓ All Resolved</span>';
+    }
+  };
+  window.addEventListener('orbital:vfs-file-resolved', syncDeckListener);
 }
 
 /**
@@ -1439,11 +1481,13 @@ export function appendTimelineCard(role, text, timestamp = Date.now(), opts = {}
   }
 
   const bodyEl = card.querySelector('.timeline-card-body');
+  let display = text;
   if (opts.rawHtml) {
     bodyEl.innerHTML = text;
   } else {
-    const { thinking, display } = role === 'assistant' ? extractThinking(text) : { thinking: null, display: text };
-    renderThinkingSection(card, thinking);
+    const extracted = role === 'assistant' ? extractThinking(text) : { thinking: null, display: text };
+    display = extracted.display;
+    renderThinkingSection(card, extracted.thinking);
     bodyEl.innerHTML = formatMarkdown(display);
     enhanceRenderedBody(bodyEl);
   }
@@ -1479,7 +1523,7 @@ export function appendTimelineCard(role, text, timestamp = Date.now(), opts = {}
     onRegenerate: role === 'assistant' ? () => regenerateFromAssistant(messageId) : null,
   });
 
-  if (role === 'assistant') {
+  if (role === 'assistant' && !opts.rawHtml) {
     attachRunCommandChip(card, display);
   }
 

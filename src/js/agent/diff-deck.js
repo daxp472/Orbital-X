@@ -16,7 +16,7 @@ export class DiffDeckController {
 
   async refresh() {
     try {
-      const pending = await this.invoke('get_pending_vfs_diffs');
+      const pending = await this.invoke('vfs_get_pending_diffs');
       this.diffs = Array.isArray(pending) ? pending : [];
       if (this.currentIndex >= this.diffs.length) {
         this.currentIndex = Math.max(0, this.diffs.length - 1);
@@ -94,8 +94,8 @@ export class DiffDeckController {
 
   async acceptAll() {
     try {
-      await this.invoke('commit_vfs_all');
-      this.showToast?.(`✓ Accepted ${this.diffs.length} staged file change(s)`, 'success', 2500);
+      const { acceptAllVfsFiles } = await import('../editor/monaco.js');
+      await acceptAllVfsFiles();
       await this.refresh();
     } catch (e) {
       this.showToast?.(`Accept All failed: ${e}`, 'error', 3500);
@@ -104,8 +104,8 @@ export class DiffDeckController {
 
   async rejectAll() {
     try {
-      await this.invoke('rollback_vfs_all');
-      this.showToast?.('↺ Rejected all staged file changes', 'info', 2500);
+      const { rejectAllVfsFiles } = await import('../editor/monaco.js');
+      await rejectAllVfsFiles();
       await this.refresh();
     } catch (e) {
       this.showToast?.(`Reject All failed: ${e}`, 'error', 3500);
