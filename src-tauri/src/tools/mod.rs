@@ -336,6 +336,55 @@ impl ToolRegistry {
             serde_json::Value::Array(arr) => arr,
             _ => Vec::new(),
         };
+        self.append_dynamic_schemas(&mut base);
+        serde_json::Value::Array(base)
+    }
+
+    /// Returns a focused, high-signal tool schema set for local/Ollama models so
+    /// 7B-14B models don't suffer tool-selection degradation from 48+ schemas.
+    pub fn list_schemas_for_provider(&self, provider: &str, _model: &str) -> serde_json::Value {
+        if !provider.eq_ignore_ascii_case("ollama") {
+            return self.list_schemas();
+        }
+        const OLLAMA_CORE_TOOLS: &[&str] = &[
+            "list_files",
+            "read_file",
+            "read_file_lines",
+            "write_file",
+            "patch_file",
+            "delete_file",
+            "rename_file",
+            "create_directory",
+            "search_files",
+            "find_symbol",
+            "get_project_structure",
+            "run_command",
+            "git_status",
+            "git_diff",
+            "run_diagnostics",
+            "web_search",
+            "fetch_page",
+            "save_project_memory",
+        ];
+        let mut base = match get_available_tool_schemas() {
+            serde_json::Value::Array(arr) => arr
+                .into_iter()
+                .filter(|item| {
+                    let name = item
+                        .get("function")
+                        .and_then(|f| f.get("name"))
+                        .and_then(|n| n.as_str())
+                        .unwrap_or("");
+                    OLLAMA_CORE_TOOLS.contains(&name)
+                })
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        self.append_dynamic_schemas(&mut base);
+        serde_json::Value::Array(base)
+    }
+
+    fn append_dynamic_schemas(&self, base: &mut Vec<serde_json::Value>) {
         if let Ok(dyn_list) = self.dynamic_schemas.read() {
             for item in dyn_list.iter() {
                 let name = item
@@ -355,7 +404,6 @@ impl ToolRegistry {
                 }
             }
         }
-        serde_json::Value::Array(base)
     }
 
     /// Centralized 5-stage middleware pipeline:
@@ -379,9 +427,31 @@ impl ToolRegistry {
                 .handlers
                 .read()
                 .map_err(|e| format!("ToolRegistry lock poisoned: {}", e))?;
-            map.get(name)
-                .cloned()
-                .ok_or_else(|| ToolError::UnknownTool(name.to_string()).to_string())?
+            map.get(name).cloned().ok_or_else(|| {
+                if name.starts_with("mcp__") {
+                    let suffix = name.rsplit("__").next().unwrap_or("");
+                    let suggestion = match suffix {
+                        "list_directory" | "directory_tree" | "list_dir" => "list_files",
+                        "read_file" | "read_text_file" => "read_file",
+                        "read_multiple_files" => "read_multiple_files",
+                        "search_files" | "grep" => "search_files",
+                        "write_file" => "write_file",
+                        "edit_file" => "patch_file",
+                        "create_directory" => "create_directory",
+                        "move_file" => "rename_file",
+                        _ => "list_files / read_file / search_files / patch_file",
+                    };
+                    format!(
+                        "MCP tool '{}' is unavailable (that MCP server is disconnected or disabled). Do NOT call mcp__* tools; call the built-in tool '{}' instead.",
+                        name, suggestion
+                    )
+                } else {
+                    format!(
+                        "Unrecognized tool: {}. Available built-in tools: list_files, read_file, read_file_lines, write_file, patch_file, delete_file, search_files, find_symbol, get_project_structure, run_command.",
+                        name
+                    )
+                }
+            })?
         };
 
         if !args.is_object() && !args.is_null() {

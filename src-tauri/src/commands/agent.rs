@@ -225,7 +225,7 @@ pub async fn agent_dispatch_turn(
     state: State<'_, AppState>,
 ) -> Result<ProviderResponse, String> {
     let options = options.unwrap_or_default();
-    let tool_schemas = state.tool_registry.list_schemas();
+    let tool_schemas = state.tool_registry.list_schemas_for_provider(&provider, &model);
 
     // Register a cancellation token for this turn so the Stop button can
     // abort the in-flight request (for Ollama this also stops generation

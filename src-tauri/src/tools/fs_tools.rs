@@ -43,11 +43,33 @@ impl ToolHandler for WorkspaceInfoTool {
 struct ListFilesTool;
 impl ToolHandler for ListFilesTool {
     fn name(&self) -> &'static str { "list_files" }
+    fn aliases(&self) -> &'static [&'static str] {
+        &["list_directory", "list_dir", "directory_tree", "get_directory_tree"]
+    }
     fn required_capability(&self) -> ToolCapability { ToolCapability::ReadOnly }
     fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
             let max_depth = args.get("max_depth").and_then(|d| d.as_u64()).unwrap_or(3) as usize;
+            let sub_path = args.get("path").and_then(|p| p.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty() && *s != ".");
             let ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+            if let Some(sub) = sub_path {
+                let full = ws.resolve_and_validate(sub)?;
+                if full.is_dir() {
+                    let mut entries = Vec::new();
+                    if let Ok(rd) = std::fs::read_dir(&full) {
+                        for entry in rd.flatten().take(200) {
+                            let name = entry.file_name().to_string_lossy().to_string();
+                            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                            entries.push(serde_json::json!({
+                                "name": name,
+                                "path": format!("{}/{}", sub.trim_end_matches('/'), name),
+                                "is_dir": is_dir,
+                            }));
+                        }
+                    }
+                    return Ok(ToolOutput::new(serde_json::json!({ "path": sub, "entries": entries })));
+                }
+            }
             let tree = ws.get_file_tree(max_depth)?;
             Ok(ToolOutput::new(serde_json::to_value(tree).unwrap_or_default()))
         })
@@ -57,6 +79,7 @@ impl ToolHandler for ListFilesTool {
 struct ReadFileTool;
 impl ToolHandler for ReadFileTool {
     fn name(&self) -> &'static str { "read_file" }
+    fn aliases(&self) -> &'static [&'static str] { &["view_file", "open_file", "cat_file"] }
     fn required_capability(&self) -> ToolCapability { ToolCapability::ReadOnly }
     fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
@@ -193,6 +216,7 @@ impl ToolHandler for CreateDirectoryTool {
 struct SearchFilesTool;
 impl ToolHandler for SearchFilesTool {
     fn name(&self) -> &'static str { "search_files" }
+    fn aliases(&self) -> &'static [&'static str] { &["grep_search", "find_files", "search_code"] }
     fn required_capability(&self) -> ToolCapability { ToolCapability::ReadOnly }
     fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
