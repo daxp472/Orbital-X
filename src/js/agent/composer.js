@@ -1052,10 +1052,10 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
 
   const dd = document.createElement('div');
   dd.id = `composer-${kind}-dropdown`;
-  dd.className = 'command-palette';
-  dd.style.cssText = 'position: fixed; width: min(540px, 94vw); z-index: 2600;';
-  dd.innerHTML = `<div class="command-palette-list"></div>`;
-  const list = dd.querySelector('.command-palette-list');
+  dd.className = 'composer-slash-menu';
+  dd.style.cssText = 'position: fixed; width: min(560px, 94vw); z-index: 2600;';
+  dd.innerHTML = `<div class="csm-list"></div>`;
+  const list = dd.querySelector('.csm-list');
   let lastSection = '';
   const flags = getAgentFlags();
 
@@ -1063,26 +1063,26 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
     if (item.section && item.section !== lastSection) {
       lastSection = item.section;
       const hdr = document.createElement('div');
-      hdr.className = 'cp-section-header';
+      hdr.className = 'csm-section';
       hdr.textContent = item.section;
       list.appendChild(hdr);
     }
     const el = document.createElement('div');
-    el.className = `command-palette-item${i === index ? ' selected' : ''}`;
+    el.className = `csm-item${i === index ? ' selected' : ''}`;
     if (kind === 'slash') {
       const iconSvg = getSlashCommandSvg(item.cmd, item);
       const badgeHtml = item.skillId
-        ? '<span class="cp-badge skill">Skill</span>'
-        : (item.devOnly && item.cmd !== '/ultracode' ? '<span class="cp-badge dev">Dev</span>' : '');
+        ? '<span class="csm-badge skill">Skill</span>'
+        : (item.devOnly && item.cmd !== '/ultracode' ? '<span class="csm-badge dev">Dev</span>' : '');
 
       el.innerHTML = `
-        <span class="cp-icon">${iconSvg}</span>
-        <div class="cp-row-main">
-          <div class="cp-row-top">
-            <span class="cp-title">${escapeHtml(item.cmd)}</span>
+        <span class="csm-icon">${iconSvg}</span>
+        <div class="csm-main">
+          <div class="csm-top">
+            <span class="csm-cmd">${escapeHtml(item.cmd)}</span>
             ${badgeHtml}
           </div>
-          <div class="cp-group">${escapeHtml(item.desc)}</div>
+          <div class="csm-desc">${escapeHtml(item.desc)}</div>
         </div>`;
 
       // Interactive 5-step Effort Segmented Bar (click or drag)
@@ -1096,16 +1096,16 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
           { val: 'max', label: 'Max' },
         ];
         const bar = document.createElement('div');
-        bar.className = 'cp-effort-bar';
+        bar.className = 'csm-effort-bar';
         let dragging = false;
         const applySeg = (segVal) => {
           setAgentFlags({ effort: segVal });
-          bar.querySelectorAll('.cp-effort-seg').forEach(b => b.classList.toggle('active', b.dataset.val === segVal));
+          bar.querySelectorAll('.csm-effort-seg').forEach(b => b.classList.toggle('active', b.dataset.val === segVal));
         };
         steps.forEach((st) => {
           const seg = document.createElement('button');
           seg.type = 'button';
-          seg.className = `cp-effort-seg${curEffort === st.val ? ' active' : ''}`;
+          seg.className = `csm-effort-seg${curEffort === st.val ? ' active' : ''}`;
           seg.dataset.val = st.val;
           seg.textContent = st.label;
           seg.addEventListener('mousedown', (e) => {
@@ -1126,8 +1126,8 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
         const isOn = isFlagTrue(flags[flagKey]);
         const tBtn = document.createElement('button');
         tBtn.type = 'button';
-        tBtn.className = `cp-toggle-btn${isOn ? ' on' : ''}`;
-        tBtn.innerHTML = `<span class="cp-toggle-track"><span class="cp-toggle-thumb"></span></span><span>${isOn ? 'ON' : 'OFF'}</span>`;
+        tBtn.className = `csm-toggle${isOn ? ' on' : ''}`;
+        tBtn.innerHTML = `<span class="csm-toggle-track"><span class="csm-toggle-thumb"></span></span><span>${isOn ? 'ON' : 'OFF'}</span>`;
         tBtn.addEventListener('mousedown', (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -1138,7 +1138,7 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
         el.appendChild(tBtn);
       } else if (item.cmd === '/model') {
         const pill = document.createElement('span');
-        pill.className = 'cp-stepper-pill';
+        pill.className = 'csm-pill';
         pill.textContent = state.ai?.model || 'default';
         el.appendChild(pill);
       }
@@ -1151,11 +1151,11 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
                    item.type === 'symbol' ? '🔣' :
                    item.type === 'codebase' ? '🌐' : '📄';
       const labelText = typeof item === 'object' ? item.label : String(item);
-      const descText = (typeof item === 'object' && item.desc) ? `<div class="cp-group">${escapeHtml(item.desc)}</div>` : '';
-      el.innerHTML = `<span class="cp-icon">${icon}</span><div class="cp-row-main"><span class="cp-title">${escapeHtml(labelText)}</span>${descText}</div>`;
+      const descText = (typeof item === 'object' && item.desc) ? `<div class="csm-desc">${escapeHtml(item.desc)}</div>` : '';
+      el.innerHTML = `<span class="csm-icon">${icon}</span><div class="csm-main"><div class="csm-top"><span class="csm-cmd">${escapeHtml(labelText)}</span></div>${descText}</div>`;
     }
     el.addEventListener('mousedown', (e) => {
-      if (e.target.closest('.cp-effort-bar, .cp-toggle-btn')) return;
+      if (e.target.closest('.csm-effort-bar, .csm-toggle')) return;
       e.preventDefault();
       selectComposerDropdownItem(kind, item, inputEl);
     });
@@ -1163,8 +1163,9 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
   });
   document.body.appendChild(dd);
   const rect = inputEl.getBoundingClientRect();
-  dd.style.left = `${Math.min(rect.left, window.innerWidth - 560)}px`;
+  dd.style.left = `${Math.min(rect.left, window.innerWidth - 580)}px`;
   dd.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+  dd.querySelector('.csm-item.selected')?.scrollIntoView({ block: 'nearest' });
 }
 
 async function openSkillSubPicker(inputEl) {
