@@ -2758,8 +2758,18 @@ body.density-compact .agent-composer {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  max-width: 52%;
+  min-width: 0;
   font-size: 10.5px;
   color: var(--text-muted);
+}
+
+.ox-tool-row-right .tool-status-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
 }
 
 .ox-tool-row-right .tool-status-badge.ok { color: var(--accent-green); }
