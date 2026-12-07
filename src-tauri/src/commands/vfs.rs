@@ -266,3 +266,66 @@ pub async fn vfs_discard_changes(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn vfs_commit_file(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<vfs::VfsCommitSummary, String> {
+    let engine = get_or_create_vfs_engine(&state)?;
+    engine.commit_file(Path::new(&path)).await
+}
+
+#[tauri::command]
+pub async fn vfs_rollback_file(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let engine = get_or_create_vfs_engine(&state)?;
+    engine.rollback_file(Path::new(&path)).await
+}
+
+/// Reverts a file after Reject: clears any VFS shadow mutation and, if already
+/// written to disk (e.g., AgentPro or auto-write), either deletes newly created
+/// files or restores the original baseline content.
+#[tauri::command]
+pub async fn revert_file_to_baseline(
+    path: String,
+    original_content: Option<String>,
+    is_new: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let engine = get_or_create_vfs_engine(&state)?;
+    let was_shadow_new = engine.rollback_file(Path::new(&path)).await.unwrap_or(false);
+    let treat_as_new = is_new.unwrap_or(false) || was_shadow_new || original_content.is_none();
+
+    let disk_action = {
+        let mut ws = state.workspace.lock().map_err(|e| e.to_string())?;
+        let full_path = ws.resolve_and_validate(&path)?;
+        if treat_as_new {
+            if full_path.exists() {
+                ws.delete_file(&path)?;
+                "deleted_new_file"
+            } else {
+                "discarded_shadow_new_file"
+            }
+        } else if let Some(orig) = original_content {
+            let current = std::fs::read_to_string(&full_path).ok();
+            if current.as_deref() != Some(orig.as_str()) {
+                ws.write_file(&path, &orig, "Rejected AI change (reverted to baseline)")?;
+                "restored_disk_baseline"
+            } else {
+                "discarded_shadow_edit"
+            }
+        } else {
+            "discarded_shadow_edit"
+        }
+    };
+
+    Ok(serde_json::json!({
+        "reverted": true,
+        "path": path,
+        "deleted": treat_as_new,
+        "action": disk_action,
+    }))
+}
+

@@ -75,6 +75,20 @@ impl VfsEngine {
         overlay.discard_all();
     }
 
+    /// Atomically commits a single staged shadow file to physical disk.
+    pub async fn commit_file(&self, path: &Path) -> Result<VfsCommitSummary, String> {
+        let mut overlay = self.overlay.write().await;
+        let mut tx = self.tx_mgr.write().await;
+        tx.commit_file(&mut overlay, path)
+    }
+
+    /// Rolls back uncommitted shadow changes for a single file.
+    pub async fn rollback_file(&self, path: &Path) -> Result<bool, String> {
+        let mut overlay = self.overlay.write().await;
+        let mut tx = self.tx_mgr.write().await;
+        tx.rollback_file(&mut overlay, path)
+    }
+
     /// Returns the live VFS status and dirty file count.
     pub async fn get_status(&self) -> VfsStatus {
         let overlay = self.overlay.read().await;

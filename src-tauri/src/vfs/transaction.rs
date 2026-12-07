@@ -99,76 +99,21 @@ impl VfsTransactionManager {
         let mut total_del = 0;
 
         for (rel_path, entry) in dirty_entries {
-            let target_disk_path = root.join(&rel_path);
-
-            // Compute diff metrics for summary
-            let diff = VfsDiffBridge::compute_file_diff(&rel_path, entry);
-            total_add += diff.additions;
-            total_del += diff.deletions;
-
-            // Step 1: Backup existing file before overwriting/deleting
-            if target_disk_path.is_file() {
-                if !backup_created {
-                    std::fs::create_dir_all(&backup_dir).map_err(|e| {
-                        format!("Failed to create VFS backup directory: {}", e)
-                    })?;
-                    backup_created = true;
-                }
-                let backup_file = backup_dir.join(&rel_path);
-                if let Some(parent) = backup_file.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let _ = std::fs::copy(&target_disk_path, &backup_file);
-            }
-
-            // Step 2: Write or Delete
-            if entry.is_deleted {
-                if target_disk_path.exists() {
-                    std::fs::remove_file(&target_disk_path)
-                        .map_err(|e| format!("Failed to delete file '{}': {}", rel_path, e))?;
-                }
-                deleted.push(rel_path.clone());
+            let (is_del, is_new, add, del) = Self::commit_entry_to_disk(
+                &root,
+                &rel_path,
+                entry,
+                &backup_dir,
+                &mut backup_created,
+            )?;
+            total_add += add;
+            total_del += del;
+            if is_del {
+                deleted.push(rel_path);
+            } else if is_new {
+                created.push(rel_path);
             } else {
-                let is_new = !target_disk_path.exists();
-                if let Some(parent) = target_disk_path.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| {
-                        format!("Failed to create parent directory for '{}': {}", rel_path, e)
-                    })?;
-                }
-
-                // Write atomically via temporary file
-                let tmp_file = parent_dir(&target_disk_path).join(format!(
-                    ".orbital_tmp_{}_{}.tmp",
-                    std::process::id(),
-                    uuid::Uuid::new_v4().simple()
-                ));
-
-                std::fs::write(&tmp_file, &entry.content)
-                    .map_err(|e| format!("Failed to write tmp file for '{}': {}", rel_path, e))?;
-
-                // Atomic rename/replace
-                if let Err(_err) = std::fs::rename(&tmp_file, &target_disk_path) {
-                    // Windows fallback if target exists and atomic rename fails
-                    #[cfg(windows)]
-                    {
-                        let _ = std::fs::remove_file(&target_disk_path);
-                        if let Err(e2) = std::fs::rename(&tmp_file, &target_disk_path) {
-                            let _ = std::fs::remove_file(&tmp_file);
-                            return Err(format!("Atomic commit rename failed for '{}': {}", rel_path, e2));
-                        }
-                    }
-                    #[cfg(not(windows))]
-                    {
-                        let _ = std::fs::remove_file(&tmp_file);
-                        return Err(format!("Atomic commit rename failed for '{}': {}", rel_path, _err));
-                    }
-                }
-
-                if is_new {
-                    created.push(rel_path.clone());
-                } else {
-                    committed.push(rel_path.clone());
-                }
+                committed.push(rel_path);
             }
         }
 
@@ -189,8 +134,152 @@ impl VfsTransactionManager {
             },
         })
     }
+
+    /// Atomically commits a single staged shadow file to physical disk with backup.
+    pub fn commit_file(&mut self, overlay: &mut VfsOverlay, path: &Path) -> Result<VfsCommitSummary, String> {
+        let taken = overlay.take_dirty_entry(path)?;
+        let Some((rel_path, entry)) = taken else {
+            return Ok(VfsCommitSummary {
+                committed_files: Vec::new(),
+                created_files: Vec::new(),
+                deleted_files: Vec::new(),
+                total_additions: 0,
+                total_deletions: 0,
+                backup_dir: None,
+            });
+        };
+
+        let root = overlay.root_path().to_path_buf();
+        let ts = chrono::Local::now().format("%Y%m%d_%H%M%S");
+        let backup_dir = root.join(".orbital").join("vfs_backups").join(format!("backup_{}", ts));
+        let mut backup_created = false;
+
+        let (is_del, is_new, add, del) = Self::commit_entry_to_disk(
+            &root,
+            &rel_path,
+            &entry,
+            &backup_dir,
+            &mut backup_created,
+        )?;
+
+        Ok(VfsCommitSummary {
+            committed_files: if !is_del && !is_new { vec![rel_path.clone()] } else { Vec::new() },
+            created_files: if !is_del && is_new { vec![rel_path.clone()] } else { Vec::new() },
+            deleted_files: if is_del { vec![rel_path] } else { Vec::new() },
+            total_additions: add,
+            total_deletions: del,
+            backup_dir: if backup_created {
+                Some(backup_dir.to_string_lossy().to_string())
+            } else {
+                None
+            },
+        })
+    }
+
+    /// Rolls back uncommitted shadow changes for a single file.
+    pub fn rollback_file(&mut self, overlay: &mut VfsOverlay, path: &Path) -> Result<bool, String> {
+        Ok(overlay.discard_file(path)?.unwrap_or(false))
+    }
+
+    fn commit_entry_to_disk(
+        root: &Path,
+        rel_path: &str,
+        entry: &VfsFileEntry,
+        backup_dir: &Path,
+        backup_created: &mut bool,
+    ) -> Result<(bool, bool, usize, usize), String> {
+        let target_disk_path = root.join(rel_path);
+        let diff = VfsDiffBridge::compute_file_diff(rel_path, entry);
+
+        if target_disk_path.is_file() {
+            if !*backup_created {
+                std::fs::create_dir_all(backup_dir).map_err(|e| {
+                    format!("Failed to create VFS backup directory: {}", e)
+                })?;
+                *backup_created = true;
+            }
+            let backup_file = backup_dir.join(rel_path);
+            if let Some(parent) = backup_file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::copy(&target_disk_path, &backup_file);
+        }
+
+        if entry.is_deleted {
+            if target_disk_path.exists() {
+                std::fs::remove_file(&target_disk_path)
+                    .map_err(|e| format!("Failed to delete file '{}': {}", rel_path, e))?;
+            }
+            return Ok((true, false, diff.additions, diff.deletions));
+        }
+
+        let is_new = !target_disk_path.exists();
+        if let Some(parent) = target_disk_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                format!("Failed to create parent directory for '{}': {}", rel_path, e)
+            })?;
+        }
+
+        let tmp_file = parent_dir(&target_disk_path).join(format!(
+            ".orbital_tmp_{}_{}.tmp",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+
+        std::fs::write(&tmp_file, &entry.content)
+            .map_err(|e| format!("Failed to write tmp file for '{}': {}", rel_path, e))?;
+
+        if let Err(_err) = std::fs::rename(&tmp_file, &target_disk_path) {
+            #[cfg(windows)]
+            {
+                let _ = std::fs::remove_file(&target_disk_path);
+                if let Err(e2) = std::fs::rename(&tmp_file, &target_disk_path) {
+                    let _ = std::fs::remove_file(&tmp_file);
+                    return Err(format!("Atomic commit rename failed for '{}': {}", rel_path, e2));
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = std::fs::remove_file(&tmp_file);
+                return Err(format!("Atomic commit rename failed for '{}': {}", rel_path, _err));
+            }
+        }
+
+        Ok((false, is_new, diff.additions, diff.deletions))
+    }
 }
 
 fn parent_dir(p: &Path) -> PathBuf {
     p.parent().unwrap_or_else(|| Path::new(".")).to_path_buf()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_per_file_commit_and_rollback() {
+        let root = std::env::temp_dir().join(format!("ox_vfs_test_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let existing_path = root.join("existing.txt");
+        std::fs::write(&existing_path, b"hello\n").unwrap();
+
+        let mut overlay = VfsOverlay::new(root.clone());
+        let mut tx = VfsTransactionManager::new();
+
+        overlay.write(Path::new("existing.txt"), b"hello world\n".to_vec()).unwrap();
+        overlay.write(Path::new("brand_new.txt"), b"new file\n".to_vec()).unwrap();
+
+        // Rollback only brand_new.txt -> returns true (was new in shadow)
+        let was_new = tx.rollback_file(&mut overlay, Path::new("brand_new.txt")).unwrap();
+        assert!(was_new);
+        assert!(!root.join("brand_new.txt").exists());
+
+        // Commit only existing.txt
+        let summary = tx.commit_file(&mut overlay, Path::new("existing.txt")).unwrap();
+        assert_eq!(summary.committed_files, vec!["existing.txt".to_string()]);
+        assert_eq!(std::fs::read_to_string(&existing_path).unwrap(), "hello world\n");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

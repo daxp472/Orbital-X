@@ -187,6 +187,31 @@ impl VfsOverlay {
         self.entries.clear();
     }
 
+    /// Removes and returns a single dirty entry by path for per-file commit.
+    pub fn take_dirty_entry(&mut self, candidate: &Path) -> Result<Option<(String, VfsFileEntry)>, String> {
+        let rel_key = self.normalize_rel_path(candidate)?;
+        if let Some(entry) = self.entries.get(&rel_key) {
+            if entry.is_dirty {
+                let removed = self.entries.remove(&rel_key).unwrap();
+                return Ok(Some((rel_key, removed)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Discards uncommitted shadow edits for a single file.
+    /// Returns `Ok(Some(true))` if the file was newly created in shadow (no disk baseline),
+    /// `Ok(Some(false))` if it was a modification/deletion of an existing file, or `Ok(None)` if not dirty.
+    pub fn discard_file(&mut self, candidate: &Path) -> Result<Option<bool>, String> {
+        let rel_key = self.normalize_rel_path(candidate)?;
+        if let Some(entry) = self.entries.remove(&rel_key) {
+            if entry.is_dirty {
+                return Ok(Some(entry.baseline_content.is_none()));
+            }
+        }
+        Ok(None)
+    }
+
     /// Returns internal entries map reference for snapshots.
     pub fn raw_entries(&self) -> &HashMap<String, VfsFileEntry> {
         &self.entries

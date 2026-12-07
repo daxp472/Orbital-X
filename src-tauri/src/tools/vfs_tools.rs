@@ -16,6 +16,32 @@ pub fn register(reg: &ToolRegistry) {
     reg.register(Arc::new(UndoAgentChangeTool));
 }
 
+/// Detects lazy LLM placeholder/elision comments that would truncate an existing file.
+pub fn contains_placeholder_elision(content: &str) -> Option<&'static str> {
+    const MARKERS: &[&str] = &[
+        "... existing code ...",
+        "...existing code...",
+        "... existing ...",
+        "rest of code unchanged",
+        "rest of file unchanged",
+        "remaining code unchanged",
+        "existing implementation unchanged",
+        "// ... rest of",
+        "# ... rest of",
+        "/* ... existing",
+        "<!-- ... existing",
+    ];
+    for line in content.lines() {
+        let lower = line.trim().to_ascii_lowercase();
+        for marker in MARKERS {
+            if lower.contains(marker) {
+                return Some(marker);
+            }
+        }
+    }
+    None
+}
+
 struct VfsShadowWriteTool;
 impl ToolHandler for VfsShadowWriteTool {
     fn name(&self) -> &'static str { "vfs_shadow_write" }
@@ -105,6 +131,24 @@ impl ToolHandler for WriteFileTool {
             })?;
             let desc = args.get("description").and_then(|d| d.as_str()).unwrap_or("Agent edit");
 
+            // Guard against overwriting non-empty existing files with truncated placeholder snippets
+            let existing_content = {
+                let ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+                ws.read_file(path).ok().map(|r| r.content)
+            };
+            if let Some(ref orig) = existing_content {
+                if !orig.trim().is_empty() {
+                    if let Some(marker) = contains_placeholder_elision(content) {
+                        if content.len() * 100 < orig.len().saturating_mul(85) || orig.len() > 200 {
+                            return Err(ToolError::InvalidArgs(format!(
+                                "{{\"error\":\"placeholder_elision_blocked\",\"tool\":\"write_file\",\"path\":\"{}\",\"marker\":\"{}\",\"message\":\"Rejected write_file on existing file '{}': detected placeholder/elision marker ('{}'). Never truncate existing files—use patch_file with exact old_text/new_content blocks instead.\"}}",
+                                path, marker, path, marker
+                            )));
+                        }
+                    }
+                }
+            }
+
             let vfs_engine = ctx.get_or_create_vfs_engine()?;
             let ckpt = vfs_engine.create_checkpoint(&format!("Pre-write checkpoint for {}", path)).await;
 
@@ -182,12 +226,23 @@ impl ToolHandler for PatchFileTool {
                 .ok_or_else(|| ToolError::InvalidArgs("Missing new_content".into()))?;
             let desc = args.get("description").and_then(|d| d.as_str()).unwrap_or("Agent patch");
 
+            if let Some(marker) = contains_placeholder_elision(new_content) {
+                return Err(ToolError::InvalidArgs(format!(
+                    "{{\"error\":\"placeholder_elision_blocked\",\"tool\":\"patch_file\",\"path\":\"{}\",\"marker\":\"{}\",\"message\":\"Rejected patch_file on '{}': new_content contains placeholder/elision marker ('{}'). Provide the exact replacement lines.\"}}",
+                    path, marker, path, marker
+                )));
+            }
+
             let vfs_engine = ctx.get_or_create_vfs_engine()?;
             let ckpt = vfs_engine.create_checkpoint(&format!("Pre-patch checkpoint for {}", path)).await;
 
-            let original_text = {
-                let ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
-                ws.read_file(path)?.content
+            // Read from VFS shadow first so sequential patches in Dev mode stack cleanly
+            let original_text = match vfs_engine.read_file(Path::new(path)).await {
+                Ok(shadow_text) => shadow_text,
+                Err(_) => {
+                    let ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+                    ws.read_file(path)?.content
+                }
             };
 
             let (start, end) = if let Some(old_text) = args
@@ -327,5 +382,18 @@ impl ToolHandler for UndoAgentChangeTool {
             let msg = ws.undo_last_change()?;
             Ok(ToolOutput::new(serde_json::json!({ "success": true, "message": msg })))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains_placeholder_elision;
+
+    #[test]
+    fn test_placeholder_elision_detection() {
+        assert!(contains_placeholder_elision("fn a() {}\n// ... existing code ...\n").is_some());
+        assert!(contains_placeholder_elision("# ... rest of implementation").is_some());
+        assert!(contains_placeholder_elision("/* ... existing logic ... */").is_some());
+        assert!(contains_placeholder_elision("fn real_code() {\n    let x = 1;\n}\n").is_none());
     }
 }
