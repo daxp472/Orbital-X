@@ -88,15 +88,110 @@ pub async fn open_folder_dialog(app: AppHandle) -> Result<Option<String>, String
     Ok(result)
 }
 
-fn default_crash_log_dir() -> std::path::PathBuf {
+/// Returns the global Orbital X core data directory (`C:\OrbitalX` on Windows,
+/// falling back to `portable::orbital_data_dir()` if `C:` is unavailable).
+pub fn orbital_core_dir() -> std::path::PathBuf {
     #[cfg(windows)]
     {
-        let primary = std::path::PathBuf::from(r"C:\OrbitalX\crash-logs");
+        let primary = std::path::PathBuf::from(r"C:\OrbitalX");
         if std::path::Path::new(r"C:\").exists() && std::fs::create_dir_all(&primary).is_ok() {
             return primary;
         }
     }
-    portable::orbital_data_dir().join("crash-logs")
+    portable::orbital_data_dir()
+}
+
+fn default_crash_log_dir() -> std::path::PathBuf {
+    let dir = orbital_core_dir().join("crash-logs");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Loads global agent flags/config from `C:\OrbitalX\config.json`.
+#[tauri::command]
+pub fn load_global_agent_config() -> Result<serde_json::Value, String> {
+    let path = orbital_core_dir().join("config.json");
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        Err(_) => Ok(serde_json::Value::Null),
+    }
+}
+
+/// Atomically persists global agent flags/config to `C:\OrbitalX\config.json`.
+#[tauri::command]
+pub fn save_global_agent_config(config: serde_json::Value) -> Result<(), String> {
+    let dir = orbital_core_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("config.json");
+    let serialized = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
+    portable::safe_atomic_write(&path, serialized.as_bytes())
+        .map_err(|e| format!("Failed to save global agent config: {}", e))
+}
+
+fn keyring_entry(provider: &str) -> Result<keyring::Entry, String> {
+    let account = format!("provider_{}", provider.trim().to_ascii_lowercase());
+    keyring::Entry::new("orbital-x", &account).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_provider_api_key(provider: String, api_key: String) -> Result<String, String> {
+    let clean_key = api_key.trim();
+    if clean_key.is_empty() {
+        return delete_provider_api_key(provider).map(|_| "deleted".to_string());
+    }
+    match keyring_entry(&provider).and_then(|entry| entry.set_password(clean_key).map_err(|e| e.to_string())) {
+        Ok(_) => Ok("keyring".to_string()),
+        Err(err) => {
+            // Safe fallback if OS keyring daemon is restricted (e.g. headless CI)
+            let path = orbital_core_dir().join("secrets.fallback.json");
+            let mut map: serde_json::Map<String, serde_json::Value> = std::fs::read(&path)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            map.insert(provider.trim().to_ascii_lowercase(), serde_json::Value::String(clean_key.to_string()));
+            let serialized = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(|e| e.to_string())?;
+            portable::safe_atomic_write(&path, serialized.as_bytes())
+                .map_err(|e| format!("Keyring ({}) and fallback failed: {}", err, e))?;
+            Ok("fallback".to_string())
+        }
+    }
+}
+
+#[tauri::command]
+pub fn get_provider_api_key(provider: String) -> Result<Option<String>, String> {
+    if let Ok(entry) = keyring_entry(&provider) {
+        if let Ok(secret) = entry.get_password() {
+            if !secret.is_empty() {
+                return Ok(Some(secret));
+            }
+        }
+    }
+    let path = orbital_core_dir().join("secrets.fallback.json");
+    if let Ok(bytes) = std::fs::read(&path) {
+        if let Ok(map) = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes) {
+            if let Some(val) = map.get(&provider.trim().to_ascii_lowercase()).and_then(|v| v.as_str()) {
+                return Ok(Some(val.to_string()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn delete_provider_api_key(provider: String) -> Result<(), String> {
+    if let Ok(entry) = keyring_entry(&provider) {
+        let _ = entry.delete_credential();
+    }
+    let path = orbital_core_dir().join("secrets.fallback.json");
+    if let Ok(bytes) = std::fs::read(&path) {
+        if let Ok(mut map) = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes) {
+            map.remove(&provider.trim().to_ascii_lowercase());
+            if let Ok(serialized) = serde_json::to_string_pretty(&serde_json::Value::Object(map)) {
+                let _ = portable::safe_atomic_write(&path, serialized.as_bytes());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Save timestamped crash report directly to C:\OrbitalX\crash-logs (or custom directory)

@@ -1,6 +1,6 @@
 [package]
 name = "orbital-x"
-version = "2.5.4"
+version = "2.5.5"
 description = "Orbital X AI-powered Desktop Coding IDE"
 authors = ["Orbital X Team"]
 edition = "2024"
@@ -34,6 +34,7 @@ walkdir = "2.5"
 regex = "1.11"
 dirs = "5.0"
 tree-sitter = "0.22"
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"

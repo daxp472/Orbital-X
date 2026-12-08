@@ -215,8 +215,29 @@ export function loadPersistedState() {
           parsed = JSON.parse(atob(savedKeys));
         }
         state.ai.keys = { ...state.ai.keys, ...parsed };
+        // Migrate legacy localStorage keys into OS Keychain asynchronously
+        import('../services/tauri.js').then(async ({ invoke }) => {
+          let migrated = false;
+          for (const [prov, val] of Object.entries(parsed || {})) {
+            if (val && typeof val === 'string' && val.trim()) {
+              await invoke('save_provider_api_key', { provider: prov, apiKey: val.trim() }).catch(() => {});
+              migrated = true;
+            }
+          }
+          if (migrated) localStorage.removeItem('orbital_keys');
+        }).catch(() => {});
       } catch (e) { /* corrupted */ }
     }
+
+    // Hydrate provider API keys from OS Keychain
+    import('../services/tauri.js').then(async ({ invoke }) => {
+      for (const prov of ['anthropic', 'openai', 'gemini', 'openrouter']) {
+        const secret = await invoke('get_provider_api_key', { provider: prov }).catch(() => null);
+        if (secret && typeof secret === 'string') {
+          state.ai.keys[prov] = secret;
+        }
+      }
+    }).catch(() => {});
 
     const savedAutoSave = localStorage.getItem('orbital_autosave');
     if (savedAutoSave !== null) {
@@ -265,7 +286,12 @@ export function persistState() {
     localStorage.setItem('orbital_debug_mode', state.ai.debugMode ? 'true' : 'false');
     localStorage.setItem('orbital_dev_mode_enabled', state.developerMode ? 'true' : 'false');
     localStorage.setItem('orbital_default_models', JSON.stringify(state.ai.defaultModels));
-    localStorage.setItem('orbital_keys', btoa(JSON.stringify(state.ai.keys)));
+    import('../services/tauri.js').then(async ({ invoke }) => {
+      for (const [prov, val] of Object.entries(state.ai.keys || {})) {
+        await invoke('save_provider_api_key', { provider: prov, apiKey: String(val || '') }).catch(() => {});
+      }
+      localStorage.removeItem('orbital_keys');
+    }).catch(() => {});
     localStorage.setItem('orbital_terminal_settings', JSON.stringify(state.settings.terminal || {}));
     localStorage.setItem('orbital_autosave', state.settings.autoSave ? 'true' : 'false');
     localStorage.setItem('orbital_autosave_delay', (state.settings.autoSaveDelay || 1000).toString());
