@@ -2231,13 +2231,22 @@ function registerInlineCompletions() {
         };
       }
 
-      // Responsive 60ms debounce for rapid typing without backend flooding
+      // Responsive 140ms debounce + AbortController cancellation + version-id snapshot lock
       const mySeq = ++inlineCompletionSeq;
+      const startVersionId = model.getVersionId();
+      if (window.__oxInlineAbort) {
+        try { window.__oxInlineAbort.abort(); } catch (_) {}
+      }
+      const abortCtrl = new AbortController();
+      window.__oxInlineAbort = abortCtrl;
       let isCancelled = false;
-      const cancelSub = token?.onCancellationRequested?.(() => { isCancelled = true; });
+      const cancelSub = token?.onCancellationRequested?.(() => {
+        isCancelled = true;
+        abortCtrl.abort();
+      });
 
-      await new Promise(r => setTimeout(r, 60));
-      if (isCancelled || mySeq !== inlineCompletionSeq || token?.isCancellationRequested) {
+      await new Promise(r => setTimeout(r, 140));
+      if (isCancelled || abortCtrl.signal.aborted || mySeq !== inlineCompletionSeq || token?.isCancellationRequested || model.getVersionId() !== startVersionId) {
         cancelSub?.dispose?.();
         return { items: [] };
       }
@@ -2280,42 +2289,65 @@ function registerInlineCompletions() {
       // Dedicated lightweight 1.5B/3B model configuration separated from heavy agent model
       const inlineModel = cfg.model || (state.ai.speculative?.enabled ? state.ai.speculative.draftModel : 'qwen2.5-coder:1.5b');
 
+      // Include nearby LSP diagnostic context if present on the current/adjacent lines
+      let lspHint = '';
+      try {
+        const markers = monaco.editor.getModelMarkers({ resource: model.uri })
+          .filter(m => Math.abs(m.startLineNumber - position.lineNumber) <= 2)
+          .slice(0, 2);
+        if (markers.length > 0) {
+          lspHint = markers.map(m => `// LSP [Ln ${m.startLineNumber}]: ${m.message}`).join('\n') + '\n';
+        }
+      } catch (_) {}
+
       const indicator = document.getElementById('sb-complete-indicator');
       if (indicator) {
         indicator.style.display = 'inline-flex';
-        indicator.textContent = '◍ completing…';
+        indicator.textContent = 'Tab AI: …';
+        if (!indicator.dataset.tabAiBound) {
+          indicator.dataset.tabAiBound = '1';
+          indicator.style.cursor = 'pointer';
+          indicator.addEventListener('click', () => {
+            if (!state.ai.inlineCompletions) state.ai.inlineCompletions = { enabled: true };
+            state.ai.inlineCompletions.enabled = !state.ai.inlineCompletions.enabled;
+            indicator.textContent = state.ai.inlineCompletions.enabled ? 'Tab AI: Ready' : 'Tab AI: Off';
+          });
+        }
       }
 
       const t0 = performance.now();
 
       try {
         let text = '';
+        const abortPromise = new Promise(resolve => {
+          abortCtrl.signal.addEventListener('abort', () => resolve(null), { once: true });
+        });
         const aiPromise = invoke('complete_code', {
           provider,
           apiKey: state.ai.keys[provider] || state.ai.apiKey || '',
           model: inlineModel,
           baseUrl: provider === 'ollama' ? (state.ai.endpoint || 'http://localhost:11434') : (state.ai.openaiBaseUrl || null),
-          prefix,
+          prefix: lspHint ? `${lspHint}${prefix}` : prefix,
           suffix,
           language,
         });
 
         // Hard timeout at 2.4s to guarantee responsiveness
         const timeoutPromise = new Promise(resolve => setTimeout(() => resolve(null), 2400));
-        const res = await Promise.race([aiPromise, timeoutPromise]);
+        const res = await Promise.race([aiPromise, timeoutPromise, abortPromise]);
         if (res && res.completion) {
           text = res.completion;
         }
 
-        if (isCancelled || mySeq !== inlineCompletionSeq || token?.isCancellationRequested) {
+        if (isCancelled || abortCtrl.signal.aborted || mySeq !== inlineCompletionSeq || token?.isCancellationRequested || model.getVersionId() !== startVersionId) {
           return { items: [] };
         }
 
         // Measure actual latency
         const latencyMs = Math.round(performance.now() - t0);
         if (indicator) {
-          indicator.textContent = `◍ ${latencyMs}ms`;
-          indicator.title = `Inline suggestion latency: ${latencyMs}ms (${inlineModel})`;
+          indicator.textContent = `Tab AI: ${latencyMs}ms`;
+          indicator.title = `Tab AI (${inlineModel}) · ${latencyMs}ms — Click to toggle`;
         }
 
         const lineBefore = model.getLineContent(position.lineNumber).substring(0, position.column - 1);
