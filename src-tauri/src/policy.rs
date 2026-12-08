@@ -153,6 +153,58 @@ fn first_word(statement: &str) -> String {
 
 const NESTED_SHELLS: &[&str] = &["powershell", "pwsh", "cmd", "wsl", "bash", "sh", "dash", "zsh", "fish", "csh", "ksh", "iex", "invoke-expression", "invoke_expression"];
 
+/// Extracts nested command bodies inside `$(...)` and `` `...` `` (even when
+/// embedded inside double quotes or env assignments like `env VAR="$(...)"`).
+fn extract_subexpressions(cmd: &str) -> Vec<String> {
+    let chars: Vec<char> = cmd.chars().collect();
+    let mut out = Vec::new();
+    let mut in_single = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' {
+            in_single = !in_single;
+            i += 1;
+            continue;
+        }
+        if !in_single && c == '$' && chars.get(i + 1) == Some(&'(') {
+            i += 2;
+            let start = i;
+            let mut depth = 1usize;
+            while i < chars.len() && depth > 0 {
+                if chars[i] == '(' {
+                    depth += 1;
+                } else if chars[i] == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                i += 1;
+            }
+            if i > start {
+                out.push(chars[start..i].iter().collect());
+            }
+            i += 1;
+            continue;
+        }
+        if !in_single && c == '`' {
+            i += 1;
+            let start = i;
+            while i < chars.len() && chars[i] != '`' {
+                i += 1;
+            }
+            if i > start {
+                out.push(chars[start..i].iter().collect());
+            }
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
 /// One-shot inline-code invocations — arbitrary code in a string argument.
 fn is_inline_code_invocation(exe: &str, statement: &str) -> bool {
     if !matches!(exe, "python" | "python3" | "py" | "node" | "perl" | "ruby") {
@@ -168,6 +220,13 @@ impl CommandClassifier {
     /// conservative policy layer, NOT an operating-system sandbox: a
     /// safe-classified command still runs with the user's full privileges.
     pub fn classify(cmd: &str) -> CommandClassification {
+        Self::classify_depth(cmd, 0)
+    }
+
+    fn classify_depth(cmd: &str, depth: usize) -> CommandClassification {
+        if depth > 4 {
+            return CommandClassification::Prohibited("Exceeded maximum nested command inspection depth".into());
+        }
         let trimmed = cmd.trim();
         let lower = trimmed.to_lowercase();
 
@@ -242,6 +301,17 @@ impl CommandClassifier {
         // 2. Structural scan — quote-aware statement splitting and detection
         //    of chaining, redirection, and subexpression execution.
         let scan = scan_command(trimmed);
+
+        // Recursively inspect any $(...) or backtick subexpressions (including inside
+        // env assignments like `env VAR="$(rm -rf /)"` or `VAR=$(...) cmd`)
+        for sub_cmd in extract_subexpressions(trimmed) {
+            if let CommandClassification::Prohibited(reason) = Self::classify_depth(&sub_cmd, depth + 1) {
+                return CommandClassification::Prohibited(format!(
+                    "Subshell injection blocked: {}",
+                    reason
+                ));
+            }
+        }
 
         if scan.has_subexpression {
             return CommandClassification::ApprovalRequired(
@@ -802,6 +872,12 @@ mod tests {
         assert!(requires_approval("git log --oneline `whoami`"));
         // Inside double quotes PowerShell still interpolates $()
         assert!(requires_approval("echo \"pre $(whoami) post\""));
+        // Env-assignment subshell injection must be caught & blocked
+        assert!(matches!(
+            CommandClassifier::classify("env VAR=\"$(rm -rf /)\" echo ok"),
+            CommandClassification::Prohibited(_)
+        ));
+        assert!(requires_approval("VAR=$(whoami) cargo test"));
     }
 
     #[test]
