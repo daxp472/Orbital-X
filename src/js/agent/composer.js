@@ -1014,9 +1014,36 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
   }
 }
 
-let slashState = { open: false, items: [], index: 0, subMode: null };
+let slashState = { open: false, items: [], index: 0, subMode: null, triggerStart: 0, triggerEnd: 0 };
 let atState = { open: false, items: [], index: 0 };
 let pendingSkills = []; // [{ id, name }]
+let dropdownDismissBound = false;
+let activeComposerInputEl = null;
+
+function ensureDropdownDismissListeners() {
+  if (dropdownDismissBound) return;
+  dropdownDismissBound = true;
+
+  document.addEventListener('mousedown', (e) => {
+    const slashDd = document.getElementById('composer-slash-dropdown');
+    const atDd = document.getElementById('composer-at-dropdown');
+    if (!slashDd && !atDd) return;
+    if (slashDd?.contains(e.target) || atDd?.contains(e.target)) return;
+    if (activeComposerInputEl && (e.target === activeComposerInputEl || activeComposerInputEl.contains(e.target))) return;
+    dismissComposerDropdown();
+  }, true);
+
+  // Dismiss whenever any modal opens, tab/panel switches, or window blurs
+  window.addEventListener('blur', dismissComposerDropdown);
+  window.addEventListener('resize', dismissComposerDropdown);
+  window.addEventListener('orbital:modal-opened', dismissComposerDropdown);
+  window.addEventListener('orbital:tab-switched', dismissComposerDropdown);
+  document.addEventListener('click', (e) => {
+    if (e.target.closest?.('.rail-btn, .editor-tab, [data-modal], .modal-overlay, #btn-settings, #header-mcp-pill')) {
+      dismissComposerDropdown();
+    }
+  }, true);
+}
 
 export function consumePendingSkills() {
   const ids = pendingSkills.map(s => s.id);
@@ -1042,9 +1069,28 @@ export function dismissComposerDropdown() {
 }
 
 export function renderComposerDropdown(kind, items, index, inputEl) {
+  ensureDropdownDismissListeners();
+  activeComposerInputEl = inputEl;
+  if (inputEl && !inputEl.dataset.csmBlurBound) {
+    inputEl.dataset.csmBlurBound = '1';
+    inputEl.addEventListener('blur', () => {
+      setTimeout(() => {
+        const active = document.activeElement;
+        const dd = document.getElementById('composer-slash-dropdown') || document.getElementById('composer-at-dropdown');
+        if (dd && active && dd.contains(active)) return;
+        if (!dd || active !== inputEl) {
+          dismissComposerDropdown();
+        }
+      }, 120);
+    });
+  }
   const prevSubMode = slashState.subMode;
+  const prevStart = slashState.triggerStart || 0;
+  const prevEnd = slashState.triggerEnd || 0;
   dismissComposerDropdown();
   slashState.subMode = prevSubMode;
+  slashState.triggerStart = prevStart;
+  slashState.triggerEnd = prevEnd;
   if (items.length === 0) return;
   slashState.open = kind === 'slash';
   slashState.items = kind === 'slash' ? items : slashState.items;
@@ -1053,7 +1099,7 @@ export function renderComposerDropdown(kind, items, index, inputEl) {
   const dd = document.createElement('div');
   dd.id = `composer-${kind}-dropdown`;
   dd.className = 'composer-slash-menu';
-  dd.style.cssText = 'position: fixed; width: min(560px, 94vw); z-index: 2600;';
+  dd.style.cssText = 'position: fixed; width: min(560px, 94vw);';
   dd.innerHTML = `<div class="csm-list"></div>`;
   const list = dd.querySelector('.csm-list');
   let lastSection = '';
@@ -1189,6 +1235,17 @@ async function openSkillSubPicker(inputEl) {
   renderComposerDropdown('slash', items, slashState.index, inputEl);
 }
 
+function stripSlashTokenPreservingPrompt(inputEl, replacement = '') {
+  const val = inputEl.value || '';
+  const start = slashState.triggerStart ?? 0;
+  const end = slashState.triggerEnd ?? val.length;
+  const before = val.slice(0, start);
+  const after = val.slice(end);
+  const joined = (before + replacement + after).replace(/\s{2,}/g, ' ').trimStart();
+  inputEl.value = replacement ? joined : joined.trimEnd();
+  return inputEl.value;
+}
+
 export async function selectComposerDropdownItem(kind, item, inputEl) {
   if (kind === 'slash') {
     if (item._back) {
@@ -1202,10 +1259,10 @@ export async function selectComposerDropdownItem(kind, item, inputEl) {
     }
     if (item.skillId) {
       attachSkillChip({ id: item.skillId, name: item.skillName || item.skillId });
-      inputEl.value = '';
+      const nextVal = stripSlashTokenPreservingPrompt(inputEl, '');
       dismissComposerDropdown();
       inputEl.focus();
-      updateTokenEstimate('');
+      updateTokenEstimate(nextVal);
       return;
     }
     if (item.cmd === '/effort' || item.cmd === '/thinking' || item.cmd === '/brainstorm' || item.cmd === '/ultracode') {
@@ -1215,10 +1272,10 @@ export async function selectComposerDropdownItem(kind, item, inputEl) {
     }
     if (item.instant) {
       const expanded = expandSlashCommand(item.cmd);
-      inputEl.value = '';
+      const nextVal = stripSlashTokenPreservingPrompt(inputEl, '');
       inputEl.style.height = 'auto';
       dismissComposerDropdown();
-      updateTokenEstimate('');
+      updateTokenEstimate(nextVal);
       if (expanded && expanded.handler) {
         await executeSlashCommandHandler(expanded, inputEl);
       }
@@ -1226,7 +1283,7 @@ export async function selectComposerDropdownItem(kind, item, inputEl) {
       return;
     }
     if (item.type === 'mcp_prompt' && item.server && item.promptName) {
-      inputEl.value = `${item.cmd} `;
+      stripSlashTokenPreservingPrompt(inputEl, `${item.cmd} `);
       try {
         const res = await invoke('mcp_get_prompt', {
           serverName: item.server,
@@ -1245,7 +1302,7 @@ export async function selectComposerDropdownItem(kind, item, inputEl) {
         console.warn('[MCP] Failed to fetch prompt:', err);
       }
     } else {
-      inputEl.value = item.cmd + ' ';
+      stripSlashTokenPreservingPrompt(inputEl, `${item.cmd} `);
     }
   } else {
     const label = typeof item === 'object' ? item.label : String(item);
@@ -1266,9 +1323,14 @@ export async function handleComposerInput(inputEl) {
   const value = inputEl.value;
   const caret = inputEl.selectionStart ?? value.length;
 
-  // Slash command dropdown — only at the very start of the message
-  if (value.startsWith('/') && !value.includes(' ') && caret <= value.length) {
-    const q = value.slice(1).toLowerCase();
+  // Slash command dropdown — at start of message OR inline after whitespace (e.g. "Fix this /ultracode")
+  const before = value.slice(0, caret);
+  const slashMatch = before.match(/(?:^|\s)(\/([^\s]*))$/);
+  if (slashMatch) {
+    const token = slashMatch[1]; // e.g. "/think"
+    const q = slashMatch[2].toLowerCase();
+    const triggerStart = before.length - token.length;
+    const triggerEnd = caret;
     // Read advanced slash commands toggle
     const advancedSlashEnabled = localStorage.getItem('orbital_advanced_slash_commands') === 'true';
     let mcpPrompts = [];
@@ -1303,13 +1365,12 @@ export async function handleComposerInput(inputEl) {
       } catch (_) {}
     }
     const items = [...availableCommands, ...skillCommands, ...mcpPrompts].filter(c => c.cmd.slice(1).toLowerCase().includes(q));
-    slashState = { open: true, items, index: 0 };
+    slashState = { open: true, items, index: 0, subMode: null, triggerStart, triggerEnd };
     renderComposerDropdown('slash', items, 0, inputEl);
     return;
   }
 
   // @ mention picker — after an @ with a partial token (files, AST symbols, @git, @terminal)
-  const before = value.slice(0, caret);
   const atMatch = before.match(/@([^\s@]*)$/);
   if (atMatch) {
     const q = atMatch[1].toLowerCase();

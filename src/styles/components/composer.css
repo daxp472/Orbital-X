@@ -1888,7 +1888,7 @@ input:checked + .settings-toggle-slider:before {
   border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
   border-radius: 12px;
   box-shadow: 0 20px 52px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
-  z-index: 2600;
+  z-index: var(--z-sticky, 200);
   overflow: hidden;
   backdrop-filter: var(--glass-blur-md, blur(20px));
   -webkit-backdrop-filter: var(--glass-blur-md, blur(20px));
