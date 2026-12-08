@@ -445,14 +445,19 @@ pub async fn get_ollama_models(endpoint: Option<String>) -> Result<Vec<String>, 
 
 
 fn chat_sessions_path_for_root(root: Option<&Path>) -> PathBuf {
+    let sessions_dir = crate::commands::system::orbital_core_dir().join("sessions");
+    let _ = std::fs::create_dir_all(&sessions_dir);
     if let Some(r) = root {
-        let dir = r.join(".orbital");
-        let _ = std::fs::create_dir_all(&dir);
-        dir.join("chat_sessions.json")
+        // Deterministic workspace-scoped filename inside C:\OrbitalX\sessions\
+        let norm = r.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        let mut hash: u64 = 0xcbf29ce484222325;
+        for b in norm.as_bytes() {
+            hash ^= *b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        sessions_dir.join(format!("ws_{:016x}.json", hash))
     } else {
-        let dir = portable::orbital_data_dir().join("workspaces").join("_default");
-        let _ = std::fs::create_dir_all(&dir);
-        dir.join("chat_sessions.json")
+        sessions_dir.join("_default.json")
     }
 }
 
@@ -474,9 +479,19 @@ pub fn load_chat_sessions(
     let path = chat_sessions_path_for_root(root.as_deref());
     match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
-        // Missing file = no history yet; null tells the frontend to fall back
-        // to its bootstrap default rather than treating this as an error.
-        Err(_) => Ok(serde_json::Value::Null),
+        Err(_) => {
+            // Seamless migration fallback: check legacy <workspace>/.orbital/chat_sessions.json
+            if let Some(r) = root.as_deref() {
+                let legacy = r.join(".orbital").join("chat_sessions.json");
+                if let Ok(bytes) = std::fs::read(&legacy) {
+                    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                        let _ = portable::safe_atomic_write(&path, &bytes);
+                        return Ok(val);
+                    }
+                }
+            }
+            Ok(serde_json::Value::Null)
+        }
     }
 }
 
