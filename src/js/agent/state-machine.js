@@ -337,11 +337,68 @@ export function getAgentFlags() {
   return { ...agentFlags };
 }
 
+export async function saveGlobalAgentConfig() {
+  try {
+    const config = {
+      effort: agentFlags.effort ?? state.ai?.settings?.effort ?? 'medium',
+      thinking: Boolean(agentFlags.thinking ?? state.ai?.settings?.thinkingEnabled ?? false),
+      brainstorm: Boolean(agentFlags.brainstorm ?? state.ai?.settings?.brainstormEnabled ?? false),
+      ultracode: Boolean(agentFlags.ultracode ?? state.ai?.settings?.ultracodeEnabled ?? false),
+      model: state.ai?.model || '',
+      advanced_slash_commands: localStorage.getItem('orbital_advanced_slash_commands') === 'true',
+    };
+    await invoke('save_global_agent_config', { config });
+  } catch (_) {}
+}
+
+export async function loadGlobalAgentConfig() {
+  try {
+    const cfg = await invoke('load_global_agent_config');
+    if (cfg && typeof cfg === 'object') {
+      if (cfg.effort !== undefined) {
+        agentFlags.effort = cfg.effort;
+        if (state.ai?.settings) state.ai.settings.effort = cfg.effort;
+      }
+      if (typeof cfg.thinking === 'boolean') {
+        agentFlags.thinking = cfg.thinking;
+        if (state.ai?.settings) state.ai.settings.thinkingEnabled = cfg.thinking;
+      }
+      if (typeof cfg.brainstorm === 'boolean') {
+        agentFlags.brainstorm = cfg.brainstorm;
+        if (state.ai?.settings) state.ai.settings.brainstormEnabled = cfg.brainstorm;
+      }
+      if (typeof cfg.ultracode === 'boolean') {
+        agentFlags.ultracode = cfg.ultracode;
+        if (state.ai?.settings) state.ai.settings.ultracodeEnabled = cfg.ultracode;
+      }
+      if (cfg.model && typeof cfg.model === 'string' && state.ai) {
+        state.ai.model = cfg.model;
+      }
+      if (typeof cfg.advanced_slash_commands === 'boolean') {
+        localStorage.setItem('orbital_advanced_slash_commands', String(cfg.advanced_slash_commands));
+      }
+    }
+  } catch (_) {}
+}
+
 export function setAgentFlags(flags = {}) {
-  if (flags.effort !== undefined) agentFlags.effort = flags.effort;
-  if (flags.thinking !== undefined) agentFlags.thinking = flags.thinking;
-  if (flags.brainstorm !== undefined) agentFlags.brainstorm = flags.brainstorm;
-  if (flags.ultracode !== undefined) agentFlags.ultracode = flags.ultracode;
+  if (flags.effort !== undefined) {
+    agentFlags.effort = flags.effort;
+    if (state.ai?.settings) state.ai.settings.effort = flags.effort;
+  }
+  if (flags.thinking !== undefined) {
+    agentFlags.thinking = flags.thinking;
+    if (state.ai?.settings) state.ai.settings.thinkingEnabled = flags.thinking;
+  }
+  if (flags.brainstorm !== undefined) {
+    agentFlags.brainstorm = flags.brainstorm;
+    if (state.ai?.settings) state.ai.settings.brainstormEnabled = flags.brainstorm;
+  }
+  if (flags.ultracode !== undefined) {
+    agentFlags.ultracode = flags.ultracode;
+    if (state.ai?.settings) state.ai.settings.ultracodeEnabled = flags.ultracode;
+  }
+  saveGlobalAgentConfig();
 }
 
 export function stopAgentTurn() {
@@ -354,6 +411,7 @@ export function stopAgentTurn() {
 }
 
 export function initAgent() {
+  loadGlobalAgentConfig();
   const sendBtn = document.getElementById('btn-agent-send');
   const stopBtn = document.getElementById('btn-agent-stop');
   const inputElem = document.getElementById('agent-input');
@@ -1311,6 +1369,20 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   let turnHasFinalized = false;
   let turnHasAutoCompacted = false;
 
+  // Error-Hash Agent Loop Circuit Breaker state
+  let lastErrorHash = null;
+  let consecutiveSameErrorCount = 0;
+  const errorHashCounts = new Map();
+  const hashNormalizedError = (raw) => {
+    const norm = String(raw || '').toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim().slice(0, 260);
+    let h = 2166136261;
+    for (let i = 0; i < norm.length; i++) {
+      h ^= norm.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16);
+  };
+
   while (isLoopRunning && iteration < maxIterations) {
     iteration++;
     updateStatusBarAgentStatus(`Agent running… step ${iteration}/${maxIterations}`);
@@ -1720,6 +1792,33 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       sessionToolTally[toolCall.name] = (sessionToolTally[toolCall.name] || 0) + 1;
       evidenceLedger.recordToolCall(toolCall, toolResult);
       renderRichToolResult(toolCall, toolResult);
+
+      // Error-Hash Circuit Breaker: halt if identical error repeats 2 consecutive times or 3 times total
+      const toolErrText = toolResult?.error
+        || (toolResult?.exit_code && toolResult.exit_code !== 0 ? (toolResult.stderr || `exit ${toolResult.exit_code}`) : null)
+        || toolResult?.verification?.diagnostic
+        || null;
+      if (toolErrText) {
+        const errHash = hashNormalizedError(`${toolCall.name}:${toolErrText}`);
+        consecutiveSameErrorCount = (errHash === lastErrorHash) ? (consecutiveSameErrorCount + 1) : 1;
+        lastErrorHash = errHash;
+        const totalErrCount = (errorHashCounts.get(errHash) || 0) + 1;
+        errorHashCounts.set(errHash, totalErrCount);
+        if (consecutiveSameErrorCount >= 2 || totalErrCount >= 3) {
+          isLoopRunning = false;
+          const summary = String(toolErrText).slice(0, 320);
+          appendTimelineCard(
+            'assistant',
+            `### ⚡ Agent Circuit Breaker Tripped\nStopped autonomous retries after \`${toolCall.name}\` failed repeatedly with the same error (\`${errHash}\`):\n\n\`\`\`text\n${summary}\n\`\`\`\n\nPlease review the blocker or clarify how you'd like to proceed.`,
+            Date.now()
+          );
+          showToast('⚡ Agent Circuit Breaker tripped on repeated identical error', 'warning', 4500);
+          break;
+        }
+      } else {
+        lastErrorHash = null;
+        consecutiveSameErrorCount = 0;
+      }
 
       // FIX 3: notify the explorer after any filesystem mutation so the
       // tree refreshes automatically — no manual reload needed
