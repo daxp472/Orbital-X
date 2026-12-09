@@ -1617,6 +1617,14 @@ function bindEditorCommands(ed) {
   ];
   const C2 = monaco.KeyMod.CtrlCmd, S2 = monaco.KeyMod.Shift, A2 = monaco.KeyMod.Alt, K2 = monaco.KeyCode;
   ed.addAction({
+    id: 'orbital.inlineQuickEdit',
+    label: 'Orbital AI: Inline Quick Edit',
+    contextMenuGroupId: 'navigation',
+    contextMenuOrder: -1,
+    keybindings: [C2 | K2.KeyK],
+    run: (e) => openInlineQuickEdit(e),
+  });
+  ed.addAction({
     id: 'orbital.reviewSelection',
     label: 'Ask AI to Review Selection',
     contextMenuGroupId: 'navigation',
@@ -3327,7 +3335,7 @@ export async function openSkillDocTab(skill) {
       content: content,
       originalContent: content,
       isDirty: false,
-      isPinned: true,
+      isPinned: false,
       isPreview: false,
       isSkillDoc: true,
       readOnly: true,
@@ -4335,6 +4343,22 @@ function ensureVfsReviewBar() {
     rejectAllVfsFiles();
   });
 
+  // Alt+Y (Accept active file diff) & Alt+N (Reject active file diff)
+  if (!window.__oxVfsAltKeysBound) {
+    window.__oxVfsAltKeysBound = true;
+    window.addEventListener('keydown', (e) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || pendingVfsReviews.size === 0) return;
+      const k = e.key.toLowerCase();
+      if (k !== 'y' && k !== 'n') return;
+      e.preventDefault();
+      const activePath = getActiveTabPath();
+      const target = (activePath && findReviewKey(activePath)) || pendingVfsReviews.keys().next().value;
+      if (!target) return;
+      if (k === 'y') acceptVfsFile(target);
+      else rejectVfsFile(target);
+    });
+  }
+
   vfsReviewBarElement = bar;
   return bar;
 }
@@ -4451,6 +4475,116 @@ function computeLineDiffOps(oldLines, newLines) {
     j++;
   }
   return ops;
+}
+
+export function openInlineQuickEdit(ed) {
+  const editor = ed || editors[getActivePanel()];
+  const model = editor?.getModel();
+  const activePath = getActiveTabPath();
+  if (!editor || !model || !activePath) return;
+
+  document.getElementById('ox-inline-edit-bar')?.remove();
+  const sel = editor.getSelection();
+  const startLine = sel?.startLineNumber || editor.getPosition()?.lineNumber || 1;
+  const endLine = sel?.endLineNumber || startLine;
+  const selectedText = sel && !sel.isEmpty() ? model.getValueInRange(sel) : '';
+
+  const visPos = editor.getScrolledVisiblePosition({ lineNumber: startLine, column: 1 });
+  const domRect = editor.getDomNode()?.getBoundingClientRect();
+  const topPx = domRect ? Math.max(46, Math.min(window.innerHeight - 130, domRect.top + (visPos?.top ?? 40) - 72)) : 90;
+  const leftPx = domRect ? Math.max(20, Math.min(window.innerWidth - 520, domRect.left + 44)) : 120;
+
+  const bar = document.createElement('div');
+  bar.id = 'ox-inline-edit-bar';
+  bar.className = 'ox-inline-edit-bar';
+  bar.style.top = `${topPx}px`;
+  bar.style.left = `${leftPx}px`;
+  const rangeLabel = startLine === endLine ? `Ln ${startLine}` : `Ln ${startLine}–${endLine}`;
+  bar.innerHTML = `
+    <div class="ox-inline-edit-top">
+      <span class="ox-inline-edit-badge">✨ Orbital AI Quick Edit (${rangeLabel})</span>
+      <span style="font-size:10px;opacity:0.7;">Enter to apply · Esc to cancel</span>
+    </div>
+    <div class="ox-inline-edit-row">
+      <input type="text" class="ox-inline-edit-input" placeholder="Describe edit for this code…" />
+      <button type="button" class="btn btn-primary btn-sm ox-inline-edit-go">Apply</button>
+    </div>`;
+  document.body.appendChild(bar);
+
+  const input = bar.querySelector('.ox-inline-edit-input');
+  const goBtn = bar.querySelector('.ox-inline-edit-go');
+  input?.focus();
+
+  const submit = async () => {
+    const instruction = input?.value?.trim();
+    if (!instruction) return;
+    if (goBtn) { goBtn.disabled = true; goBtn.textContent = 'Editing…'; }
+    if (input) input.disabled = true;
+    try {
+      const oldContent = model.getValue();
+      const ctxStart = Math.max(1, startLine - 25);
+      const ctxEnd = Math.min(model.getLineCount(), endLine + 25);
+      const surrounding = model.getValueInRange({
+        startLineNumber: ctxStart,
+        startColumn: 1,
+        endLineNumber: ctxEnd,
+        endColumn: model.getLineMaxColumn(ctxEnd),
+      });
+      const markers = monaco.editor.getModelMarkers({ resource: model.uri })
+        .filter(m => m.startLineNumber >= ctxStart && m.startLineNumber <= ctxEnd)
+        .map(m => `Line ${m.startLineNumber}: ${m.message}`)
+        .join('\n');
+
+      const prompt = [
+        `Edit \`${activePath}\` (${rangeLabel}) per this instruction: ${instruction}`,
+        selectedText ? `Selected code:\n\`\`\`\n${selectedText}\n\`\`\`` : '',
+        `Surrounding context (lines ${ctxStart}-${ctxEnd}):\n\`\`\`\n${surrounding}\n\`\`\``,
+        markers ? `Active LSP diagnostics:\n${markers}` : '',
+        `Return ONLY the complete updated code block for lines ${ctxStart}-${ctxEnd} inside a single fenced code block.`,
+      ].filter(Boolean).join('\n\n');
+
+      const { Channel } = await import('@tauri-apps/api/core');
+      const ch = new Channel();
+      const resp = await invoke('agent_dispatch_turn', {
+        provider: state.ai.provider,
+        apiKey: state.ai.keys[state.ai.provider] || state.ai.apiKey || '',
+        model: state.ai.model,
+        baseUrl: state.ai.provider === 'ollama' ? state.ai.endpoint : (state.ai.openaiBaseUrl || null),
+        messages: [
+          { role: 'system', content: 'You are a precise code editor. Output ONLY the replacement code for the requested line range in a single fenced code block, with zero commentary.' },
+          { role: 'user', content: prompt },
+        ],
+        options: { temperature: 0.1 },
+        turnId: `inline_${Date.now()}`,
+        onEvent: ch,
+      });
+      const raw = String(resp?.content || '');
+      const m = raw.match(/```[a-zA-Z0-9_-]*\n([\s\S]*?)```/);
+      const replacement = (m ? m[1] : raw).replace(/\n$/, '');
+      if (!replacement.trim()) throw new Error('Empty AI response');
+
+      const allLines = oldContent.split('\n');
+      const updatedContent = [
+        ...allLines.slice(0, ctxStart - 1),
+        ...replacement.split('\n'),
+        ...allLines.slice(ctxEnd),
+      ].join('\n');
+
+      await invoke('vfs_write_file', { path: activePath, content: updatedContent }).catch(() => {});
+      bar.remove();
+      showVfsFileReview(activePath, oldContent, updatedContent, { status: 'Modified' });
+    } catch (err) {
+      const { showToast } = await import('../services/notifications.js');
+      showToast(`Quick Edit failed: ${err}`, 'error', 3000);
+      bar.remove();
+    }
+  };
+
+  goBtn?.addEventListener('click', submit);
+  input?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); submit(); }
+    if (e.key === 'Escape') { e.preventDefault(); bar.remove(); editor.focus(); }
+  });
 }
 
 export function showVfsFileReview(filePath, oldContent, newContent, diff = null) {
