@@ -48,9 +48,14 @@ start "" "%~dp0Orbital X.exe" --portable
 fs.writeFileSync(path.join(stagingDir, 'launch-portable.bat'), launcherBat);
 
 // 2. macOS Application Bundle & Launcher
+const releaseDir = path.resolve('release');
+const dynamicMacTar = fs.existsSync(releaseDir)
+  ? fs.readdirSync(releaseDir).find(f => f.endsWith('.app.tar.gz'))
+  : null;
 const macTarCandidates = [
   path.resolve('release/Orbital.X_aarch64.app.tar.gz'),
   path.resolve(`release/Orbital.X_${version}_aarch64.app.tar.gz`),
+  ...(dynamicMacTar ? [path.join(releaseDir, dynamicMacTar)] : []),
   path.resolve('src-tauri/target/release/bundle/macos/Orbital X.app'),
 ];
 
@@ -71,6 +76,8 @@ for (const macPath of macTarCandidates) {
 }
 if (macFound) {
   console.log(`✓ Staged macOS bundle: Orbital X.app`);
+} else {
+  console.warn('⚠️ macOS bundle not found!');
 }
 
 const macScript = `#!/usr/bin/env bash
@@ -80,16 +87,21 @@ open "$DIR/Orbital X.app" --args --portable
 fs.writeFileSync(path.join(stagingDir, 'launch-mac.command'), macScript, { mode: 0o755 });
 
 // 3. Linux AppImage & Launcher
+const dynamicAppImage = fs.existsSync(releaseDir)
+  ? fs.readdirSync(releaseDir).find(f => f.endsWith('.AppImage'))
+  : null;
 const linuxCandidates = [
+  path.resolve(`release/Orbital.X_${version}_amd64.AppImage`),
+  ...(dynamicAppImage ? [path.join(releaseDir, dynamicAppImage)] : []),
   path.resolve('release/Orbital-X.AppImage'),
-  path.resolve('release/Orbital x 3/Orbital.X_2.3.9_amd64.AppImage'),
-  path.resolve('release/Orbital x 3/Orbital.X_2.3.8_amd64.AppImage'),
   path.resolve('src-tauri/target/release/bundle/appimage/orbital-x.AppImage'),
 ];
 const linuxSrc = linuxCandidates.find(p => fs.existsSync(p));
 if (linuxSrc) {
   fs.copyFileSync(linuxSrc, path.join(stagingDir, 'Orbital-X.AppImage'));
-  console.log(`✓ Staged Linux AppImage: Orbital-X.AppImage`);
+  console.log(`✓ Staged Linux AppImage: ${path.basename(linuxSrc)} -> Orbital-X.AppImage`);
+} else {
+  console.warn('⚠️ Linux AppImage not found!');
 }
 
 const linuxScript = `#!/usr/bin/env bash
