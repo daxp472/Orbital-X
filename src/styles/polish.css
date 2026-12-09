@@ -1339,30 +1339,30 @@ body.theme-light .settings-sidebar,
    Inline diff decorations in the editor (FIX 10b)
    ========================================================================== */
 .inline-diff-add {
-  background: color-mix(in srgb, #30d158 15%, transparent);
-  border-left: 3px solid #30d158;
+  background: rgba(34, 197, 94, 0.16);
+  border-left: 3px solid #22c55e;
 }
 .inline-diff-del {
-  background: color-mix(in srgb, #ff453a 15%, transparent);
-  border-left: 3px solid #ff453a;
+  background: rgba(239, 68, 68, 0.16);
+  border-left: 3px solid #ef4444;
   text-decoration: line-through;
-  opacity: 0.7;
+  opacity: 0.78;
 }
 .inline-diff-add-gutter {
-  border-left: 3px solid #30d158;
-  background: rgba(48, 209, 88, 0.25);
+  border-left: 3px solid #22c55e;
+  background: rgba(34, 197, 94, 0.28);
 }
 .inline-diff-del-gutter {
-  border-left: 3px solid #ff453a;
-  background: rgba(255, 69, 58, 0.28);
+  border-left: 3px solid #ef4444;
+  background: rgba(239, 68, 68, 0.28);
 }
 .inline-diff-del-zone {
-  background: color-mix(in srgb, #ff453a 14%, transparent);
-  border-left: 3px solid #ff453a;
+  background: rgba(239, 68, 68, 0.16);
+  border-left: 3px solid #ef4444;
   font-family: var(--font-mono, 'JetBrains Mono', monospace);
   font-size: 12.5px;
   line-height: 19px;
-  color: color-mix(in srgb, #ff453a 82%, var(--text-primary, #e6edf3));
+  color: rgba(254, 202, 202, 0.88);
   padding-left: 10px;
   overflow: hidden;
   pointer-events: none;
@@ -1374,7 +1374,8 @@ body.theme-light .settings-sidebar,
   white-space: pre;
   height: 19px;
   line-height: 19px;
-  opacity: 0.88;
+  text-decoration: line-through;
+  opacity: 0.84;
 }
 
 /* ==========================================================================
