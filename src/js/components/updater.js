@@ -9,7 +9,7 @@ import { invoke, makeEventChannel } from '../services/tauri.js';
 import { showToast } from '../services/notifications.js';
 import { FocusTrap } from '../utils/focus-trap.js';
 
-export let CURRENT_VERSION = '2.5.5';
+export let CURRENT_VERSION = '2.6.0';
 
 // Dynamically resolve application version from Tauri backend
 export async function resolveCurrentVersion() {
