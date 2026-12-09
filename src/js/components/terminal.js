@@ -1882,6 +1882,7 @@ export async function executeAgentTerminalCommand(command, cwd = null, slot = 1,
     }
     if (res.exit_code !== undefined && res.exit_code !== 0) {
       term.buffer += `\r\n\x1b[31m[Process exited with code ${res.exit_code}]\x1b[0m\r\n`;
+      showTerminalDebugErrorPill(term, res.exit_code);
     }
     term.isRunning = false;
     term.runningCmd = null;
@@ -1894,6 +1895,36 @@ export async function executeAgentTerminalCommand(command, cwd = null, slot = 1,
     renderPanes();
     throw err;
   }
+}
+
+export function showTerminalDebugErrorPill(term, exitCode) {
+  document.getElementById('ox-term-debug-pill')?.remove();
+  const btn = document.createElement('button');
+  btn.id = 'ox-term-debug-pill';
+  btn.type = 'button';
+  btn.className = 'ox-term-debug-pill';
+  btn.innerHTML = `<span>🐞 Debug Error in Chat</span><span style="opacity:0.75;font-size:10px;">(exit ${exitCode})</span>`;
+  btn.addEventListener('click', () => {
+    const plain = String(term?.buffer || '')
+      .replace(/\x1b\[[0-9;]*m/g, '')
+      .split(/\r?\n/)
+      .slice(-30)
+      .join('\n')
+      .trim();
+    const input = document.getElementById('agent-input');
+    const agentPanel = document.getElementById('agent-panel');
+    if (agentPanel && agentPanel.classList.contains('collapsed')) {
+      document.getElementById('btn-toggle-agent')?.click();
+    }
+    if (input) {
+      input.value = `Debug this terminal failure (exit code ${exitCode}):\n\`\`\`text\n${plain}\n\`\`\``;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    }
+    btn.remove();
+  });
+  document.body.appendChild(btn);
+  setTimeout(() => { if (btn.isConnected) btn.remove(); }, 18000);
 }
 
 export function renderAiAgentsPanel() {
