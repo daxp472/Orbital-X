@@ -87,14 +87,23 @@ export function updateLspStatusPill(statuses = cachedStatuses) {
     .flat()
     .filter((d) => d.severity === 'warning').length;
 
+  const displayServerName = (srv) => {
+    if (!srv) return 'LSP';
+    if (srv.serverName === 'typescript-language-server') return 'TS/JS';
+    return srv.serverName;
+  };
+
   if (ready.length > 0) {
-    textEl.textContent = ready.length === 1 ? `LSP: ${ready[0].serverName}` : `LSP: ${ready.length} active`;
+    textEl.textContent = ready.length === 1 ? `LSP: ${displayServerName(ready[0])} Ready` : `LSP: ${ready.length} active`;
     if (dotEl) dotEl.style.backgroundColor = 'var(--accent-green, #30d158)';
   } else if (starting.length > 0) {
-    textEl.textContent = `LSP: starting ${starting[0].serverName}…`;
+    textEl.textContent = `LSP: starting ${displayServerName(starting[0])}…`;
     if (dotEl) dotEl.style.backgroundColor = 'var(--accent-amber, #ff9f0a)';
   } else if (list.length > 0) {
-    textEl.textContent = `LSP: ${list[0].serverName} (${list[0].status})`;
+    const first = list[0];
+    textEl.textContent = first.status === 'unavailable' && first.serverName === 'typescript-language-server'
+      ? 'LSP: Install TS/JS'
+      : `LSP: ${displayServerName(first)} (${first.status})`;
     if (dotEl) {
       dotEl.style.backgroundColor = list.some((s) => s.status === 'unavailable' || s.status === 'error')
         ? 'var(--accent-amber, #ff9f0a)'
@@ -123,6 +132,60 @@ export function updateLspStatusPill(statuses = cachedStatuses) {
 function registerMonacoLspProviders() {
   if (providersRegistered) return;
   providersRegistered = true;
+
+  monaco.editor.registerCommand('orbital.fixWithAi', async (_accessor, payload) => {
+    try {
+      const input = document.getElementById('agent-input');
+      const agentPanel = document.getElementById('agent-panel');
+      if (agentPanel && agentPanel.classList.contains('collapsed')) {
+        document.getElementById('btn-toggle-agent')?.click();
+      }
+      if (input && payload) {
+        input.value = `Fix this diagnostic in \`${payload.path}\` (Line ${payload.line}):\n> ${payload.message}\n\n\`\`\`\n${payload.snippet || ''}\n\`\`\``;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus();
+      }
+    } catch (e) {
+      console.warn('[LSP] Fix with Orbital AI failed:', e);
+    }
+  });
+
+  for (const lang of ['rust', 'typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'python', 'go', 'css', 'html']) {
+    monaco.languages.registerCodeActionProvider(lang, {
+      provideCodeActions(model, range, context) {
+        const markers = (context?.markers && context.markers.length > 0)
+          ? context.markers
+          : monaco.editor.getModelMarkers({ resource: model.uri }).filter(m =>
+              m.startLineNumber <= range.endLineNumber && m.endLineNumber >= range.startLineNumber
+            );
+        if (!markers || markers.length === 0) return { actions: [], dispose: () => {} };
+        const top = markers[0];
+        const path = toWorkspaceRelative(model.uri?.fsPath || model.uri?.path || '');
+        const start = Math.max(1, top.startLineNumber - 3);
+        const end = Math.min(model.getLineCount(), top.endLineNumber + 3);
+        const snippet = model.getValueInRange({
+          startLineNumber: start,
+          startColumn: 1,
+          endLineNumber: end,
+          endColumn: model.getLineMaxColumn(end),
+        });
+        return {
+          actions: [{
+            title: `✨ Fix with Orbital AI: ${String(top.message || '').slice(0, 64)}`,
+            kind: 'quickfix',
+            diagnostics: markers,
+            isPreferred: true,
+            command: {
+              id: 'orbital.fixWithAi',
+              title: 'Fix with Orbital AI',
+              arguments: [{ path, line: top.startLineNumber, message: top.message, snippet }],
+            },
+          }],
+          dispose: () => {},
+        };
+      },
+    });
+  }
 
   const languages = ['rust', 'typescript', 'javascript', 'python', 'go'];
 
