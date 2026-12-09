@@ -1063,6 +1063,7 @@ function initGlobalShortcuts() {
     'app.save': () => saveActiveFile(),
     'app.openFolder': () => handleOpenFolder(),
     'app.closeTab': () => import('./editor/monaco.js').then(m => m.closeActiveTab()),
+    'app.problems': () => import('./components/lsp.js').then(m => m.toggleLspPopover()),
     'app.splitEditor': () => import('./editor/monaco.js').then(m => m.toggleSplitEditor()),
     'app.commandPalette': () => import('./components/command-palette.js').then(m => m.openPalette()),
     'app.toggleTerminal': () => {
