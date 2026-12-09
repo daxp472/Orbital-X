@@ -170,7 +170,7 @@ impl LspManager {
 
     pub async fn sync_document_open(&self, raw_path: &str, content: &str) -> Result<(), String> {
         let abs = self.resolve_path(raw_path);
-        let Some(lang) = LspLanguage::from_path(&abs) else {
+        let Some(_lang) = LspLanguage::from_path(&abs) else {
             return Ok(());
         };
         let client = self.ensure_client_for_path(&abs).await?;
@@ -209,7 +209,7 @@ impl LspManager {
                     serde_json::json!({
                         "textDocument": {
                             "uri": uri,
-                            "languageId": lang.language_id(),
+                            "languageId": LspLanguage::language_id_for_path(&abs),
                             "version": 1,
                             "text": content
                         }

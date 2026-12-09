@@ -75,10 +75,43 @@ impl LspClient {
         app_handle: Arc<RwLock<Option<AppHandle>>>,
     ) -> Result<Arc<Self>, String> {
         let (raw_cmd, args) = language.server_command();
-        let resolved_cmd = resolve_command_for_platform(raw_cmd);
+        let mut resolved_cmd = resolve_command_for_platform(raw_cmd);
+        let mut extra_args: Vec<&str> = args.to_vec();
+
+        // For Node/React TS/JS, also check workspace-local node_modules/.bin and npx.cmd fallback
+        if matches!(language.server_family(), LspLanguage::TypeScript | LspLanguage::JavaScript) {
+            let bin_name = if cfg!(windows) {
+                "typescript-language-server.cmd"
+            } else {
+                "typescript-language-server"
+            };
+            let local_bin = workspace_root
+                .as_ref()
+                .map(|r| r.join("node_modules").join(".bin").join(bin_name));
+            if let Some(ref lb) = local_bin {
+                if lb.is_file() {
+                    resolved_cmd = lb.to_string_lossy().to_string();
+                }
+            }
+            // If still bare name (not found on PATH or local node_modules), try npx fallback
+            if resolved_cmd == raw_cmd {
+                let npx_resolved = resolve_command_for_platform("npx");
+                let npx_exists = std::path::Path::new(&npx_resolved).is_file()
+                    || std::env::var("PATH")
+                        .ok()
+                        .map(|p| std::env::split_paths(&p).any(|d| d.join(&npx_resolved).is_file()))
+                        .unwrap_or(false);
+                if npx_exists {
+                    resolved_cmd = npx_resolved;
+                    extra_args = vec!["--no-install", "typescript-language-server", "--stdio"];
+                } else {
+                    return Err("typescript-language-server not found. Install: npm i -g typescript-language-server typescript".to_string());
+                }
+            }
+        }
 
         let mut cmd = tokio::process::Command::new(&resolved_cmd);
-        cmd.args(args)
+        cmd.args(&extra_args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());

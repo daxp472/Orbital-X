@@ -43,6 +43,20 @@ impl LspLanguage {
         }
     }
 
+    pub fn language_id_for_path(path: &Path) -> &'static str {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        match ext.as_str() {
+            "rs" => "rust",
+            "tsx" => "typescriptreact",
+            "ts" | "mts" | "cts" => "typescript",
+            "jsx" => "javascriptreact",
+            "js" | "mjs" | "cjs" => "javascript",
+            "py" | "pyi" => "python",
+            "go" => "go",
+            _ => "plaintext",
+        }
+    }
+
     pub fn server_name(self) -> &'static str {
         match self.server_family() {
             Self::Rust => "rust-analyzer",
@@ -67,7 +81,7 @@ pub fn detect_workspace_markers(root: &Path) -> HashSet<LspLanguage> {
     if root.join("Cargo.toml").exists() {
         detected.insert(LspLanguage::Rust);
     }
-    if root.join("package.json").exists() || root.join("tsconfig.json").exists() {
+    if root.join("package.json").exists() || root.join("tsconfig.json").exists() || root.join("jsconfig.json").exists() {
         detected.insert(LspLanguage::TypeScript);
     }
     if root.join("pyproject.toml").exists() || root.join("requirements.txt").exists() {
