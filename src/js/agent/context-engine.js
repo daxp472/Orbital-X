@@ -499,6 +499,26 @@ export async function resolveFileMentions(promptText) {
     }
   }
 
+  // @web live documentation search
+  if (/@web\b/i.test(enriched)) {
+    try {
+      const searchQuery = promptText.replace(/@[a-zA-Z0-9_.:/-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+      if (searchQuery) {
+        const webRes = await invoke('execute_tool', {
+          name: 'web_search',
+          arguments: { query: searchQuery },
+          mode: state.agentMode || 'dev',
+        }).catch(() => null);
+        if (webRes) {
+          const snippet = typeof webRes === 'string' ? webRes : JSON.stringify(webRes).slice(0, 2200);
+          enriched += `\n\n--- @web Search Context ---\nQuery: ${searchQuery}\n${snippet}\n---------------------------\n`;
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to resolve @web context:', e);
+    }
+  }
+
   // @mcp:<server>/<uri> resource mentions
   const mcpMatches = [...promptText.matchAll(/@mcp:([a-zA-Z0-9_-]+)\/([^\s@"'`]+)/g)];
   if (mcpMatches.length > 0) {

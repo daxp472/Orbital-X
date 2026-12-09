@@ -681,6 +681,7 @@ export const SLASH_COMMANDS = [
   { cmd: '/brainstorm', desc: 'Toggle brainstorm mode (plan-only, no file writes)', tier: 1, section: 'MODEL & REASONING' },
 
   // SKILLS & TOOLS
+  { cmd: '/init', desc: 'Inspect workspace & generate .orbital/rules.md', tier: 1, section: 'SKILLS & TOOLS', instant: true },
   { cmd: '/skill', desc: 'Browse and attach an installed skill to your prompt', tier: 1, section: 'SKILLS & TOOLS' },
   { cmd: '/mcp', desc: 'Open MCP Server Manager (tools, resources & secrets)', tier: 1, section: 'SKILLS & TOOLS', instant: true },
   { cmd: '/install-skill', desc: 'Install a SKILL.md from GitHub URL or owner/repo', tier: 1, section: 'SKILLS & TOOLS' },
@@ -736,6 +737,7 @@ export function expandSlashCommand(raw) {
     case '/thinking': return { text: '', handler: 'thinking' };
     case '/brainstorm': return { text: '', handler: 'brainstorm' };
     case '/skill': return { text: arg || '', handler: 'skill' };
+    case '/init': return { text: '', handler: 'init' };
     case '/mcp': return { text: '', handler: 'mcp' };
     case '/tokens': return { text: '', handler: 'tokens' };
 
@@ -1001,6 +1003,77 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
     }
     case 'instructions': {
       document.getElementById('rail-skills')?.click();
+      return;
+    }
+    case 'init': {
+      showToast('Inspecting workspace to generate .orbital/rules.md…', 'info', 2200);
+      try {
+        const wsMeta = await invoke('get_workspace_meta').catch(() => ({}));
+        const tree = await invoke('get_file_tree', { max_depth: 2 }).catch(() => null);
+        const readOpt = async (p) => {
+          try { const r = await invoke('read_file', { path: p }); return r?.content || ''; } catch (_) { return ''; }
+        };
+        const pkgRaw = await readOpt('package.json');
+        const cargoRaw = await readOpt('src-tauri/Cargo.toml') || await readOpt('Cargo.toml');
+        const pyRaw = await readOpt('pyproject.toml');
+        let existingRules = await readOpt('.orbital/rules.md');
+
+        const stacks = [];
+        const cmds = [];
+        if (pkgRaw) {
+          try {
+            const pkg = JSON.parse(pkgRaw);
+            const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+            if (deps.react) stacks.push('React');
+            if (deps.vite) stacks.push('Vite');
+            if (deps['@tauri-apps/api']) stacks.push('Tauri');
+            if (deps.express || deps.fastify) stacks.push('Node.js Backend');
+            if (pkg.scripts?.build) cmds.push(`- Build: \`npm run build\``);
+            if (pkg.scripts?.test) cmds.push(`- Test: \`npm test\``);
+            if (pkg.scripts?.dev) cmds.push(`- Dev: \`npm run dev\``);
+          } catch (_) { stacks.push('Node.js'); }
+        }
+        if (cargoRaw) {
+          stacks.push('Rust / Cargo');
+          cmds.push('- Rust Check: `cargo check`', '- Rust Test: `cargo test`');
+        }
+        if (pyRaw) {
+          stacks.push('Python');
+          cmds.push('- Python Test: `pytest`');
+        }
+
+        const topEntries = Array.isArray(tree?.children)
+          ? tree.children.slice(0, 15).map(c => `- \`${c.name}${c.is_directory ? '/' : ''}\``).join('\n')
+          : '- (workspace root)';
+
+        const rulesContent = [
+          `# Orbital X Project Rules — ${wsMeta?.name || 'Workspace'}`,
+          '',
+          `## Stack`,
+          stacks.length ? stacks.map(s => `- ${s}`).join('\n') : '- General Workspace',
+          '',
+          `## Top-Level Structure`,
+          topEntries,
+          '',
+          `## Build & Verification Commands`,
+          cmds.length ? cmds.join('\n') : '- Run project build and tests before finishing tasks.',
+          '',
+          `## Coding Conventions`,
+          '- Prefer targeted `patch_file` edits over full-file rewrites on existing files.',
+          '- Never leave placeholder elision comments (`// ... existing code ...`).',
+          '- Run diagnostics/tests after modifying source files.',
+          '',
+        ].join('\n');
+
+        await invoke('vfs_write_file', { path: '.orbital/rules.md', content: rulesContent });
+        const { showVfsFileReview } = await import('../editor/monaco.js');
+        showVfsFileReview('.orbital/rules.md', existingRules, rulesContent, {
+          status: existingRules ? 'Modified' : 'Created',
+        });
+        appendTimelineCard('assistant', `Generated \`.orbital/rules.md\` in VFS shadow workspace. Review and click **Accept** to save to disk.`, Date.now());
+      } catch (err) {
+        showToast(`/init failed: ${err}`, 'error', 3000);
+      }
       return;
     }
     case 'plugins': {
@@ -1380,6 +1453,7 @@ export async function handleComposerInput(inputEl) {
       { type: 'git', label: 'git', desc: 'Active git working tree diff & branch status' },
       { type: 'terminal', label: 'terminal', desc: 'Recent terminal output & command history' },
       { type: 'codebase', label: 'codebase', desc: 'Workspace index & symbol architecture graph' },
+      { type: 'web', label: 'web', desc: 'Live web documentation search & page fetch' },
       { type: 'problems', label: 'problems', desc: 'Active workspace compiler & lint diagnostics' }
     ].filter(s => s.label.includes(q));
 
