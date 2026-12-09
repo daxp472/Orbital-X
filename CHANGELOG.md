@@ -6,6 +6,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [v2.6.0] — 2026-12-09
+
+### Added & Upgraded
+- **Sub-250ms Tab Autocomplete (FIM) Engine:** High-speed Monaco inline completions (`140ms` debounce, `AbortController` cancellation, `model.getVersionId()` snapshot locking, LSP diagnostic hints, and clickable `Tab AI: Ready / Off` status bar toggle).
+- **Red/Green Line-by-Line Inline Diffs & VFS 2PC Review:** Merged inline diff view inside Monaco displaying deleted lines in red non-editable `ViewZones` above green added lines, with `Alt+Y` (Accept) / `Alt+N` (Reject), per-file `vfs_commit_file` / `revert_file_to_baseline` (including new-file deletion & tab closing), and placeholder/elision guards in `write_file` / `patch_file`.
+- **Claude-Code-Style Two-Tier `/` Slash Command Palette:** Spacious two-line `.composer-slash-menu` with semantic SVG icons, inline `/effort` 5-step bar, `/thinking`, `/brainstorm`, `/ultracode` switches, `/doctor`, `/init` (`.orbital/rules.md` generator), direct `/<skill>` shorthands, and inline `/` triggers preserving typed prompt text.
+- **Inline `Ctrl+K` Quick Edit, "Fix with Orbital AI" & `@codebase`/`@web` Pills:** Floating `Ctrl+K` prompt bar in Monaco, one-click quick-fix actions on Monaco diagnostic squiggles, floating `Debug Error in Chat` pill on non-zero terminal exits, and `@codebase` / `@web` context pills.
+- **Node.js & React LSP Auto-Activation:** Automatic `typescript-language-server` resolution (local `node_modules/.bin`, `PATH`, and `npx --no-install` fallback) with `typescriptreact` / `javascriptreact` language IDs and single-click skill tab closing.
+- **Durable `C:\OrbitalX\` Persistence & Security Hardening:** Atomic persistence for sessions (`C:\OrbitalX\sessions\`), global agent flags (`C:\OrbitalX\config.json`), and crash logs (`C:\OrbitalX\crash-logs\`); OS Keychain provider API key storage via `keyring`; FNV-1a Error-Hash Agent Loop Circuit Breaker; and recursive `$(...)` / backtick inspection inside `env VAR="$(...)"` in `CommandClassifier`.
+
+---
+
 ## [v2.4.1] — 2026-11-15
 
 ### Added & Upgraded
