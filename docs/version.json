@@ -1,13 +1,13 @@
 {
-  "version": "2.5.2",
-  "tag": "v2.5.2",
-  "release_date": "2026-12-05",
-  "download_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/Orbital.X_2.5.2_x64-setup.exe",
-  "portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/Orbital-X-Portable.zip",
-  "standalone_exe_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/orbital-x.exe",
-  "macos_dmg_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/Orbital.X_2.5.2_aarch64.dmg",
-  "macos_tar_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/Orbital.X_aarch64.app.tar.gz",
-  "linux_appimage_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/Orbital.X_2.5.2_amd64.AppImage",
-  "linux_deb_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.5.2/Orbital.X_2.5.2_amd64.deb",
-  "changelog": "v2.5.2: Orbital Cobalt UI & modular CSS architecture, restored Orbital X & AI logos, clean titlebar & welcome layout, verified 4-theme Monaco sync, Native Rust LSP Client, and Sandboxed MCP Host."
+  "version": "2.6.0",
+  "tag": "v2.6.0",
+  "release_date": "2026-12-09",
+  "download_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.6.0/Orbital.X_2.6.0_x64-setup.exe",
+  "portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.6.0/Orbital-X-Portable.zip",
+  "standalone_exe_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.6.0/orbital-x.exe",
+  "macos_dmg_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.6.0/Orbital.X_2.6.0_aarch64.dmg",
+  "macos_tar_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.6.0/Orbital.X_aarch64.app.tar.gz",
+  "linux_appimage_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.6.0/Orbital.X_2.6.0_amd64.AppImage",
+  "linux_deb_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.6.0/Orbital.X_2.6.0_amd64.deb",
+  "changelog": "v2.6.0: Sub-250ms Tab FIM Autocomplete, Red/Green Inline Diffs (Alt+Y/Alt+N) & VFS 2PC Review, Ctrl+K Inline Quick Edit, Claude-Code-Style Two-Tier Slash Palette, Node/React TS/JS LSP Auto-Activation, Durable C:\\OrbitalX Persistence, OS Keychain (keyring), and Circuit Breaker & Policy Hardening."
 }
