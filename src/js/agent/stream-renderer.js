@@ -768,13 +768,145 @@ export function renderFullTimeline(messages = []) {
     return;
   }
 
+  // Index tool results by tool_call_id so legacy sessions without timelineEvents still rehydrate nicely
+  const legacyToolOutputs = new Map();
+  const midsWithRichEvents = new Set();
+  for (const m of messages) {
+    if (m.role === 'tool' && m.tool_call_id) {
+      legacyToolOutputs.set(m.tool_call_id, typeof m.content === 'string' ? m.content : JSON.stringify(m.content || ''));
+    }
+    if (m.role === 'assistant' && m.mid && (Array.isArray(m.timelineEvents) || m.taskPlan || Array.isArray(m.fileChanges))) {
+      midsWithRichEvents.add(m.mid);
+    }
+  }
+
   messages.forEach(msg => {
     if (msg.role === 'user') {
       appendTimelineCard('user', msg.content, msg.timestamp, { messageId: msg.mid, images: msg.images });
-    } else if (msg.role === 'assistant' && msg.content) {
-      appendTimelineCard('assistant', msg.content, msg.timestamp, { messageId: msg.mid, calibration: msg.calibration });
+      return;
+    }
+    if (msg.role !== 'assistant') return;
+
+    const hasRich = Boolean((msg.timelineEvents && msg.timelineEvents.length) || msg.taskPlan || (msg.fileChanges && msg.fileChanges.length));
+    // Intermediate tool-only turn whose mid also appears on the final consolidated assistant message
+    if (!msg.content && !hasRich && msg.mid && midsWithRichEvents.has(msg.mid)) {
+      return;
+    }
+
+    const legacyEvents = (!msg.timelineEvents && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0)
+      ? msg.tool_calls.map(tc => ({
+          type: 'tool',
+          id: tc.id || '',
+          name: tc.name || 'tool',
+          target: tc.arguments?.path || tc.arguments?.command || tc.arguments?.name || '',
+          argsSummary: JSON.stringify(tc.arguments || {}).slice(0, 600),
+          status: 'success',
+          durationMs: null,
+          outputSummary: (legacyToolOutputs.get(tc.id) || '').slice(0, 2048),
+        }))
+      : [];
+
+    const events = Array.isArray(msg.timelineEvents) ? msg.timelineEvents : legacyEvents;
+    if (!msg.content && events.length === 0 && !msg.taskPlan && (!msg.fileChanges || msg.fileChanges.length === 0)) {
+      return;
+    }
+
+    appendTimelineCard('assistant', msg.content || '', msg.timestamp, { messageId: msg.mid, calibration: msg.calibration });
+    const card = timeline.lastElementChild;
+    if (card) {
+      renderRehydratedTurnArtifacts(card, {
+        events,
+        taskPlan: msg.taskPlan,
+        fileChanges: msg.fileChanges,
+      });
     }
   });
+}
+
+function renderRehydratedTurnArtifacts(card, { events = [], taskPlan = null, fileChanges = [] } = {}) {
+  if (!card) return;
+  const anchor = card.querySelector('.timeline-body') || card.querySelector('.message-body') || card.querySelector('.msg-action-bar');
+
+  if (taskPlan && Array.isArray(taskPlan.tasks) && taskPlan.tasks.length > 0) {
+    upsertTaskPlanCard({
+      title: taskPlan.title,
+      tasks: taskPlan.tasks,
+      turnCard: card,
+    });
+  }
+
+  if (Array.isArray(events) && events.length > 0) {
+    const container = document.createElement('div');
+    container.className = 'ox-rehydrated-events';
+    for (const ev of events) {
+      if (ev.type === 'error') {
+        const errCard = document.createElement('div');
+        errCard.className = 'ox-rehydrated-error-card';
+        errCard.innerHTML = `<div class="ox-err-title">⚠ ${escapeHtml(ev.title || 'Execution Alert')}</div><div class="ox-err-msg">${escapeHtml(ev.message || '')}</div>`;
+        container.appendChild(errCard);
+        continue;
+      }
+
+      const pill = document.createElement('div');
+      pill.className = `ox-rehydrated-tool-pill is-${escapeHtml(ev.status || 'success')}`;
+      const statusIcon = ev.status === 'error' ? '✗' : (ev.status === 'blocked' ? '⊘' : '✓');
+      const durText = ev.durationMs ? `${ev.durationMs}ms` : '';
+      const targetHtml = ev.target ? `<span class="ox-tool-pill-target">${escapeHtml(ev.target)}</span>` : '';
+      const exitHtml = (ev.exitCode !== null && ev.exitCode !== undefined) ? `<span class="ox-tool-pill-meta">exit ${escapeHtml(String(ev.exitCode))}</span>` : '';
+      const durHtml = durText ? `<span class="ox-tool-pill-meta">${escapeHtml(durText)}</span>` : '';
+      pill.innerHTML = `
+        <button type="button" class="ox-tool-pill-hdr" aria-expanded="false">
+          <span class="ox-tool-pill-status">${statusIcon}</span>
+          <span class="ox-tool-pill-name">${escapeHtml(ev.name || 'tool')}</span>
+          ${targetHtml}
+          <span class="ox-tool-pill-right">${exitHtml}${durHtml}<span class="ox-tool-pill-chev">▸</span></span>
+        </button>
+        <div class="ox-tool-pill-body" style="display:none;">
+          ${ev.argsSummary ? `<div class="ox-tool-pill-sec"><strong>Arguments</strong><pre>${escapeHtml(ev.argsSummary)}</pre></div>` : ''}
+          ${ev.outputSummary ? `<div class="ox-tool-pill-sec"><strong>Output</strong><pre>${escapeHtml(ev.outputSummary)}</pre></div>` : ''}
+        </div>`;
+
+      const hdrBtn = pill.querySelector('.ox-tool-pill-hdr');
+      const bodyEl = pill.querySelector('.ox-tool-pill-body');
+      const chevEl = pill.querySelector('.ox-tool-pill-chev');
+      hdrBtn?.addEventListener('click', () => {
+        const open = bodyEl && bodyEl.style.display !== 'none';
+        if (bodyEl) bodyEl.style.display = open ? 'none' : 'flex';
+        hdrBtn.setAttribute('aria-expanded', String(!open));
+        if (chevEl) chevEl.textContent = open ? '▸' : '▾';
+      });
+      container.appendChild(pill);
+    }
+    card.insertBefore(container, anchor || null);
+  }
+
+  if (Array.isArray(fileChanges) && fileChanges.length > 0) {
+    const fcBox = document.createElement('div');
+    fcBox.className = 'ox-rehydrated-files-card';
+    const rowsHtml = fileChanges.map((fc) => {
+      const st = fc.reviewStatus || 'Pending';
+      const stClass = st === 'Accepted' ? 'is-accepted' : (st === 'Rejected' ? 'is-rejected' : 'is-pending');
+      return `<div class="ox-rehydrated-file-row" data-file-path="${escapeHtml(fc.path)}">
+        <span class="ox-rf-name" title="${escapeHtml(fc.path)}">📄 ${escapeHtml(String(fc.path || '').split(/[/\\]/).pop() || fc.path)}</span>
+        <span class="ox-rf-counts"><span class="is-add">+${fc.additions ?? 0}</span> <span class="is-del">-${fc.deletions ?? 0}</span></span>
+        <span class="ox-rf-badge ${stClass}">${escapeHtml(st)}</span>
+      </div>`;
+    }).join('');
+    fcBox.innerHTML = `<div class="ox-rf-hdr">Modified Files (${fileChanges.length})</div><div class="ox-rf-list">${rowsHtml}</div>`;
+    fcBox.querySelectorAll('.ox-rehydrated-file-row').forEach((row) => {
+      row.addEventListener('click', async () => {
+        const fp = row.dataset.filePath;
+        if (!fp) return;
+        try {
+          const { openFileInTab } = await import('../editor/monaco.js');
+          const fd = await invoke('read_file', { path: fp });
+          openFileInTab(fd);
+        } catch (_) {}
+      });
+    });
+    const footerAnchor = card.querySelector('.msg-action-bar');
+    card.insertBefore(fcBox, footerAnchor || null);
+  }
 }
 
 // ============================================================================
@@ -1130,6 +1262,7 @@ export function renderTurnFileReviewDeck(card, modifiedFilesMap) {
       await acceptVfsFile(filePath, { newContent: info?.newContent });
       const actionsEl = row.querySelector('.row-actions');
       if (actionsEl) actionsEl.innerHTML = '<span style="color: #22c55e; font-size: 10px; font-weight: 600;">✓ Accepted</span>';
+      window.dispatchEvent(new CustomEvent('orbital:vfs-review-status', { detail: { path: filePath, reviewStatus: 'Accepted' } }));
       if (!deck.querySelector('.btn-deck-accept, .btn-deck-reject')) {
         const hdrActions = deck.querySelector('.btn-deck-accept-all')?.parentElement;
         if (hdrActions) hdrActions.innerHTML = '<span style="color: #22c55e; font-size: 10px; font-weight: 600;">✓ All Resolved</span>';
@@ -1144,6 +1277,7 @@ export function renderTurnFileReviewDeck(card, modifiedFilesMap) {
       });
       const actionsEl = row.querySelector('.row-actions');
       if (actionsEl) actionsEl.innerHTML = '<span style="color: #ef4444; font-size: 10px; font-weight: 600;">✕ Reverted</span>';
+      window.dispatchEvent(new CustomEvent('orbital:vfs-review-status', { detail: { path: filePath, reviewStatus: 'Rejected' } }));
       if (!deck.querySelector('.btn-deck-accept, .btn-deck-reject')) {
         const hdrActions = deck.querySelector('.btn-deck-accept-all')?.parentElement;
         if (hdrActions) hdrActions.innerHTML = '<span style="color: #94a3b8; font-size: 10px; font-weight: 600;">✓ All Resolved</span>';
@@ -1159,6 +1293,7 @@ export function renderTurnFileReviewDeck(card, modifiedFilesMap) {
     deck.querySelectorAll('.row-actions').forEach(el => {
       el.innerHTML = '<span style="color: #22c55e; font-size: 10px; font-weight: 600;">✓ Accepted</span>';
     });
+    window.dispatchEvent(new CustomEvent('orbital:vfs-review-status', { detail: { path: null, reviewStatus: 'Accepted' } }));
   });
 
   deck.querySelector('.btn-deck-reject-all')?.addEventListener('click', async () => {
@@ -1167,6 +1302,7 @@ export function renderTurnFileReviewDeck(card, modifiedFilesMap) {
     deck.querySelectorAll('.row-actions').forEach(el => {
       el.innerHTML = '<span style="color: #ef4444; font-size: 10px; font-weight: 600;">✕ Reverted</span>';
     });
+    window.dispatchEvent(new CustomEvent('orbital:vfs-review-status', { detail: { path: null, reviewStatus: 'Rejected' } }));
   });
 
   card.appendChild(deck);
@@ -1530,5 +1666,93 @@ export function appendTimelineCard(role, text, timestamp = Date.now(), opts = {}
   timeline.appendChild(card);
   card.scrollIntoView({ behavior: 'smooth' });
   return messageId;
+}
+
+/**
+ * Upsert a single pinned live Task Plan Card inside the active assistant turn.
+ * Updates in place across repeated `update_task_plan` calls without duplicating cards.
+ */
+export function upsertTaskPlanCard({ title, tasks = [], turnCard = null } = {}) {
+  const host = turnCard || document.getElementById('agent-timeline');
+  if (!host || !Array.isArray(tasks) || tasks.length === 0) return null;
+
+  const esc = (s) => String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+  const planId = 'active-task-plan';
+  let card = host.querySelector(`[data-plan-card-id="${planId}"]`);
+  const wasCollapsed = card?.dataset.collapsed === 'true';
+
+  if (!card) {
+    card = document.createElement('div');
+    card.className = 'ox-task-plan-card';
+    card.dataset.planCardId = planId;
+    const bodyTarget = host.querySelector('.message-body') || host.querySelector('.msg-action-bar');
+    if (host.classList?.contains('timeline-message') && bodyTarget) {
+      host.insertBefore(card, bodyTarget);
+    } else {
+      host.appendChild(card);
+    }
+  }
+
+  const completed = tasks.filter(t => t.status === 'completed').length;
+  const total = tasks.length;
+  const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+  const iconFor = (status) => {
+    if (status === 'completed') {
+      return '<span class="ox-plan-icon is-completed" aria-label="completed"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>';
+    }
+    if (status === 'in_progress') {
+      return '<span class="ox-plan-icon is-in-progress" aria-label="in progress"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="9" stroke-opacity="0.25"/><path d="M12 3a9 9 0 0 1 9 9" stroke-linecap="round"/></svg></span>';
+    }
+    if (status === 'blocked') {
+      return '<span class="ox-plan-icon is-blocked" aria-label="blocked"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>';
+    }
+    return '<span class="ox-plan-icon is-pending" aria-label="pending"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/></svg></span>';
+  };
+
+  const rowsHtml = tasks.map((t) => {
+    const status = esc(t.status || 'pending');
+    const detailHtml = t.detail ? `<span class="ox-plan-row-detail">${esc(t.detail)}</span>` : '';
+    return `<div class="ox-plan-row is-${status}">
+      ${iconFor(t.status)}
+      <div class="ox-plan-row-text">
+        <span class="ox-plan-row-label">${esc(t.label)}</span>
+        ${detailHtml}
+      </div>
+    </div>`;
+  }).join('');
+
+  card.dataset.collapsed = wasCollapsed ? 'true' : 'false';
+  card.innerHTML = `
+    <div class="ox-plan-hdr">
+      <div class="ox-plan-title-wrap">
+        <span class="ox-plan-title">${esc(title || 'Execution Plan')}</span>
+        <span class="ox-plan-counter">${completed} / ${total} completed</span>
+      </div>
+      <button type="button" class="ox-plan-toggle" aria-expanded="${!wasCollapsed}" title="Toggle checklist">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="${wasCollapsed ? '9 18 15 12 9 6' : '6 9 12 15 18 9'}"/></svg>
+      </button>
+    </div>
+    <div class="ox-plan-progress-track"><div class="ox-plan-progress-fill" style="width:${pct}%"></div></div>
+    <div class="ox-plan-rows" style="display:${wasCollapsed ? 'none' : 'flex'}">${rowsHtml}</div>
+  `;
+
+  const toggleBtn = card.querySelector('.ox-plan-toggle');
+  const rowsEl = card.querySelector('.ox-plan-rows');
+  toggleBtn?.addEventListener('click', () => {
+    const nextCollapsed = card.dataset.collapsed !== 'true';
+    card.dataset.collapsed = nextCollapsed ? 'true' : 'false';
+    if (rowsEl) rowsEl.style.display = nextCollapsed ? 'none' : 'flex';
+    toggleBtn.setAttribute('aria-expanded', String(!nextCollapsed));
+    const poly = toggleBtn.querySelector('polyline');
+    if (poly) poly.setAttribute('points', nextCollapsed ? '9 18 15 12 9 6' : '6 9 12 15 18 9');
+  });
+
+  return card;
 }
 
