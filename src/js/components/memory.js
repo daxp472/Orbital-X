@@ -142,6 +142,29 @@ export function initMemory() {
     showToast('✓ Memory & Knowledge Directory synced', 'success', 2000);
   });
 
+  // Modal Clear All Memory button (with confirmation dialog)
+  document.getElementById('btn-modal-clear-all-memory')?.addEventListener('click', async () => {
+    if (!state.workspace?.rootPath) {
+      showToast('Open a workspace folder first.', 'warning', 2200);
+      return;
+    }
+    const confirmed = await showConfirmDialog(
+      'Clear All Project Memory?',
+      'This will permanently delete all stored project memories, architecture decisions, and rules from disk. This action cannot be undone.'
+    );
+    if (!confirmed) return;
+    try {
+      const removedCount = await invoke('clear_all_project_memory');
+      selectedMemoryIds.clear();
+      await refreshMemories();
+      renderSidebarMemories();
+      renderModalCoreMemories();
+      showToast(`✓ Cleared ${removedCount ?? 0} project memory entries`, 'success', 2600);
+    } catch (err) {
+      showToast(`Failed to clear memory: ${err}`, 'error', 3200);
+    }
+  });
+
   // Drawer Form controls (replaces prompt() with Apple HIG in-place drawer)
   document.getElementById('btn-close-mem-drawer')?.addEventListener('click', closeMemoryDrawer);
   document.getElementById('btn-cancel-mem-drawer')?.addEventListener('click', closeMemoryDrawer);
