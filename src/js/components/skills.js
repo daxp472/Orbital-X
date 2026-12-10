@@ -686,19 +686,14 @@ export async function resolveActiveSkillDirectives(promptText = '', activeFilePa
     const idLower = String(skill.id || '').toLowerCase();
     const nameLower = String(skill.name || '').toLowerCase();
     const isExplicit = explicitSet.has(idLower) || explicitSet.has(nameLower);
-
-    const triggers = Array.isArray(skill.triggers) ? skill.triggers : [];
-    const triggerHit = triggers.some(t => t && lowerPrompt.includes(String(t).toLowerCase()));
-
-    const globs = Array.isArray(skill.globs) ? skill.globs : [];
-    const globHit = activeFilePath ? globs.some(g => globMatchesPath(g, activeFilePath)) : false;
-
-    if (isExplicit || triggerHit || globHit) {
+    // Stage 1 Progressive Disclosure: only inject full SKILL.md when explicitly pinned via /skill or @skill:<id>.
+    // Non-explicit skills are surfaced via the 1-line [AVAILABLE SKILLS] index and loaded on demand via read_skill().
+    if (isExplicit) {
       const priority = Number(skill.priority) || 50;
       scored.push({
         skill,
-        isExplicit,
-        score: (isExplicit ? 1000 : 0) + (triggerHit ? 200 : 0) + (globHit ? 100 : 0) + priority,
+        isExplicit: true,
+        score: 1000 + priority,
       });
     }
   }
@@ -752,15 +747,10 @@ export function getSkillsDigest() {
   if (enabled.length === 0) return '';
 
   const lines = enabled.map(s => {
-    const scopeTag = s.scope === 'workspace' ? '[workspace]' : '[global]';
-    const trig = s.whenToUse ? ` — trigger: ${s.whenToUse}` : '';
-    const desc = String(s.description || '').slice(0, 120);
-    return `• ${scopeTag} ${s.name} (${s.id})${trig}: ${desc}`;
+    const desc = String(s.description || s.whenToUse || 'Modular skill guidelines').replace(/\s+/g, ' ').slice(0, 95);
+    return `- ${s.id}: ${desc}`;
   });
 
-  return `\n\n## MODULAR SKILLS & AGENT RULES INDEX:
-${lines.join('\n')}
-DEEP MODULAR EXECUTION DIRECTIVE:
-When the user's task matches any skill domain above, YOU MUST CALL \`read_skill(name="<skill-name>")\` first to fetch its exact instructions, tool constraints, and output format before making mutations.`;
+  return `\n\n[AVAILABLE SKILLS — Call \`read_skill\` when a task matches a skill's domain]\n${lines.join('\n')}`;
 }
 

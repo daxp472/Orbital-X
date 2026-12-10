@@ -216,6 +216,7 @@ pub fn run() {
             commands::agent::save_memory_entry,
             commands::agent::list_memories,
             commands::agent::delete_memory,
+            commands::agent::clear_all_project_memory,
             commands::agent::set_memory_importance,
             commands::agent::get_information_directory,
             commands::workspace::list_checkpoints,

@@ -770,6 +770,40 @@ pub fn get_available_tool_schemas() -> serde_json::Value {
         {
             "type": "function",
             "function": {
+                "name": "update_task_plan",
+                "description": "Create or update the live multi-step execution checklist displayed in chat for tasks spanning 3+ files or distinct engineering layers. Call on your first step with all tasks, keep one task 'in_progress' at a time, and update statuses to 'completed' as each milestone finishes.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "title": {
+                            "type": "string",
+                            "description": "Short plan title (e.g. 'Full-Stack Auth Module Implementation')"
+                        },
+                        "tasks": {
+                            "type": "array",
+                            "description": "Ordered list of checklist tasks",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string" },
+                                    "label": { "type": "string" },
+                                    "status": {
+                                        "type": "string",
+                                        "enum": ["pending", "in_progress", "completed", "blocked"]
+                                    },
+                                    "detail": { "type": "string" }
+                                },
+                                "required": ["id", "label", "status"]
+                            }
+                        }
+                    },
+                    "required": ["title", "tasks"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "delete_directory",
                 "description": "Safely delete a directory and its contents within the workspace. Strictly prohibits deleting the workspace root or parent directories. Requires explicit user approval.",
                 "parameters": {
@@ -874,16 +908,44 @@ pub fn get_available_tool_schemas() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "read_skill",
-                "description": "Read the full [ACTIVE SKILL DIRECTIVE] execution protocol, constraints, allowed_tools, and verification rules of an installed skill by name or id (from list_skills). You MUST follow every step and guardrail returned.",
+                "description": "Load the full instructions and workflow rules of an installed skill pack by its id or name.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "name": {
                             "type": "string",
-                            "description": "Skill name or id from list_skills"
+                            "description": "The skill id or display name from the [AVAILABLE SKILLS] catalog"
                         }
                     },
                     "required": ["name"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_enabled_mcps",
+                "description": "List all enabled and connected MCP servers with their transport, status, and tool counts.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {}
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "inspect_mcp_server",
+                "description": "Load the full tool list, input schemas, descriptions, resources, and prompts for an enabled MCP server on demand.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "server_name": {
+                            "type": "string",
+                            "description": "The MCP server name from [ENABLED MCP SERVERS] or list_enabled_mcps"
+                        }
+                    },
+                    "required": ["server_name"]
                 }
             }
         }

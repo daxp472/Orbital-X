@@ -32,6 +32,7 @@ import {
   estimateTokens,
   getEffectiveNumCtx,
   buildContextWindow,
+  compressStaleToolOutputs,
   compactToolResult,
   toolResultForContext,
   resolveFileMentions,
@@ -65,6 +66,7 @@ import {
   appendDebugCard,
   appendSessionSummaryCard,
   appendAgentChangedFilesSummaryCard,
+  upsertTaskPlanCard,
 } from './stream-renderer.js';
 
 import {
@@ -1368,6 +1370,53 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   let accumulatedNarrative = '';
   let turnHasFinalized = false;
   let turnHasAutoCompacted = false;
+  let proseDumpNudgeCount = 0;
+
+  // Structured Rich Timeline metadata captured per assistant turn for durable session persistence
+  const turnTimelineEvents = [];
+  let turnTaskPlanSnapshot = null;
+
+  const buildSerializedFileChanges = () => {
+    if (!turnModifiedFiles || turnModifiedFiles.size === 0) return undefined;
+    const list = [];
+    for (const [fPath, info] of turnModifiedFiles.entries()) {
+      const oldLines = typeof info?.oldContent === 'string' && info.oldContent.length > 0 ? info.oldContent.split('\n').length : 0;
+      const newLines = typeof info?.newContent === 'string' && info.newContent.length > 0 ? info.newContent.split('\n').length : 0;
+      const additions = info?.diff?.additions ?? Math.max(0, newLines - oldLines);
+      const deletions = info?.diff?.deletions ?? Math.max(0, oldLines - newLines);
+      list.push({
+        path: fPath,
+        additions,
+        deletions,
+        isNew: Boolean(info?.isNew),
+        reviewStatus: info?.reviewStatus || 'Pending',
+      });
+    }
+    return list.length > 0 ? list : undefined;
+  };
+
+  const attachTurnArtifactsToAssistantMsg = (calibration) => {
+    const fileChanges = buildSerializedFileChanges();
+    const msg = [...state.conversation].reverse().find(m => m.role === 'assistant' && m.mid === turnAssistantMid);
+    if (msg) {
+      msg.content = accumulatedNarrative || msg.content || '';
+      if (calibration) msg.calibration = calibration;
+      if (turnTimelineEvents.length > 0) msg.timelineEvents = turnTimelineEvents.slice();
+      if (turnTaskPlanSnapshot) msg.taskPlan = turnTaskPlanSnapshot;
+      if (fileChanges) msg.fileChanges = fileChanges;
+    } else {
+      state.conversation.push({
+        role: 'assistant',
+        content: accumulatedNarrative || '',
+        timestamp: Date.now(),
+        mid: turnAssistantMid,
+        calibration: calibration || undefined,
+        timelineEvents: turnTimelineEvents.length > 0 ? turnTimelineEvents.slice() : undefined,
+        taskPlan: turnTaskPlanSnapshot || undefined,
+        fileChanges,
+      });
+    }
+  };
 
   // Error-Hash Agent Loop Circuit Breaker state
   let lastErrorHash = null;
@@ -1398,11 +1447,12 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       }
     }
 
-    // Token-budgeted window; ephemeral nudges excluded, tool pairs kept intact
+    // Token-budgeted window + rolling compression of stale tool outputs (recent 4 turns intact)
     const contextWindow = buildContextWindow(numCtx);
+    const compressedContext = compressStaleToolOutputs(contextWindow);
     const messages = [
       { role: 'system', content: systemPrompt },
-      ...contextWindow,
+      ...compressedContext,
     ];
 
     let streamed = '';
@@ -1549,11 +1599,46 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         /\b(task complete|all done|completed successfully|nothing more to do|the (task|project|portfolio|app|application|website) is (now )?(complete|done|finished|ready))\b/i.test(finalText) ||
         /^\s*(done|finished|complete)\s*[.!]?\s*$/im.test(finalText);
 
+      // Intent-Aware Tool-First Guard: intercept prose code dumps or truncated code output on Mutation turns
+      const hasAlreadyWrittenFiles = (sessionToolTally['write_file'] || 0) > 0 || (sessionToolTally['patch_file'] || 0) > 0 || turnModifiedFiles.size > 0;
+      const turnIntent = classifyTurnIntent({
+        mode: state.agentMode,
+        brainstorm: isBrainstorm,
+        promptText: initialUserPrompt,
+      });
+      if (turnIntent === 'mutation' && !hasAlreadyWrittenFiles && !isAskingUser) {
+        const codeBlockMatches = [...finalText.matchAll(/```[a-zA-Z0-9_\-]*\s*(?:\r?\n)?([\s\S]*?)(?:```|$)/g)]
+          .map(m => (m[1] || '').trim())
+          .filter(code => code.length >= 25);
+        const totalCodeLines = codeBlockMatches.reduce((acc, code) => acc + code.split(/\r?\n/).length, 0);
+        const hasCodeFence = codeBlockMatches.length > 0;
+        const hasActionClaim = /(i['’]?ll now implement|let me (?:create|implement|write|update|build|refactor)|i will (?:now )?(?:create|implement|write|update|build|refactor)|here is the (?:complete|updated|refactored|full))/i.test(finalText);
+        const isTruncatedCode = (resp.finish_reason === 'length' || resp.finish_reason === 'max_tokens') && hasCodeFence;
+        const isLargeProseCodeDump = codeBlockMatches.length >= 2 || totalCodeLines >= 60;
+        if (((hasActionClaim && hasCodeFence) || isTruncatedCode || isLargeProseCodeDump) && proseDumpNudgeCount < 2) {
+          proseDumpNudgeCount++;
+          const timelineEl = activeTurnCard?.card || document.getElementById('agent-timeline');
+          if (timelineEl) {
+            const pill = document.createElement('div');
+            pill.className = 'agent-redirect-pill';
+            pill.style.cssText = 'display:inline-flex;align-items:center;gap:6px;margin:6px 0;padding:4px 10px;border-radius:999px;font-size:11px;background:rgba(79,124,255,0.12);border:1px solid rgba(79,124,255,0.3);color:#9bb5ff;';
+            pill.textContent = 'Redirecting agent from prose dump to direct tool execution...';
+            timelineEl.appendChild(pill);
+          }
+          state.conversation.push({
+            role: 'user',
+            content: 'SYSTEM INTERVENTION: You wrote code in chat prose instead of executing file tools. Do NOT output file contents in chat. Execute the file creations and edits right now using `write_file` and `patch_file` one module at a time.',
+            _ephemeral: true,
+            timestamp: Date.now(),
+          });
+          continue;
+        }
+      }
+
       // Safety Interceptor: If model output code blocks into chat instead of calling write_file
       // IMPORTANT: If tool calls ALREADY executed write_file/patch_file in this session or turn,
       // skip interceptor to prevent duplicate/ghost writes (like creating hello.j alongside hello.js).
-      const hasAlreadyWrittenFiles = (sessionToolTally['write_file'] || 0) > 0 || (sessionToolTally['patch_file'] || 0) > 0 || turnModifiedFiles.size > 0;
-      if (state.agentMode !== 'ask' && !hasAlreadyWrittenFiles) {
+      if (state.agentMode !== 'ask' && turnIntent === 'mutation' && !hasAlreadyWrittenFiles) {
         const codeBlockRegex = /```([a-zA-Z0-9_\-]+)?\s*(?:\r?\n)([\s\S]+?)```/g;
         const blocks = [];
         let bMatch;
@@ -1703,6 +1788,8 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
             getText: () => accumulatedNarrative,
             onRegenerate: () => regenerateFromAssistant(turnAssistantMid),
           });
+          attachTurnArtifactsToAssistantMsg(turnCalibration);
+          import('../components/chat-sessions.js').then(m => m.saveActiveSession());
           turnHasFinalized = true;
         }
         break;
@@ -1725,6 +1812,8 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
             getText: () => accumulatedNarrative,
             onRegenerate: () => regenerateFromAssistant(turnAssistantMid),
           });
+          attachTurnArtifactsToAssistantMsg(turnCalibration);
+          import('../components/chat-sessions.js').then(m => m.saveActiveSession());
           turnHasFinalized = true;
         }
         break;
@@ -1787,11 +1876,66 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         hasSavedMemoryThisTurn = true;
       }
 
+      const toolStartMs = performance.now();
       const toolResult = await processToolCallWithPolicy(toolCall);
+      const toolDurationMs = Math.max(1, Math.round(performance.now() - toolStartMs));
       sessionStats.toolCounts[toolCall.name] = (sessionStats.toolCounts[toolCall.name] || 0) + 1;
       sessionToolTally[toolCall.name] = (sessionToolTally[toolCall.name] || 0) + 1;
       evidenceLedger.recordToolCall(toolCall, toolResult);
       renderRichToolResult(toolCall, toolResult);
+
+      // Capture structured tool execution for rich timeline persistence (~2 KB cap)
+      const parsedToolArgs = (() => {
+        if (toolCall.arguments && typeof toolCall.arguments === 'object') return toolCall.arguments;
+        if (typeof toolCall.arguments === 'string') {
+          const rep = repairMalformedToolArgs(toolCall.arguments);
+          if (rep.ok) return rep.value;
+        }
+        return {};
+      })();
+      const toolTarget = parsedToolArgs.path || parsedToolArgs.file_path || parsedToolArgs.command || parsedToolArgs.server_name || parsedToolArgs.name || parsedToolArgs.query || '';
+      const rawErrStr = typeof toolResult?.error === 'string' ? toolResult.error : '';
+      const toolStatus = rawErrStr.startsWith('BLOCKED')
+        ? 'blocked'
+        : (rawErrStr || (toolResult?.exit_code !== undefined && toolResult.exit_code !== 0) ? 'error' : 'success');
+      const rawOutStr = (() => {
+        try {
+          return typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult);
+        } catch (_) {
+          return '';
+        }
+      })();
+      turnTimelineEvents.push({
+        type: 'tool',
+        id: toolCall.id || ('tool_' + Date.now()),
+        name: toolCall.name,
+        target: String(toolTarget).slice(0, 140),
+        argsSummary: JSON.stringify(parsedToolArgs).slice(0, 600),
+        status: toolStatus,
+        durationMs: toolDurationMs,
+        exitCode: toolResult?.exit_code ?? null,
+        outputSummary: String(rawOutStr || '').slice(0, 2048),
+        timestamp: Date.now(),
+      });
+      if (toolStatus === 'blocked' && rawErrStr) {
+        turnTimelineEvents.push({
+          type: 'error',
+          title: `Policy Block (${toolCall.name})`,
+          message: rawErrStr.slice(0, 500),
+          timestamp: Date.now(),
+        });
+      }
+
+      if (toolCall.name === 'update_task_plan' && !toolResult?.error) {
+        const planTitle = toolResult?.title || parsedToolArgs?.title;
+        const planTasks = toolResult?.tasks || parsedToolArgs?.tasks;
+        turnTaskPlanSnapshot = { title: planTitle, tasks: planTasks };
+        upsertTaskPlanCard({
+          title: planTitle,
+          tasks: planTasks,
+          turnCard: activeTurnCard?.card,
+        });
+      }
 
       // Error-Hash Circuit Breaker: halt if identical error repeats 2 consecutive times or 3 times total
       const toolErrText = toolResult?.error
@@ -1807,6 +1951,12 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         if (consecutiveSameErrorCount >= 2 || totalErrCount >= 3) {
           isLoopRunning = false;
           const summary = String(toolErrText).slice(0, 320);
+          turnTimelineEvents.push({
+            type: 'error',
+            title: `Agent Circuit Breaker Tripped (${toolCall.name} · ${errHash})`,
+            message: summary,
+            timestamp: Date.now(),
+          });
           appendTimelineCard(
             'assistant',
             `### ⚡ Agent Circuit Breaker Tripped\nStopped autonomous retries after \`${toolCall.name}\` failed repeatedly with the same error (\`${errHash}\`):\n\n\`\`\`text\n${summary}\n\`\`\`\n\nPlease review the blocker or clarify how you'd like to proceed.`,
@@ -1873,20 +2023,8 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     calibration: finalTurnCalibration
   };
 
-  // Ensure completed assistant message is recorded in state.conversation with its calibration
-  const lastMsg = state.conversation[state.conversation.length - 1];
-  if (!lastMsg || lastMsg.role !== 'assistant' || lastMsg.mid !== turnAssistantMid) {
-    state.conversation.push({
-      role: 'assistant',
-      content: accumulatedNarrative || '',
-      timestamp: Date.now(),
-      mid: turnAssistantMid,
-      calibration: finalTurnCalibration,
-    });
-  } else if (lastMsg && lastMsg.role === 'assistant' && lastMsg.mid === turnAssistantMid) {
-    lastMsg.content = accumulatedNarrative || lastMsg.content || '';
-    lastMsg.calibration = finalTurnCalibration;
-  }
+  // Ensure completed assistant message + rich timeline artifacts are recorded in state.conversation
+  attachTurnArtifactsToAssistantMsg(finalTurnCalibration);
   import('../components/chat-sessions.js').then(m => m.saveActiveSession());
 
   if (iteration >= maxIterations) {
@@ -1957,15 +2095,164 @@ export function approved_wrapper(approval) {
   return typeof approval === 'object' ? !!approval.approved : !!approval;
 }
 
+// Track files read in the current session to enforce Read-Before-Write
+const readFilesInSession = new Set();
+
+function normalizeSessionPath(filePath) {
+  let p = String(filePath || '').trim().replace(/\\/g, '/');
+  const root = String(state.workspace?.rootPath || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  if (root && p.toLowerCase().startsWith(root.toLowerCase() + '/')) {
+    p = p.slice(root.length + 1);
+  }
+  return p.replace(/^\.\//, '').replace(/^\/+/, '').toLowerCase();
+}
+
+export function markFileReadInSession(filePath) {
+  const norm = normalizeSessionPath(filePath);
+  if (norm) readFilesInSession.add(norm);
+}
+
+export function clearReadFilesInSession() {
+  readFilesInSession.clear();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('orbital:session-reset', () => clearReadFilesInSession());
+  window.addEventListener('orbital:mark-file-read', (e) => {
+    if (e?.detail?.path) markFileReadInSession(e.detail.path);
+  });
+}
+
+/**
+ * Classify whether a user turn intends code explanation/discussion vs file mutation.
+ * Mixed prompts (explanation + mutation verbs) prioritize 'mutation'.
+ */
+export function classifyTurnIntent({ mode, brainstorm, promptText }) {
+  if (mode === 'ask' || brainstorm === true) {
+    return 'explanation';
+  }
+  const text = String(promptText || '').trim();
+  const hasMutationIntent = /\b(create|build|implement|refactor|convert|fix|update|delete|remove|edit|modify|write|add|patch|rename|migrate|scaffold|setup|set up|install|deploy|generate)\b/i.test(text);
+  if (hasMutationIntent) {
+    return 'mutation';
+  }
+  const hasExplanationIntent = /\b(explain|understand|walk\s+through|walkthrough|teach|describe|summarize|compare|review|analyze|what\s+does|how\s+does|why\s+does|can\s+you\s+explain|tell\s+me\s+about|show\s+me\s+how)\b/i.test(text);
+  if (hasExplanationIntent) {
+    return 'explanation';
+  }
+  return 'mutation';
+}
+
+/**
+ * Multi-stage deterministic JSON repair for malformed or slightly truncated tool arguments.
+ */
+export function repairMalformedToolArgs(rawArgs) {
+  if (rawArgs && typeof rawArgs === 'object') {
+    return { ok: true, value: rawArgs, repaired: false };
+  }
+  if (typeof rawArgs !== 'string') {
+    return { ok: false, error: 'Tool arguments must be a JSON object or string.' };
+  }
+
+  let text = rawArgs.trim();
+  // Stage 1: Strip markdown code fences wrapping JSON
+  if (text.startsWith('```')) {
+    text = text.replace(/^```[a-zA-Z0-9_-]*\s*\r?\n?/, '').replace(/\r?\n?```\s*$/, '').trim();
+  }
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object') return { ok: true, value: parsed, repaired: false };
+  } catch (_) {}
+
+  // Stage 2: Escape unescaped control chars inside string literals & strip trailing commas
+  let escaped = '';
+  let inString = false;
+  let escapeNext = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (escapeNext) {
+      escaped += ch;
+      escapeNext = false;
+      continue;
+    }
+    if (ch === '\\' && inString) {
+      escaped += ch;
+      escapeNext = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      escaped += ch;
+      continue;
+    }
+    if (inString) {
+      if (ch === '\n') { escaped += '\\n'; continue; }
+      if (ch === '\r') { escaped += '\\r'; continue; }
+      if (ch === '\t') { escaped += '\\t'; continue; }
+    }
+    escaped += ch;
+  }
+  const noTrailingCommas = escaped.replace(/,\s*([}\]])/g, '$1');
+  try {
+    const parsed = JSON.parse(noTrailingCommas);
+    if (parsed && typeof parsed === 'object') return { ok: true, value: parsed, repaired: true };
+  } catch (_) {}
+
+  // Stage 3: Balance unclosed quotes and brackets/braces if truncated
+  let balanced = noTrailingCommas;
+  if (inString) {
+    balanced += '"';
+  }
+  const stack = [];
+  let strOpen = false;
+  let esc = false;
+  for (let i = 0; i < balanced.length; i++) {
+    const ch = balanced[i];
+    if (esc) { esc = false; continue; }
+    if (ch === '\\' && strOpen) { esc = true; continue; }
+    if (ch === '"') { strOpen = !strOpen; continue; }
+    if (!strOpen) {
+      if (ch === '{') stack.push('}');
+      else if (ch === '[') stack.push(']');
+      else if ((ch === '}' || ch === ']') && stack.length > 0 && stack[stack.length - 1] === ch) {
+        stack.pop();
+      }
+    }
+  }
+  balanced = balanced.replace(/,\s*$/, '');
+  while (stack.length > 0) {
+    balanced += stack.pop();
+  }
+  try {
+    const parsed = JSON.parse(balanced);
+    if (parsed && typeof parsed === 'object') return { ok: true, value: parsed, repaired: true };
+  } catch (_) {}
+
+  return {
+    ok: false,
+    error: 'Malformed or truncated JSON tool arguments. Split large edits into smaller incremental write_file or patch_file calls.',
+  };
+}
+
 export async function processToolCallWithPolicy(toolCall) {
   const { name } = toolCall;
-  // Defensive: some providers/mocks hand arguments as a JSON string —
-  // normalize once here so every downstream consumer sees an object.
+  // Multi-stage JSON repair for stringified tool arguments
   let args = toolCall.arguments;
   if (typeof args === 'string') {
-    try { args = JSON.parse(args); } catch (e) { args = {}; }
+    const repaired = repairMalformedToolArgs(args);
+    if (!repaired.ok) {
+      const boxId = appendToolBox(name, { raw_length: args.length }, 'Medium');
+      updateToolBoxStatus(boxId, 'Malformed Tool Args', 'denied');
+      return { error: repaired.error };
+    }
+    args = repaired.value;
   }
   if (!args || typeof args !== 'object') args = {};
+  if (args.__malformed_args_error) {
+    const boxId = appendToolBox(name, { error: 'malformed_json' }, 'Medium');
+    updateToolBoxStatus(boxId, 'Malformed Tool Args', 'denied');
+    return { error: String(args.__malformed_args_error) };
+  }
 
   const target = args.path || args.file_path || args.command || args.query || (args.paths ? `${args.paths.length} files` : "");
 
@@ -2001,6 +2288,26 @@ export async function processToolCallWithPolicy(toolCall) {
     updateToolBoxStatus(toolBoxId, 'Blocked (Brainstorm Mode)', 'denied');
     appendTimelineCard('assistant', `[brainstorm mode] File mutations disabled — plan only. Use read-only tools and present your plan.`);
     return { error: `[brainstorm mode] File mutations disabled — plan only. Use read-only tools and present your plan.` };
+  }
+
+  // Mandatory Read-Before-Write enforcement: block mutating existing files not yet read in this session
+  if ((name === 'patch_file' || name === 'write_file' || name === 'vfs_shadow_write') && args && args.path) {
+    const normPath = normalizeSessionPath(args.path);
+    if (!readFilesInSession.has(normPath)) {
+      let existsOnDiskOrVfs = false;
+      try {
+        await invoke('read_file', { path: args.path });
+        existsOnDiskOrVfs = true;
+      } catch (_) {
+        existsOnDiskOrVfs = false;
+      }
+      if (existsOnDiskOrVfs) {
+        updateToolBoxStatus(toolBoxId, 'Blocked (Read-Before-Write)', 'denied');
+        return {
+          error: `BLOCKED (Read-Before-Write Policy): "${args.path}" already exists and has not been read in this session. Call read_file on "${args.path}" first so you preserve existing imports, framework versions, and business logic before modifying it.`,
+        };
+      }
+    }
   }
 
   // Handle special two-stage workflow for batch_delete_files
@@ -2212,6 +2519,17 @@ export async function processToolCallWithPolicy(toolCall) {
     }
 
     updateToolBoxStatus(toolBoxId, 'Success', 'success');
+
+    // Track read files in session for Read-Before-Write enforcement
+    if (!output?.error) {
+      if ((name === 'read_file' || name === 'read_file_lines' || name === 'vfs_read_file' || name === 'write_file') && args?.path) {
+        readFilesInSession.add(normalizeSessionPath(args.path));
+      } else if (name === 'read_multiple_files' && Array.isArray(args?.paths)) {
+        for (const p of args.paths) {
+          if (p) readFilesInSession.add(normalizeSessionPath(p));
+        }
+      }
+    }
 
     // Record verified completed actions in activeExecutionMemory to eliminate hallucinations
     let actionSummary = null;

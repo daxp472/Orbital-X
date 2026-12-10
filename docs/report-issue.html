@@ -17,6 +17,13 @@
   <meta property="og:image" content="https://daxp472.github.io/Orbital-X/logo.png" />
   <meta property="og:url" content="https://daxp472.github.io/Orbital-X/report-issue.html" />
   <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Orbital X" />
+  <meta property="og:locale" content="en_US" />
+  <link rel="canonical" href="https://daxp472.github.io/Orbital-X/report-issue.html" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Report Issue — Orbital X" />
+  <meta name="twitter:description" content="Report bugs and feature requests for Orbital X." />
+  <meta name="twitter:image" content="https://daxp472.github.io/Orbital-X/logo.png" />
 
   <!-- Google Fonts: Inter & JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -127,6 +134,12 @@
         All submissions are filed directly to the official public <a href="https://github.com/daxp472/Orbital-X/issues" target="_blank" rel="noopener" style="color: var(--accent-cyan); text-decoration: underline;">GitHub Issue Tracker (daxp472/Orbital-X/issues)</a>. Your report and auto-collected system diagnostics are compiled into an official issue template so maintainers can reproduce, track, and resolve it transparently. No private telemetry is sent to external proprietary servers.
       </div>
     </div>
+
+    <div class="report-quick-links" aria-label="Contributor quick-start links">
+      <a href="https://github.com/daxp472/Orbital-X/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener" class="report-quick-link">CONTRIBUTING.md ↗</a>
+      <a href="https://github.com/daxp472/Orbital-X/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22" target="_blank" rel="noopener" class="report-quick-link">Good First Issues ↗</a>
+      <a href="https://github.com/daxp472/Orbital-X/issues" target="_blank" rel="noopener" class="report-quick-link">Browse Open Issues ↗</a>
+    </div>
   </div>
 
   <!-- Report Issue Form -->
@@ -135,6 +148,19 @@
       <div class="report-form" id="report-form">
         <h2>Submit Issue Report</h2>
         <p class="form-subtitle">All fields marked with * are required.</p>
+
+        <div class="report-templates" role="region" aria-label="Issue Templates">
+          <div class="report-templates-header">
+            <span class="report-templates-title">Quick-Start Templates</span>
+            <span class="template-status" id="template-status" aria-live="polite"></span>
+          </div>
+          <div class="report-template-buttons">
+            <button type="button" class="template-btn" data-template="bug">Bug Report</button>
+            <button type="button" class="template-btn" data-template="feature">Feature Request</button>
+            <button type="button" class="template-btn" data-template="docs">Docs / Good First Issue</button>
+            <button type="button" class="template-btn" data-template="reset">Clear</button>
+          </div>
+        </div>
 
         <form id="issueForm">
           <!-- Name Field -->
@@ -297,9 +323,71 @@
       document.getElementById('sys-resolution').textContent = resolution;
     }
 
+    // Quick-start structured issue templates
+    const ISSUE_TEMPLATES = {
+      bug: {
+        label: 'Bug Report',
+        category: 'bug',
+        severity: 'medium',
+        description: '### What happened?\nDescribe the unexpected behavior clearly.\n\n### Expected behavior\nDescribe what you expected to happen instead.\n\n### Logs / Screenshots\nPaste any relevant console or terminal output.',
+        steps: '1. Open Orbital X and navigate to...\n2. Trigger action...\n3. Observe error...'
+      },
+      feature: {
+        label: 'Feature Request',
+        category: 'feature',
+        severity: 'low',
+        description: '### Problem / Use Case\nDescribe the workflow gap or pain point this solves.\n\n### Proposed Solution\nDescribe how you would like this feature to work.\n\n### Alternatives Considered\nAny workarounds or alternative approaches.',
+        steps: ''
+      },
+      docs: {
+        label: 'Docs / Good First Issue',
+        category: 'documentation',
+        severity: 'low',
+        description: '### Page or Section\nSpecify the file, docs section, or guide.\n\n### Suggested Improvement\nDescribe what is missing, unclear, or outdated.',
+        steps: ''
+      }
+    };
+
     // Initialize on page load
     document.addEventListener('DOMContentLoaded', function() {
       detectSystemInfo();
+
+      const templateButtons = document.querySelectorAll('.template-btn');
+      const templateStatus = document.getElementById('template-status');
+      const categoryEl = document.getElementById('issue-category');
+      const severityEl = document.getElementById('issue-severity');
+      const descriptionEl = document.getElementById('issue-description');
+      const stepsEl = document.getElementById('issue-steps');
+      const titleEl = document.getElementById('issue-title');
+
+      templateButtons.forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          const key = btn.getAttribute('data-template');
+          templateButtons.forEach(function(b) { b.classList.remove('is-active'); });
+
+          if (key === 'reset') {
+            categoryEl.value = '';
+            severityEl.value = '';
+            descriptionEl.value = '';
+            stepsEl.value = '';
+            templateStatus.textContent = 'Fields cleared.';
+            return;
+          }
+
+          const tpl = ISSUE_TEMPLATES[key];
+          if (!tpl) return;
+
+          btn.classList.add('is-active');
+          categoryEl.value = tpl.category;
+          severityEl.value = tpl.severity;
+          descriptionEl.value = tpl.description;
+          stepsEl.value = tpl.steps;
+          templateStatus.textContent = `${tpl.label} template applied.`;
+          if (!titleEl.value.trim()) {
+            titleEl.focus();
+          }
+        });
+      });
 
       const form = document.getElementById('issueForm');
       const successState = document.getElementById('success-state');

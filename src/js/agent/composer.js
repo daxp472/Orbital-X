@@ -4,7 +4,7 @@ import { showToast } from '../services/notifications.js';
 import { showInputDialog } from '../services/dialogs.js';
 import { getDragSession } from '../components/file-tree.js';
 import { getInstalledSkills } from '../components/skills.js';
-import { runtimeState, estimateTokens, clearAgentContext, compactAgentContext, buildContextWindow, estimateCostCents, refreshCheckpointsView, exportChatToMarkdown } from './context-engine.js';
+import { runtimeState, estimateTokens, clearAgentContext, compactAgentContext, buildContextWindow, getCompressionStats, getLastPromptBreakdown, estimateCostCents, refreshCheckpointsView, exportChatToMarkdown } from './context-engine.js';
 import { escapeHtml, getModeDisplayName, MODE_DESCRIPTIONS, updateStatusBarAgentStatus, updateTokenEstimate, appendTimelineCard, appendSessionSummaryCard } from './stream-renderer.js';
 import { setAgentFlags, getAgentFlags } from './state-machine.js';
 
@@ -900,12 +900,18 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
       const draftTokens = estimateTokens(inputEl?.value || '');
       const pct = Math.min(100, Math.round(((msgTokens + draftTokens) / numCtx) * 100));
       const estCents = estimateCostCents(state.ai?.provider, state.ai?.model, msgTokens, 0);
+      const compStats = getCompressionStats();
+      const breakdown = getLastPromptBreakdown();
       const html = `
         <div class="ox-tokens-card">
           <div class="ox-card-hdr"><span>📊 Session Token &amp; Context Usage</span><span class="ox-pill-meta">${pct}% of ${numCtx.toLocaleString()}</span></div>
           <div class="ox-kv-grid">
-            <div><span>Conversation</span><strong>${msgTokens.toLocaleString()} tok</strong></div>
-            <div><span>Turns</span><strong>${(state.conversation || []).length}</strong></div>
+            <div><span>Core System</span><strong>${breakdown.coreSystemTokens.toLocaleString()} tok</strong></div>
+            <div><span>Active Skills</span><strong>${breakdown.activeSkillsTokens.toLocaleString()} tok</strong></div>
+            <div><span>MCP Schemas</span><strong>${breakdown.mcpSchemasTokens.toLocaleString()} tok</strong></div>
+            <div><span>Project Memory</span><strong>${breakdown.projectMemoryTokens.toLocaleString()} tok</strong></div>
+            <div><span>Conversation History</span><strong>${msgTokens.toLocaleString()} tok (${(state.conversation || []).length} turns)</strong></div>
+            <div><span>Evicted / Saved</span><strong>${compStats.compressedBlocks} blocks (${compStats.evictedSkillMcpBlocks || 0} skill/MCP, ~${compStats.savedTokens.toLocaleString()} tok saved)</strong></div>
             <div><span>Est. Cost</span><strong>$${(estCents / 100).toFixed(4)}</strong></div>
             <div><span>Model</span><strong>${escapeHtml(state.ai?.model || 'default')}</strong></div>
           </div>

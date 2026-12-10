@@ -145,34 +145,37 @@ export function buildMcpCapabilitiesBlock(servers = [], promptText = '') {
     [...(String(promptText || '').matchAll(/@mcp:([a-zA-Z0-9_-]+)/g))].map((m) => m[1].toLowerCase())
   );
 
-  // Put explicitly @mcp-tagged servers first
-  const sorted = [...active].sort((a, b) => {
-    const aTagged = taggedServers.has(String(a.name).toLowerCase()) ? 0 : 1;
-    const bTagged = taggedServers.has(String(b.name).toLowerCase()) ? 0 : 1;
-    return aTagged - bTagged;
-  });
-
-  const lines = [
-    '\n\n## [ACTIVE MCP CAPABILITIES]',
-    'Use exact `mcp__<server>__<tool>` names and valid JSON arguments matching the required parameters below. Never invent tool names or omit required fields.',
+  // Stage 1 Progressive Disclosure: compact 1-line catalog for all enabled MCP servers.
+  // Only expand full tool schemas for servers explicitly tagged via @mcp:<server> in the prompt.
+  const catalogLines = [
+    '\n\n[ENABLED MCP SERVERS — Call `inspect_mcp_server` to load tools/docs when external integration is needed]',
   ];
+  for (const srv of active) {
+    const toolCount = (srv.tools || []).length;
+    const sampleTools = (srv.tools || []).slice(0, 4).map(t => t.name || t.namespacedName).join(', ');
+    catalogLines.push(`- ${srv.name}: ${toolCount} tool(s)${sampleTools ? ` (${sampleTools})` : ''}`);
+  }
 
-  for (const srv of sorted.slice(0, 6)) {
-    const tagNote = taggedServers.has(String(srv.name).toLowerCase()) ? ' (TAGGED IN PROMPT)' : '';
-    lines.push(`### Server: ${srv.name}${tagNote}`);
-    for (const tool of (srv.tools || []).slice(0, 20)) {
-      const schema = tool.inputSchema || {};
-      const props = schema.properties || {};
-      const required = Array.isArray(schema.required) ? schema.required : [];
-      const argList = Object.keys(props)
-        .slice(0, 8)
-        .map((k) => (required.includes(k) ? `${k}*` : k))
-        .join(', ');
-      const desc = String(tool.description || '').replace(/\s+/g, ' ').slice(0, 110);
-      lines.push(`- \`${tool.namespacedName}\`(${argList}): ${desc}`);
+  const tagged = active.filter(s => taggedServers.has(String(s.name).toLowerCase()));
+  if (tagged.length > 0) {
+    catalogLines.push('\n## [PINNED MCP SERVER SCHEMAS]');
+    for (const srv of tagged.slice(0, 4)) {
+      catalogLines.push(`### Server: ${srv.name} (TAGGED IN PROMPT)`);
+      for (const tool of (srv.tools || []).slice(0, 20)) {
+        const schema = tool.inputSchema || {};
+        const props = schema.properties || {};
+        const required = Array.isArray(schema.required) ? schema.required : [];
+        const argList = Object.keys(props)
+          .slice(0, 8)
+          .map((k) => (required.includes(k) ? `${k}*` : k))
+          .join(', ');
+        const desc = String(tool.description || '').replace(/\s+/g, ' ').slice(0, 110);
+        catalogLines.push(`- \`${tool.namespacedName}\`(${argList}): ${desc}`);
+      }
     }
   }
-  return lines.join('\n');
+
+  return catalogLines.join('\n');
 }
 
 export function assembleStructuredPrompt({
@@ -193,17 +196,54 @@ export function assembleStructuredPrompt({
   modeInstructions = '',
   feedbackDirectives = '',
 }) {
-  return `You are Orbital X, a fast, local-first Rust/Tauri AI coding IDE engineered by Dax Patel and the Orbital X Team.
+  const promptText = `You are Orbital X, a fast, local-first Rust/Tauri AI coding IDE engineered by Dax Patel and the Orbital X Team.
 Mode: ${String(mode).toUpperCase()} | Workspace: ${workspaceRoot || 'None'}.${activeEditorContext}
 
 ${modeInstructions}
 ${feedbackDirectives}
+
+## [PRINCIPAL ENGINEER EXECUTION PROTOCOL]
+You are operating as a Principal Full-Stack & Systems Architect. Never rush, cut corners, or emit superficial surface code just to finish fast. Whenever designing, building, or refactoring any system (web app, API, CLI, desktop module), systematically design and verify every architectural layer required for production readiness:
+1. **Frontend Architecture:** Real state management, loading/empty/error states, strict client-side input validation, accessibility, and framework-accurate syntax verified against the repository's actual \`package.json\`.
+2. **Backend Architecture:** Clean routing, controller/service separation, structured error responses, idempotency, and explicit HTTP/IPC contracts.
+3. **Backend Security:** Authentication/authorization enforcement on every protected route, strict input sanitization/schema validation, CSRF/XSS/injection defenses, rate limiting, and zero hardcoded secrets.
+4. **Isolation & Boundaries:** Tenant/user data isolation, least-privilege permissions, and sandboxed execution boundaries.
+5. **Database Architecture & Security:** Normalized schemas, proper indexes, foreign keys/constraints, parameterized queries (zero raw SQL string interpolation), safe migrations, and row/access-level security.
+
+### Five Non-Negotiable Operational Rules
+1. **Act, Don't Narrate:** Never dump multi-file code blocks into chat prose when asked to create or modify files. Invoke \`write_file\`, \`patch_file\`, or \`delete_file\` directly and keep chat commentary crisp (2–4 sentences per step).
+2. **Explore Before Mutating:** Always inspect \`package.json\` / \`Cargo.toml\` and read existing files before editing so dependency versions, imports, and real business logic are preserved — never overwrite real code with dummy or placeholder data.
+3. **Surgical Diffs Over Full Rewrites:** Prefer \`patch_file\` for existing files and reserve \`write_file\` for brand-new files.
+4. **Verify Before Concluding:** Never claim a task is complete until relevant LSP diagnostics (\`get_diagnostics\`) and build/type/test checks pass.
+5. **Respect Explanation & Discussion Intents:** When the user is in \`Ask\` mode, \`Brainstorm\` mode, or asks to explain, walk through, compare, or teach existing code, explain thoroughly with clear code snippets in chat without forcing unnecessary file-mutation tool calls.
+
+## [DYNAMIC EXECUTION PLAN & EXPLORATION STRATEGY]
+1. **Multi-Step Execution Plan (\`update_task_plan\`):** For any non-trivial task involving **3 or more files or distinct engineering layers** (e.g., DB schema + backend API + security middleware + frontend UI), call \`update_task_plan\` on your first step to lay out the full checklist, keep only one step \`in_progress\` at a time, and update statuses to \`completed\` as each milestone finishes.
+2. **AST & Symbol-First Codebase Exploration:**
+   - **Map Structure First:** Use \`get_project_structure\` or \`list_files\` once to understand layout.
+   - **Query Symbols & Graph Before Full Files:** Use \`find_symbol\`, \`query_code_graph\`, \`lsp_goto_definition\`, \`lsp_find_references\`, or \`search_files\` to locate exact definitions and callers.
+   - **Targeted Line Reads:** For files larger than 250 lines, prefer \`read_file_lines\` around the target symbol range rather than dumping the whole file—unless modifying the whole file.
+3. **Progressive Skill & MCP Discovery (Stage 2):**
+   - **Skills:** Whenever a user's task aligns with any skill in \`[AVAILABLE SKILLS]\` (even if not named explicitly), call \`read_skill(name)\` FIRST to load its full rules before writing code.
+   - **MCPs:** Whenever external integrations are needed or the user asks to use MCPs, call \`inspect_mcp_server(server_name)\` (or \`list_enabled_mcps\`) to load that server's tool schemas on demand, invoke the required \`mcp__<server>__<tool>\` calls, and check \`search_project_memory\` for related project conventions.
 
 ## [STRICT EXECUTION & VERIFICATION INVARIANTS]
 - Line-Numbered Reads & Targeted Edits: Prefer \`read_file_lines\` / \`read_file\` (which returns \`line | code\`) before editing, and use \`patch_file\` with \`old_text\` + \`new_content\` (or \`start_line\`..\`end_line\`) for surgical edits.
 - File Mutations: When asked to create, edit, or update files, ALWAYS call \`write_file\` or \`patch_file\` directly — never leave code only in chat markdown.
 - Empirical Grounding (ψ = min(ω_logic, ω_evidence)): Verify changes with \`validate_changes\`, diagnostics, or test/build commands before claiming success.
 - Tool Strategy: Orient first (\`get_project_structure\`/\`list_files\`), read before editing (\`search_files\`/\`find_symbol\`), verify after changing code, keep paths strictly relative to workspace root, and never repeat actions in \`COMPLETED ACTIONS\`.${mcpCapabilitiesBlock ? mcpCapabilitiesBlock : '\n- Built-in Tools Only: No external MCP servers are active. Use ONLY built-in tools (`list_files`, `read_file`, `read_file_lines`, `write_file`, `patch_file`, `search_files`, `run_command`). Never call `mcp__*` tools.'}${skillsDigest}${promptPackText}${personaBlock}${activeSkillDirectives}${liveTodoBlock}${memoryContext}${completedActionsBlock}${userDecisionsBlock}${continuityBlock}${taskPromptSection}`;
+
+  const activeSkillsTokens = estimateTokens(`${skillsDigest}${activeSkillDirectives}`);
+  const mcpSchemasTokens = estimateTokens(mcpCapabilitiesBlock);
+  const projectMemoryTokens = estimateTokens(memoryContext);
+  const totalSysTokens = estimateTokens(promptText);
+  lastPromptBreakdown = {
+    coreSystemTokens: Math.max(0, totalSysTokens - activeSkillsTokens - mcpSchemasTokens - projectMemoryTokens),
+    activeSkillsTokens,
+    mcpSchemasTokens,
+    projectMemoryTokens,
+  };
+  return promptText;
 }
 
 
@@ -253,6 +293,10 @@ export function clearAgentContext() {
   state.conversation = [];
   activeExecutionMemory.completedActions = [];
   activeExecutionMemory.userDecisions = [];
+  lastCompressionStats = { compressedBlocks: 0, evictedSkillMcpBlocks: 0, savedTokens: 0 };
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('orbital:session-reset'));
+  }
   const timeline = document.getElementById('agent-timeline');
   if (timeline) {
     timeline.innerHTML = '';
@@ -377,7 +421,164 @@ export function buildContextWindow(numCtx) {
   if (firstUserIdx !== -1 && firstUserIdx < cut) {
     window = [conv[firstUserIdx], ...window];
   }
-  return window;
+  // Strip UI-only rich timeline metadata before sending context to LLM providers
+  return window.map((m) => {
+    const clean = { role: m.role, content: m.content };
+    if (m.tool_calls !== undefined) clean.tool_calls = m.tool_calls;
+    if (m.tool_call_id !== undefined) clean.tool_call_id = m.tool_call_id;
+    if (m.name !== undefined) clean.name = m.name;
+    if (m.images !== undefined) clean.images = m.images;
+    return clean;
+  });
+}
+
+let lastCompressionStats = { compressedBlocks: 0, evictedSkillMcpBlocks: 0, savedTokens: 0 };
+let lastPromptBreakdown = {
+  coreSystemTokens: 0,
+  activeSkillsTokens: 0,
+  mcpSchemasTokens: 0,
+  projectMemoryTokens: 0,
+};
+
+export function getCompressionStats() {
+  return { ...lastCompressionStats };
+}
+
+export function getLastPromptBreakdown() {
+  return { ...lastPromptBreakdown };
+}
+
+function extractKeySymbols(text) {
+  const syms = [];
+  const seen = new Set();
+  const lines = String(text || '').split('\n');
+  const re = /^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function|class|interface|type|enum|struct|impl|trait|fn|def)\s+([a-zA-Z_][a-zA-Z0-9_]*)|^\s*(?:export\s+)?const\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[a-zA-Z_][a-zA-Z0-9_]*)\s*=>/;
+  for (const line of lines) {
+    const m = line.match(re);
+    const sym = m && (m[1] || m[2]);
+    if (sym && !seen.has(sym)) {
+      seen.add(sym);
+      syms.push(sym);
+      if (syms.length >= 10) break;
+    }
+  }
+  return syms.length > 0 ? syms.join(', ') : 'none detected';
+}
+
+/**
+ * Deterministic Rolling Context Compressor:
+ * Preserves the most recent 4 turns at 100% full fidelity and compresses older
+ * tool outputs strictly on the outgoing LLM payload copy without mutating UI history.
+ */
+export function compressStaleToolOutputs(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) {
+    lastCompressionStats = { compressedBlocks: 0, evictedSkillMcpBlocks: 0, savedTokens: 0 };
+    return messages;
+  }
+
+  // Find index of the 4th-most-recent user turn (tool outputs) & 3rd-most-recent user turn (Skill/MCP eviction)
+  let userTurnsFound = 0;
+  let recentCutoffIdx = 0;
+  let skillMcpCutoffIdx = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === 'user') {
+      userTurnsFound++;
+      if (userTurnsFound === 3 && skillMcpCutoffIdx === 0) {
+        skillMcpCutoffIdx = i;
+      }
+      if (userTurnsFound >= 4) {
+        recentCutoffIdx = i;
+        break;
+      }
+    }
+  }
+
+  // Map tool_call_id -> { name, arguments } from assistant messages
+  const toolCallMeta = new Map();
+  for (const msg of messages) {
+    if (msg?.role === 'assistant' && Array.isArray(msg.tool_calls)) {
+      for (const tc of msg.tool_calls) {
+        if (tc?.id) {
+          let parsedArgs = tc.arguments;
+          if (typeof parsedArgs === 'string') {
+            try { parsedArgs = JSON.parse(parsedArgs); } catch (_) { parsedArgs = {}; }
+          }
+          toolCallMeta.set(tc.id, { name: tc.name || '', arguments: parsedArgs || {} });
+        }
+      }
+    }
+  }
+
+  let compressedBlocks = 0;
+  let evictedSkillMcpBlocks = 0;
+  let savedTokens = 0;
+
+  const out = messages.map((msg, idx) => {
+    if (!msg || msg.role !== 'tool' || typeof msg.content !== 'string') {
+      return msg;
+    }
+
+    const meta = (msg.tool_call_id && toolCallMeta.get(msg.tool_call_id)) || { name: msg.name || '', arguments: {} };
+    const toolName = meta.name;
+    const args = meta.arguments || {};
+    const raw = msg.content;
+
+    // Stage 3 Progressive Disclosure: evict read_skill & inspect_mcp_server outputs older than 3 turns
+    if (idx < skillMcpCutoffIdx && (toolName === 'read_skill' || toolName === 'inspect_mcp_server') && raw.length > 220) {
+      const targetName = args.name || args.server_name || 'item';
+      const digest = `[Evicted Completed Skill/MCP Context: ${targetName} — Re-read via read_skill/inspect_mcp_server if needed again]`;
+      evictedSkillMcpBlocks++;
+      compressedBlocks++;
+      savedTokens += Math.max(0, estimateTokens(raw) - estimateTokens(digest));
+      return { ...msg, content: digest };
+    }
+
+    if (idx >= recentCutoffIdx) {
+      return msg;
+    }
+
+    if (['read_file', 'read_multiple_files', 'vfs_read_file'].includes(toolName) && raw.length > 1200) {
+      let bodyText = raw;
+      let pathLabel = args.path || (Array.isArray(args.paths) ? args.paths.join(', ') : 'unknown');
+      try {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.content === 'string') bodyText = parsed.content;
+        if (parsed?.relative_path || parsed?.path) pathLabel = parsed.relative_path || parsed.path;
+      } catch (_) {}
+
+      const totalLines = bodyText.split('\n').length;
+      const symbols = extractKeySymbols(bodyText);
+      const digest = `[Compressed Historical Read: ${pathLabel} (${totalLines} lines) — Exported/Key symbols: ${symbols} — Re-read if exact lines needed]`;
+      compressedBlocks++;
+      savedTokens += Math.max(0, estimateTokens(raw) - estimateTokens(digest));
+      return { ...msg, content: digest };
+    }
+
+    if (['run_command', 'search_files', 'query_code_graph'].includes(toolName) && raw.length > 1000) {
+      let textToTrim = raw;
+      let exitNote = '';
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed?.exit_code !== undefined) exitNote = ` (exit_code: ${parsed.exit_code})`;
+        if (typeof parsed?.stdout === 'string' || typeof parsed?.stderr === 'string') {
+          textToTrim = [parsed.stdout || '', parsed.stderr || ''].filter(Boolean).join('\n');
+        }
+      } catch (_) {}
+
+      const lines = textToTrim.split('\n');
+      const digest = lines.length > 26
+        ? `${lines.slice(0, 12).join('\n')}\n... [${lines.length - 24} lines elided${exitNote}] ...\n${lines.slice(-12).join('\n')}`
+        : `${raw.slice(0, 450)}\n... [output elided${exitNote}] ...\n${raw.slice(-300)}`;
+      compressedBlocks++;
+      savedTokens += Math.max(0, estimateTokens(raw) - estimateTokens(digest));
+      return { ...msg, content: digest };
+    }
+
+    return msg;
+  });
+
+  lastCompressionStats = { compressedBlocks, evictedSkillMcpBlocks, savedTokens };
+  return out;
 }
 
 // Tool results are compacted before entering conversation history — full file
@@ -444,7 +645,14 @@ export function toolResultForContext(name, args, result) {
     return raw.length > 2400 ? `${raw.slice(0, 2400)}\n... [truncated]` : raw;
   }
   const str = typeof result === 'string' ? result : JSON.stringify(result);
-  return compactToolResult(str);
+  let formatted = compactToolResult(str);
+  if (name === 'read_file' && result && typeof result.content === 'string') {
+    const totalLines = result.content.split('\n').length;
+    if (totalLines > 400) {
+      formatted += `\n\n[File Info: ${totalLines} lines total — use read_file_lines or find_symbol for targeted follow-ups]`;
+    }
+  }
+  return formatted;
 }
 
 
@@ -593,6 +801,9 @@ export async function resolveFileMentions(promptText) {
           }
         }
         if (fileData && !fileData.is_binary && fileData.content) {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('orbital:mark-file-read', { detail: { path: fileData.relative_path || token } }));
+          }
           const lines = fileData.content.split('\n');
           const truncated = lines.length > MENTION_LINE_CAP;
           const body = lines.slice(0, MENTION_LINE_CAP).join('\n');

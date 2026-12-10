@@ -19,6 +19,7 @@ pub fn register(reg: &ToolRegistry) {
     reg.register(Arc::new(ValidateChangesTool));
     reg.register(Arc::new(VerifyBuildTool));
     reg.register(Arc::new(UpdateTaskStatusTool));
+    reg.register(Arc::new(UpdateTaskPlanTool));
 }
 
 struct RunCommandTool;
@@ -541,6 +542,69 @@ impl ToolHandler for UpdateTaskStatusTool {
                 "status": status,
                 "evidence": evidence,
                 "notes": notes,
+                "updated_at": chrono::Utc::now().to_rfc3339()
+            })))
+        })
+    }
+}
+
+struct UpdateTaskPlanTool;
+impl ToolHandler for UpdateTaskPlanTool {
+    fn name(&self) -> &'static str { "update_task_plan" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::ReadOnly }
+    fn execute<'a>(&'a self, _ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let title = args
+                .get("title")
+                .and_then(|t| t.as_str())
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .ok_or_else(|| ToolError::InvalidArgs("Missing non-empty 'title' for update_task_plan".into()))?;
+            let tasks_val = args
+                .get("tasks")
+                .and_then(|t| t.as_array())
+                .filter(|arr| !arr.is_empty())
+                .ok_or_else(|| ToolError::InvalidArgs("Missing non-empty 'tasks' array for update_task_plan".into()))?;
+
+            let valid_statuses = ["pending", "in_progress", "completed", "blocked"];
+            let mut normalized_tasks = Vec::with_capacity(tasks_val.len());
+            for (idx, item) in tasks_val.iter().enumerate() {
+                let id = item
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| format!("step-{}", idx + 1));
+                let label = item
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| ToolError::InvalidArgs(format!("Task '{}' is missing a non-empty 'label'", id)))?;
+                let status = item
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("pending");
+                if !valid_statuses.contains(&status) {
+                    return Err(ToolError::InvalidArgs(format!(
+                        "Invalid status '{}' for task '{}'. Must be one of: {:?}",
+                        status, id, valid_statuses
+                    )));
+                }
+                let detail = item.get("detail").and_then(|v| v.as_str()).unwrap_or("");
+                normalized_tasks.push(serde_json::json!({
+                    "id": id,
+                    "label": label,
+                    "status": status,
+                    "detail": detail,
+                }));
+            }
+
+            Ok(ToolOutput::new(serde_json::json!({
+                "success": true,
+                "title": title,
+                "tasks": normalized_tasks,
                 "updated_at": chrono::Utc::now().to_rfc3339()
             })))
         })

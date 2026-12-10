@@ -19,6 +19,8 @@ pub fn register(reg: &ToolRegistry) {
     reg.register(Arc::new(GetProjectStructureTool));
     reg.register(Arc::new(ListSkillsTool));
     reg.register(Arc::new(ReadSkillTool));
+    reg.register(Arc::new(ListEnabledMcpsTool));
+    reg.register(Arc::new(InspectMcpServerTool));
 }
 
 struct WorkspaceInfoTool;
@@ -286,6 +288,78 @@ impl ToolHandler for ReadSkillTool {
             let root = ctx.workspace.lock().ok().and_then(|ws| ws.get_root());
             let out = SkillService::read(identifier, root.as_deref())?;
             Ok(ToolOutput::new(out))
+        })
+    }
+}
+
+struct ListEnabledMcpsTool;
+impl ToolHandler for ListEnabledMcpsTool {
+    fn name(&self) -> &'static str { "list_enabled_mcps" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::ReadOnly }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, _args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            use tauri::Manager;
+            let app_state = ctx.app.state::<crate::AppState>();
+            let snapshots = app_state.mcp_manager.list_snapshots();
+            let servers: Vec<serde_json::Value> = snapshots
+                .into_iter()
+                .filter(|s| !s.disabled)
+                .map(|s| {
+                    serde_json::json!({
+                        "name": s.name,
+                        "status": format!("{:?}", s.status).to_lowercase(),
+                        "transport": format!("{:?}", s.transport).to_lowercase(),
+                        "tool_count": s.tools.len(),
+                        "resource_count": s.resources.len(),
+                        "prompt_count": s.prompts.len(),
+                    })
+                })
+                .collect();
+            Ok(ToolOutput::new(serde_json::json!({ "servers": servers })))
+        })
+    }
+}
+
+struct InspectMcpServerTool;
+impl ToolHandler for InspectMcpServerTool {
+    fn name(&self) -> &'static str { "inspect_mcp_server" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::ReadOnly }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            use tauri::Manager;
+            let server_name = args
+                .get("server_name")
+                .or_else(|| args.get("name"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| ToolError::InvalidArgs("inspect_mcp_server requires a 'server_name' string.".into()))?;
+            let app_state = ctx.app.state::<crate::AppState>();
+            let snapshots = app_state.mcp_manager.list_snapshots();
+            let found = snapshots
+                .into_iter()
+                .find(|s| s.name.eq_ignore_ascii_case(server_name))
+                .ok_or_else(|| ToolError::InvalidArgs(format!("MCP server '{}' not found. Call list_enabled_mcps to see available servers.", server_name)))?;
+
+            let tools: Vec<serde_json::Value> = found
+                .tools
+                .iter()
+                .map(|t| {
+                    serde_json::json!({
+                        "name": t.namespaced_name,
+                        "description": t.description,
+                        "input_schema": t.input_schema,
+                    })
+                })
+                .collect();
+            Ok(ToolOutput::new(serde_json::json!({
+                "server": found.name,
+                "status": format!("{:?}", found.status).to_lowercase(),
+                "disabled": found.disabled,
+                "tools": tools,
+                "resources": found.resources,
+                "prompts": found.prompts,
+            })))
         })
     }
 }

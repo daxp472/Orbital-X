@@ -929,8 +929,10 @@ impl ProviderService {
                         let id = call.get("id").and_then(|i| i.as_str()).unwrap_or_default().to_string();
                         if let Some(func) = call.get("function") {
                             let name = func.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string();
-                            let raw_args = func.get("arguments").and_then(|a| a.as_str()).unwrap_or("{}");
-                            let parsed_args: serde_json::Value = serde_json::from_str(raw_args).unwrap_or(serde_json::json!({}));
+                            let parsed_args = func
+                                .get("arguments")
+                                .map(normalize_tool_arguments)
+                                .unwrap_or_else(|| serde_json::json!({}));
                             tool_calls.push(ToolCall {
                                 id,
                                 name,
@@ -1136,7 +1138,10 @@ impl ProviderService {
                             } else if btype == "tool_use" {
                                 let id = block.get("id").and_then(|i| i.as_str()).unwrap_or_default().to_string();
                                 let name = block.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string();
-                                let input = block.get("input").cloned().unwrap_or(serde_json::json!({}));
+                                let input = block
+                                    .get("input")
+                                    .map(normalize_tool_arguments)
+                                    .unwrap_or_else(|| serde_json::json!({}));
                                 tool_calls.push(ToolCall {
                                     id,
                                     name,
@@ -1222,8 +1227,17 @@ impl ProviderService {
                 let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
                 let mut text_content = String::new();
 
+                let mut finish_reason: Option<String> = None;
                 if let Some(cands) = json.get("candidates").and_then(|c| c.as_array()) {
                     if let Some(first) = cands.first() {
+                        finish_reason = first
+                            .get("finishReason")
+                            .and_then(|r| r.as_str())
+                            .map(|r| match r {
+                                "MAX_TOKENS" => "length".to_string(),
+                                "STOP" => "stop".to_string(),
+                                other => other.to_lowercase(),
+                            });
                         if let Some(parts) = first.get("content").and_then(|c| c.get("parts")).and_then(|p| p.as_array()) {
                             for part in parts {
                                 if let Some(txt) = part.get("text").and_then(|t| t.as_str()) {
@@ -1249,7 +1263,7 @@ impl ProviderService {
                 Ok(ProviderResponse {
                     content: text_content,
                     tool_calls: vec![],
-                    finish_reason: Some("stop".into()),
+                    finish_reason: finish_reason.or_else(|| Some("stop".into())),
                     usage,
                     metrics: None,
                     cancelled: false,
@@ -1377,32 +1391,166 @@ pub fn build_ollama_payload(
 /// `arguments`. Anything not an object made `arguments.get("path")` return
 /// None downstream. Everything converges through here — native calls,
 /// streamed calls, and the JSON fallback parser.
+/// Multi-stage deterministic JSON repair for malformed or slightly truncated tool arguments.
+fn repair_malformed_tool_args_str(raw: &str) -> Result<serde_json::Value, String> {
+    let trimmed = raw.trim();
+    let cleaned = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .unwrap_or(trimmed)
+        .trim()
+        .trim_end_matches("```")
+        .trim();
+
+    if cleaned.is_empty() {
+        return Ok(serde_json::json!({}));
+    }
+
+    // Stage 1: Direct parse after fence stripping
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(cleaned) {
+        return Ok(parsed);
+    }
+
+    // Stage 2: Escape unescaped control characters inside string literals & strip trailing commas
+    let mut escaped = String::with_capacity(cleaned.len() + 16);
+    let mut in_string = false;
+    let mut escape_next = false;
+    for ch in cleaned.chars() {
+        if escape_next {
+            escaped.push(ch);
+            escape_next = false;
+            continue;
+        }
+        if ch == '\\' && in_string {
+            escaped.push(ch);
+            escape_next = true;
+            continue;
+        }
+        if ch == '"' {
+            in_string = !in_string;
+            escaped.push(ch);
+            continue;
+        }
+        if in_string {
+            match ch {
+                '\n' => { escaped.push_str("\\n"); continue; }
+                '\r' => { escaped.push_str("\\r"); continue; }
+                '\t' => { escaped.push_str("\\t"); continue; }
+                _ => {}
+            }
+        }
+        escaped.push(ch);
+    }
+
+    // Remove trailing commas before `}` or `]` outside strings
+    let mut no_trailing = String::with_capacity(escaped.len());
+    let chars: Vec<char> = escaped.chars().collect();
+    let mut str_open = false;
+    let mut esc = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if esc {
+            no_trailing.push(ch);
+            esc = false;
+            i += 1;
+            continue;
+        }
+        if ch == '\\' && str_open {
+            no_trailing.push(ch);
+            esc = true;
+            i += 1;
+            continue;
+        }
+        if ch == '"' {
+            str_open = !str_open;
+            no_trailing.push(ch);
+            i += 1;
+            continue;
+        }
+        if !str_open && ch == ',' {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j < chars.len() && (chars[j] == '}' || chars[j] == ']') {
+                i += 1;
+                continue;
+            }
+        }
+        no_trailing.push(ch);
+        i += 1;
+    }
+
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&no_trailing) {
+        return Ok(parsed);
+    }
+
+    // Stage 3: Balance unclosed quotes and `{`/`[` brackets if truncated
+    let mut balanced = no_trailing;
+    if in_string {
+        balanced.push('"');
+    }
+    let mut stack: Vec<char> = Vec::new();
+    str_open = false;
+    esc = false;
+    for ch in balanced.chars() {
+        if esc {
+            esc = false;
+            continue;
+        }
+        if ch == '\\' && str_open {
+            esc = true;
+            continue;
+        }
+        if ch == '"' {
+            str_open = !str_open;
+            continue;
+        }
+        if !str_open {
+            match ch {
+                '{' => stack.push('}'),
+                '[' => stack.push(']'),
+                '}' | ']' => {
+                    if stack.last().copied() == Some(ch) {
+                        stack.pop();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    while balanced.ends_with(',') || balanced.ends_with(char::is_whitespace) {
+        if balanced.ends_with(',') {
+            balanced.pop();
+            break;
+        }
+        balanced.pop();
+    }
+    while let Some(closer) = stack.pop() {
+        balanced.push(closer);
+    }
+
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&balanced) {
+        return Ok(parsed);
+    }
+
+    Err("Malformed or truncated JSON tool arguments. Split large edits into smaller incremental write_file or patch_file calls.".to_string())
+}
+
 fn normalize_tool_arguments(val: &serde_json::Value) -> serde_json::Value {
     match val {
         serde_json::Value::Object(_) => val.clone(),
-        serde_json::Value::String(s) => {
-            let trimmed = s.trim();
-            // Models occasionally wrap the arguments JSON in a markdown fence
-            let cleaned = trimmed
-                .strip_prefix("```json")
-                .or_else(|| trimmed.strip_prefix("```"))
-                .unwrap_or(trimmed)
-                .trim()
-                .trim_end_matches("```")
-                .trim();
-            if cleaned.is_empty() {
-                return serde_json::json!({});
-            }
-            match serde_json::from_str::<serde_json::Value>(cleaned) {
-                Ok(parsed) => normalize_tool_arguments(&parsed),
-                Err(_) => {
-                    // Not valid JSON — do not guess fields; an empty object
-                    // lets execute_tool return its structured "missing path"
-                    // error so the model can correct the format.
-                    serde_json::json!({})
-                }
-            }
-        }
+        serde_json::Value::String(s) => match repair_malformed_tool_args_str(s) {
+            Ok(parsed) => match parsed {
+                serde_json::Value::Object(_) => parsed,
+                serde_json::Value::String(_) => normalize_tool_arguments(&parsed),
+                _ => serde_json::json!({}),
+            },
+            Err(err_msg) => serde_json::json!({
+                "__malformed_args_error": err_msg
+            }),
+        },
         // Null / numbers / bools / arrays are not argument maps
         _ => serde_json::json!({}),
     }
@@ -1688,7 +1836,7 @@ fn extract_json_tool_calls(content: &str) -> Option<Vec<ToolCall>> {
         let after_start = &search_str[start_idx + 7..];
         if let Some(end_idx) = after_start.find("```") {
             let json_str = after_start[..end_idx].trim();
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+            if let Ok(val) = repair_malformed_tool_args_str(json_str) {
                 if let Some(call) = parse_val_to_tool_call(&val, calls.len()) {
                     calls.push(call);
                 } else if let Some(arr) = val.as_array() {

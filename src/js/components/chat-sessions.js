@@ -20,9 +20,10 @@ const MAX_MESSAGES_PER_SESSION = 400;
 let sessions = [];
 let activeSessionId = null;
 let persistenceMode = 'disk'; // 'disk' | 'local'
+let hasLoadedFromDisk = false;
 
-export function initChatSessions() {
-  loadSessions();
+export async function initChatSessions() {
+  await loadSessions();
 
   const btnNewChat = document.getElementById('btn-new-chat');
   const welcomeBtnNewChat = document.getElementById('welcome-btn-new-chat');
@@ -207,12 +208,15 @@ function getWorkspaceKey(baseKey, wsPath) {
 }
 
 export async function onWorkspaceChanged(workspacePath) {
-  // Persist current session before switching
-  try {
-    saveSessionsToStorage();
-  } catch (_) {}
+  // Persist current session before switching ONLY if disk load completed and there is real content
+  if (hasLoadedFromDisk && sessions.some(s => Array.isArray(s.messages) && s.messages.length > 0)) {
+    try {
+      saveSessionsToStorage();
+    } catch (_) {}
+  }
 
   // STRICT ISOLATION: flush in-memory conversation and sessions
+  hasLoadedFromDisk = false;
   sessions = [];
   activeSessionId = null;
   state.conversation = [];
@@ -235,10 +239,12 @@ export async function onWorkspaceChanged(workspacePath) {
 
 export async function loadSessions(workspacePath = null) {
   const targetPath = workspacePath || state.workspace.rootPath || '';
+  let diskSucceeded = false;
   // Prefer disk persistence through the backend scoped to active workspace
   try {
     const fromDisk = await invoke('load_chat_sessions', { workspacePath: targetPath });
-    if (Array.isArray(fromDisk)) {
+    diskSucceeded = true;
+    if (Array.isArray(fromDisk) && fromDisk.length > 0) {
       sessions = fromDisk;
       persistenceMode = 'disk';
     } else {
@@ -259,6 +265,7 @@ export async function loadSessions(workspacePath = null) {
     const defaultSession = {
       id: 'session-' + Date.now(),
       title: 'Chat 1',
+      workspacePath: targetPath,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       mode: state.agentMode || 'agent_pro',
@@ -266,10 +273,16 @@ export async function loadSessions(workspacePath = null) {
     };
     sessions = [defaultSession];
     activeSessionId = defaultSession.id;
-    saveSessionsToStorage();
-  } else if (!activeSessionId || !sessions.find(s => s.id === activeSessionId)) {
-    activeSessionId = sessions[0].id;
-    saveSessionsToStorage();
+    hasLoadedFromDisk = diskSucceeded || persistenceMode === 'local';
+    // Only seed disk when diskSucceeded cleanly with empty state and messages exist
+    if (diskSucceeded && state.conversation && state.conversation.length > 0) {
+      saveSessionsToStorage();
+    }
+  } else {
+    hasLoadedFromDisk = true;
+    if (!activeSessionId || !sessions.find(s => s.id === activeSessionId)) {
+      activeSessionId = sessions[0].id;
+    }
   }
 
   sessions.forEach(normalizeFlags);
@@ -305,8 +318,21 @@ export function saveActiveSession() {
   const current = getActiveSession();
   if (!current) return;
 
-  // Ephemeral nudges/retry notices never belong to persisted history
-  current.messages = (state.conversation || []).filter(m => !m._ephemeral);
+  // Ephemeral nudges/retry notices never belong to persisted history;
+  // keep rich timelineEvents (~2 KB output cap), taskPlan, fileChanges & calibration intact.
+  current.messages = (state.conversation || [])
+    .filter(m => !m._ephemeral)
+    .map(m => {
+      if (!Array.isArray(m.timelineEvents)) return m;
+      return {
+        ...m,
+        timelineEvents: m.timelineEvents.map(ev =>
+          ev && typeof ev.outputSummary === 'string' && ev.outputSummary.length > 2048
+            ? { ...ev, outputSummary: ev.outputSummary.slice(0, 2048) }
+            : ev
+        ),
+      };
+    });
   current.mode = state.agentMode;
   current.updatedAt = new Date().toISOString();
   normalizeFlags(current);
@@ -350,6 +376,9 @@ export function createNewSession(title = null) {
   sessions.unshift(newSession);
   activeSessionId = newId;
   state.conversation = [];
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('orbital:session-reset'));
+  }
   saveSessionsToStorage();
 
   // Reset timeline UI to clean welcome hero (Image 2) with starter cards
@@ -371,6 +400,9 @@ export function switchSession(sessionId) {
 
   activeSessionId = target.id;
   state.conversation = target.messages || [];
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('orbital:session-reset'));
+  }
   saveSessionsToStorage();
 
   renderFullTimeline(state.conversation);
@@ -625,7 +657,12 @@ function formatRelativeTime(date) {
 }
 
 function saveSessionsToStorage() {
+  if (!hasLoadedFromDisk) return;
   sortSessions();
+  const wsPath = state.workspace.rootPath || '';
+  for (const s of sessions) {
+    if (!s.workspacePath && wsPath) s.workspacePath = wsPath;
+  }
   // Bound growth: oldest sessions beyond the cap are pruned (never the active one)
   if (sessions.length > MAX_SESSIONS) {
     const overflow = sessions.length - MAX_SESSIONS;
@@ -643,7 +680,6 @@ function saveSessionsToStorage() {
   }
 
   // Disk persistence (primary) — fire-and-forget with local fallback
-  const wsPath = state.workspace.rootPath || '';
   invoke('save_chat_sessions', { sessions, workspacePath: wsPath })
     .catch((e) => {
       if (persistenceMode !== 'local') {
@@ -690,4 +726,24 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('orbital:vfs-review-status', (e) => {
+    const { path, reviewStatus } = e?.detail || {};
+    if (!reviewStatus) return;
+    let updated = false;
+    for (const msg of state.conversation || []) {
+      if (!Array.isArray(msg?.fileChanges)) continue;
+      for (const fc of msg.fileChanges) {
+        if (!path || fc.path === path) {
+          fc.reviewStatus = reviewStatus;
+          updated = true;
+        }
+      }
+    }
+    if (updated) {
+      saveActiveSession();
+    }
+  });
 }
