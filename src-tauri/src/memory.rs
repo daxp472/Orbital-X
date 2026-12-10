@@ -120,6 +120,29 @@ impl MemoryService {
         Ok(true)
     }
 
+    pub fn clear_all_memories(workspace_root: &Path) -> Result<usize, String> {
+        let count = Self::load_memories(workspace_root).len();
+        let file = Self::get_memory_file(workspace_root);
+        crate::portable::safe_atomic_write(&file, b"[]")
+            .map_err(|e| format!("Failed to clear memory file: {}", e))?;
+
+        // Also clear mirrored workspace memory in C:\OrbitalX\memory\ if present
+        let core_mem_dir = crate::commands::system::orbital_core_dir().join("memory");
+        if core_mem_dir.exists() {
+            let norm = workspace_root.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+            let mut hash: u64 = 0xcbf29ce484222325;
+            for b in norm.as_bytes() {
+                hash ^= *b as u64;
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            let mirrored = core_mem_dir.join(format!("ws_{:016x}.json", hash));
+            if mirrored.exists() {
+                let _ = crate::portable::safe_atomic_write(&mirrored, b"[]");
+            }
+        }
+        Ok(count)
+    }
+
     pub fn search_memories(workspace_root: &Path, query: &str) -> Vec<ProjectMemory> {
         let memories = Self::load_memories(workspace_root);
         let q_lower = query.to_lowercase();
