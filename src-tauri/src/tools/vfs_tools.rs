@@ -48,11 +48,11 @@ impl ToolHandler for VfsShadowWriteTool {
     fn required_capability(&self) -> ToolCapability { ToolCapability::WriteFile }
     fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
-            let path_str = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let path_str = tool_path_arg(&args, "vfs_shadow_write")?;
             let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
             let engine = ctx.get_or_create_vfs_engine()?;
-            engine.write_file(Path::new(path_str), content).await?;
-            ctx.lsp_manager.sync_shadow_document(path_str, content).await;
+            engine.write_file(Path::new(&path_str), content).await?;
+            ctx.lsp_manager.sync_shadow_document(&path_str, content).await;
             let diffs = engine.get_pending_diffs().await;
             let file_diff = diffs.into_iter().find(|d| d.path == path_str);
             Ok(ToolOutput::new(serde_json::json!({ "staged": true, "path": path_str, "diff": file_diff })))
@@ -219,11 +219,25 @@ impl ToolHandler for PatchFileTool {
     fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
             let path = tool_path_arg(&args, "patch_file")?;
+            if path.split(&['/', '\\'][..]).any(|seg| seg == "..") {
+                return Err(ToolError::InvalidArgs(format!(
+                    "Rejected patch_file on '{}': parent directory traversal ('..') is not allowed.",
+                    path
+                )));
+            }
             let new_content = args
                 .get("new_content")
                 .or_else(|| args.get("replacement"))
                 .and_then(|c| c.as_str())
                 .ok_or_else(|| ToolError::InvalidArgs("Missing new_content".into()))?;
+            if let Some(old_text) = args.get("old_text").or_else(|| args.get("target")).and_then(|v| v.as_str()) {
+                if !old_text.is_empty() && old_text == new_content {
+                    return Err(ToolError::InvalidArgs(format!(
+                        "No-op patch rejected on '{}': new_content is identical to old_text.",
+                        path
+                    )));
+                }
+            }
             let desc = args.get("description").and_then(|d| d.as_str()).unwrap_or("Agent patch");
 
             if let Some(marker) = contains_placeholder_elision(new_content) {
