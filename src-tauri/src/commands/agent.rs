@@ -393,6 +393,13 @@ pub fn delete_memory(id: String, state: State<'_, AppState>) -> Result<bool, Str
     MemoryService::delete_memory(&root, &id)
 }
 
+#[tauri::command]
+pub fn clear_all_project_memory(state: State<'_, AppState>) -> Result<usize, String> {
+    let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+    let root = ws.get_root().ok_or("No workspace open")?;
+    MemoryService::clear_all_memories(&root)
+}
+
 
 #[tauri::command]
 pub async fn get_ollama_models(endpoint: Option<String>) -> Result<Vec<String>, String> {
@@ -444,9 +451,26 @@ pub async fn get_ollama_models(endpoint: Option<String>) -> Result<Vec<String>, 
 }
 
 
-fn chat_sessions_path_for_root(root: Option<&Path>) -> PathBuf {
+fn chat_sessions_dir() -> PathBuf {
     let sessions_dir = crate::commands::system::orbital_core_dir().join("sessions");
     let _ = std::fs::create_dir_all(&sessions_dir);
+    sessions_dir
+}
+
+fn chat_sessions_index_path() -> PathBuf {
+    chat_sessions_dir().join("sessions_index.json")
+}
+
+fn sanitize_session_filename(id: &str) -> String {
+    let clean: String = id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    if clean.is_empty() { "session".to_string() } else { clean }
+}
+
+fn chat_sessions_path_for_root(root: Option<&Path>) -> PathBuf {
+    let sessions_dir = chat_sessions_dir();
     if let Some(r) = root {
         // Deterministic workspace-scoped filename inside C:\OrbitalX\sessions\
         let norm = r.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
@@ -459,6 +483,10 @@ fn chat_sessions_path_for_root(root: Option<&Path>) -> PathBuf {
     } else {
         sessions_dir.join("_default.json")
     }
+}
+
+fn normalize_ws_str(s: &str) -> String {
+    s.trim().replace('\\', "/").trim_end_matches('/').to_ascii_lowercase()
 }
 
 #[tauri::command]
@@ -476,6 +504,32 @@ pub fn load_chat_sessions(
         state.workspace.lock().ok().and_then(|ws| ws.get_root())
     };
 
+    // 1. Primary: Unified master index in C:\OrbitalX\sessions\sessions_index.json
+    let index_path = chat_sessions_index_path();
+    if let Ok(bytes) = std::fs::read(&index_path) {
+        if let Ok(serde_json::Value::Array(all_sessions)) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            if !all_sessions.is_empty() {
+                if let Some(ref r) = root {
+                    let target_ws = normalize_ws_str(&r.to_string_lossy());
+                    let matching: Vec<serde_json::Value> = all_sessions
+                        .iter()
+                        .filter(|s| {
+                            let ws = s.get("workspacePath").and_then(|v| v.as_str()).unwrap_or("");
+                            ws.is_empty() || normalize_ws_str(ws) == target_ws
+                        })
+                        .cloned()
+                        .collect();
+                    if !matching.is_empty() {
+                        return Ok(serde_json::Value::Array(matching));
+                    }
+                } else {
+                    return Ok(serde_json::Value::Array(all_sessions));
+                }
+            }
+        }
+    }
+
+    // 2. Fallback: workspace-scoped file ws_<hash>.json or _default.json
     let path = chat_sessions_path_for_root(root.as_deref());
     match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
@@ -511,8 +565,72 @@ pub fn save_chat_sessions(
         state.workspace.lock().ok().and_then(|ws| ws.get_root())
     };
 
+    let ws_tag = root
+        .as_ref()
+        .map(|r| r.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    let incoming_arr = sessions.as_array().cloned().unwrap_or_default();
+
+    // 1. Write per-session atomic files in C:\OrbitalX\sessions\<session_id>.json
+    let sessions_dir = chat_sessions_dir();
+    let mut normalized_incoming = Vec::with_capacity(incoming_arr.len());
+    for mut sess in incoming_arr {
+        if let Some(obj) = sess.as_object_mut() {
+            let existing_ws = obj.get("workspacePath").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if existing_ws.is_empty() && !ws_tag.is_empty() {
+                obj.insert("workspacePath".to_string(), serde_json::Value::String(ws_tag.clone()));
+            }
+            if let Some(id) = obj.get("id").and_then(|v| v.as_str()) {
+                let sess_file = sessions_dir.join(format!("{}.json", sanitize_session_filename(id)));
+                if let Ok(bytes) = serde_json::to_vec_pretty(&serde_json::Value::Object(obj.clone())) {
+                    let _ = portable::safe_atomic_write(&sess_file, &bytes);
+                }
+            }
+        }
+        normalized_incoming.push(sess);
+    }
+
+    // 2. Merge into unified master index C:\OrbitalX\sessions\sessions_index.json
+    let index_path = chat_sessions_index_path();
+    let mut merged: Vec<serde_json::Value> = std::fs::read(&index_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok())
+        .unwrap_or_default();
+
+    let incoming_ids: std::collections::HashSet<String> = normalized_incoming
+        .iter()
+        .filter_map(|s| s.get("id").and_then(|v| v.as_str()).map(|x| x.to_string()))
+        .collect();
+    let target_ws_norm = normalize_ws_str(&ws_tag);
+
+    // Keep sessions from other workspaces or not in incoming_ids (if from another workspace)
+    merged.retain(|s| {
+        let sid = s.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        if incoming_ids.contains(sid) {
+            return false;
+        }
+        let s_ws = s.get("workspacePath").and_then(|v| v.as_str()).unwrap_or("");
+        if target_ws_norm.is_empty() {
+            !s_ws.is_empty()
+        } else {
+            normalize_ws_str(s_ws) != target_ws_norm
+        }
+    });
+    for sess in &normalized_incoming {
+        merged.push(sess.clone());
+    }
+    if merged.len() > 120 {
+        merged.truncate(120);
+    }
+    if let Ok(index_bytes) = serde_json::to_vec_pretty(&merged) {
+        portable::safe_atomic_write(&index_path, &index_bytes)
+            .map_err(|e| format!("Failed to write sessions_index.json: {}", e))?;
+    }
+
+    // 3. Also write workspace-scoped file for backwards compatibility
     let path = chat_sessions_path_for_root(root.as_deref());
-    let serialized = serde_json::to_string_pretty(&sessions).map_err(|e| e.to_string())?;
+    let serialized = serde_json::to_string_pretty(&normalized_incoming).map_err(|e| e.to_string())?;
     portable::safe_atomic_write(&path, serialized.as_bytes())
         .map_err(|e| format!("Failed to safely write chat sessions: {}", e))?;
     Ok(())
