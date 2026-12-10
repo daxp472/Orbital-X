@@ -242,7 +242,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       splash.classList.add('hidden');
     }, 1500);
   }
-  initChatSessions();
+  await initChatSessions();
   initTerminal();
   initUsageDashboard();
   initMemory();
