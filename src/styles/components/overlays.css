@@ -3844,3 +3844,47 @@ body,
   color: var(--text-secondary);
   line-height: 1.4;
 }
+
+/* ==========================================================================
+   Command Palette Fuzzy Highlights & Section Headers (#31)
+   ========================================================================== */
+.command-palette-section-header {
+  padding: 8px 12px 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.command-palette-section-header + .command-palette-item {
+  margin-top: 2px;
+}
+
+.command-palette-item + .command-palette-section-header {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.command-palette-item .cp-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-palette-item .cp-match {
+  background: color-mix(in srgb, var(--accent-cyan) 18%, transparent);
+  color: var(--accent-cyan);
+  font-weight: 600;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.command-palette input:focus-visible,
+.command-palette-item:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: -2px;
+}
