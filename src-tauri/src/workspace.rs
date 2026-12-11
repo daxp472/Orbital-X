@@ -772,6 +772,59 @@ impl WorkspaceService {
     }
 
     /// Finds a 1-indexed `(start_line, end_line)` range matching `old_text` using exact
+    /// Find the surrounding ~35 lines with 1-based line numbers closest to `old_text`.
+    pub fn find_closest_anchor_context(content: &str, old_text: &str, radius: usize) -> String {
+        let hay_lines: Vec<&str> = content.lines().collect();
+        if hay_lines.is_empty() {
+            return "(file is empty)".to_string();
+        }
+        let needle_tokens: std::collections::HashSet<String> = old_text
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|w| w.len() >= 2)
+            .map(|w| w.to_ascii_lowercase())
+            .collect();
+        let first_needle_line = old_text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        let mut best_idx = 0usize;
+        let mut best_score = 0isize;
+        let window_len = old_text.lines().count().clamp(1, 12);
+
+        for start in 0..hay_lines.len() {
+            let end = (start + window_len).min(hay_lines.len());
+            let mut score = 0isize;
+            if !first_needle_line.is_empty() && hay_lines[start].trim().to_ascii_lowercase().contains(&first_needle_line) {
+                score += 12;
+            }
+            if !needle_tokens.is_empty() {
+                let win_text = hay_lines[start..end].join(" ");
+                for tok in win_text.split(|c: char| !c.is_alphanumeric() && c != '_') {
+                    if tok.len() >= 2 && needle_tokens.contains(&tok.to_ascii_lowercase()) {
+                        score += 2;
+                    }
+                }
+            }
+            if score > best_score {
+                best_score = score;
+                best_idx = start;
+            }
+        }
+
+        let ctx_start = best_idx.saturating_sub(radius);
+        let ctx_end = (best_idx + radius + 1).min(hay_lines.len());
+        hay_lines[ctx_start..ctx_end]
+            .iter()
+            .enumerate()
+            .map(|(offset, line)| format!("{:>4} | {}", ctx_start + offset + 1, line))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Resolve a line range `(1-based inclusive start, 1-based inclusive end)` using exact
     /// line-block match first, then whitespace-trimmed fuzzy line-block matching.
     pub fn fuzzy_find_line_range(content: &str, old_text: &str) -> Result<(usize, usize), String> {
         let needle_lines: Vec<&str> = old_text.lines().collect();
@@ -780,7 +833,11 @@ impl WorkspaceService {
         }
         let hay_lines: Vec<&str> = content.lines().collect();
         if needle_lines.len() > hay_lines.len() {
-            return Err("old_text has more lines than the target file".into());
+            let snippet = Self::find_closest_anchor_context(content, old_text, 17);
+            return Err(format!(
+                "old_text has more lines ({}) than target file ({} lines). Closest file lines:\n{}",
+                needle_lines.len(), hay_lines.len(), snippet
+            ));
         }
 
         // 1. Exact line-slice match
@@ -794,9 +851,18 @@ impl WorkspaceService {
             return Ok(exact_hits[0]);
         }
         if exact_hits.len() > 1 {
+            let first_center = exact_hits[0].0.saturating_sub(1);
+            let ctx_start = first_center.saturating_sub(17);
+            let ctx_end = (first_center + 18).min(hay_lines.len());
+            let snippet = hay_lines[ctx_start..ctx_end]
+                .iter()
+                .enumerate()
+                .map(|(o, l)| format!("{:>4} | {}", ctx_start + o + 1, l))
+                .collect::<Vec<_>>()
+                .join("\n");
             return Err(format!(
-                "old_text matched {} locations (lines {:?}). Include 2-3 surrounding context lines to make it unique.",
-                exact_hits.len(), exact_hits
+                "old_text matched {} locations (lines {:?}). Include 2-3 surrounding context lines to make it unique. Context around first match:\n{}",
+                exact_hits.len(), exact_hits, snippet
             ));
         }
 
@@ -816,13 +882,26 @@ impl WorkspaceService {
             return Ok(fuzzy_hits[0]);
         }
         if fuzzy_hits.len() > 1 {
+            let first_center = fuzzy_hits[0].0.saturating_sub(1);
+            let ctx_start = first_center.saturating_sub(17);
+            let ctx_end = (first_center + 18).min(hay_lines.len());
+            let snippet = hay_lines[ctx_start..ctx_end]
+                .iter()
+                .enumerate()
+                .map(|(o, l)| format!("{:>4} | {}", ctx_start + o + 1, l))
+                .collect::<Vec<_>>()
+                .join("\n");
             return Err(format!(
-                "old_text fuzzily matched {} locations (lines {:?}). Include more surrounding lines.",
-                fuzzy_hits.len(), fuzzy_hits
+                "old_text fuzzily matched {} locations (lines {:?}). Include more surrounding lines. Context around first match:\n{}",
+                fuzzy_hits.len(), fuzzy_hits, snippet
             ));
         }
 
-        Err("old_text did not match any lines in the file. Call read_file_lines first to inspect exact lines.".into())
+        let closest_snippet = Self::find_closest_anchor_context(content, old_text, 17);
+        Err(format!(
+            "old_text did not match any lines in the file. Closest matching region (35 lines with line numbers):\n{}",
+            closest_snippet
+        ))
     }
 
     /// Apply a targeted patch: replace lines [start_line..end_line] with new_content.
