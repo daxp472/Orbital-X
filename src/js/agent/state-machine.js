@@ -84,6 +84,7 @@ import {
   riskLabelFor,
   appendToolBox,
   updateToolBoxStatus,
+  updateToolBoxLspBadge,
   appendThinkingIndicator,
   removeThinkingIndicator,
   renderPlanCard,
@@ -1380,16 +1381,23 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     if (!turnModifiedFiles || turnModifiedFiles.size === 0) return undefined;
     const list = [];
     for (const [fPath, info] of turnModifiedFiles.entries()) {
-      const oldLines = typeof info?.oldContent === 'string' && info.oldContent.length > 0 ? info.oldContent.split('\n').length : 0;
-      const newLines = typeof info?.newContent === 'string' && info.newContent.length > 0 ? info.newContent.split('\n').length : 0;
-      const additions = info?.diff?.additions ?? Math.max(0, newLines - oldLines);
-      const deletions = info?.diff?.deletions ?? Math.max(0, oldLines - newLines);
+      const oldText = typeof info?.oldContent === 'string' ? info.oldContent : '';
+      const newText = typeof info?.newContent === 'string' ? info.newContent : '';
+      const oldLines = oldText.length > 0 ? oldText.split('\n').length : 0;
+      const newLines = newText.length > 0 ? newText.split('\n').length : 0;
+      const diffMeta = computeCompactDiffAndRange(oldText, newText, 40);
+      const action = info?.action || (info?.isNew ? 'Created' : 'Modified');
+      const additions = info?.diff?.additions ?? diffMeta.additions ?? Math.max(0, newLines - oldLines);
+      const deletions = info?.diff?.deletions ?? diffMeta.deletions ?? Math.max(0, oldLines - newLines);
       list.push({
         path: fPath,
+        action,
         additions,
         deletions,
+        lineRange: info?.lineRange || diffMeta.lineRange || null,
+        diffSnippet: info?.diffSnippet || diffMeta.diffSnippet || '',
         isNew: Boolean(info?.isNew),
-        reviewStatus: info?.reviewStatus || 'Pending',
+        reviewStatus: info?.reviewStatus || (action === 'Deleted' ? 'Accepted' : 'Pending'),
       });
     }
     return list.length > 0 ? list : undefined;
@@ -1397,11 +1405,12 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
 
   const attachTurnArtifactsToAssistantMsg = (calibration) => {
     const fileChanges = buildSerializedFileChanges();
+    const items = turnTimelineEvents.length > 0 ? turnTimelineEvents.slice() : undefined;
     const msg = [...state.conversation].reverse().find(m => m.role === 'assistant' && m.mid === turnAssistantMid);
     if (msg) {
       msg.content = accumulatedNarrative || msg.content || '';
       if (calibration) msg.calibration = calibration;
-      if (turnTimelineEvents.length > 0) msg.timelineEvents = turnTimelineEvents.slice();
+      if (items) msg.timelineItems = items;
       if (turnTaskPlanSnapshot) msg.taskPlan = turnTaskPlanSnapshot;
       if (fileChanges) msg.fileChanges = fileChanges;
     } else {
@@ -1411,7 +1420,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         timestamp: Date.now(),
         mid: turnAssistantMid,
         calibration: calibration || undefined,
-        timelineEvents: turnTimelineEvents.length > 0 ? turnTimelineEvents.slice() : undefined,
+        timelineItems: items,
         taskPlan: turnTaskPlanSnapshot || undefined,
         fileChanges,
       });
@@ -1884,7 +1893,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       evidenceLedger.recordToolCall(toolCall, toolResult);
       renderRichToolResult(toolCall, toolResult);
 
-      // Capture structured tool execution for rich timeline persistence (~2 KB cap)
+      // Capture structured tool execution for rich timeline persistence (<= 2.5 KB cap)
       const parsedToolArgs = (() => {
         if (toolCall.arguments && typeof toolCall.arguments === 'object') return toolCall.arguments;
         if (typeof toolCall.arguments === 'string') {
@@ -1905,18 +1914,43 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
           return '';
         }
       })();
+      const modInfo = (toolTarget && turnModifiedFiles?.get(toolTarget)) || null;
+      const lineRange = modInfo?.lineRange || (parsedToolArgs.start_line ? `L${parsedToolArgs.start_line}–${parsedToolArgs.end_line || parsedToolArgs.start_line}` : null);
+      const summaryHeader = formatToolSummaryHeader({
+        name: toolCall.name,
+        target: toolTarget,
+        lineRange,
+        status: toolStatus,
+        durationMs: toolDurationMs,
+        exitCode: toolResult?.exit_code ?? null,
+        isNew: modInfo?.isNew,
+      });
+      const lspCheck = typeof toolResult?._lspNewErrorsCount === 'number'
+        ? (toolResult._lspNewErrorsCount > 0 ? `${toolResult._lspNewErrorsCount} new error${toolResult._lspNewErrorsCount > 1 ? 's' : ''}` : '0 errors')
+        : null;
       turnTimelineEvents.push({
         type: 'tool',
         id: toolCall.id || ('tool_' + Date.now()),
         name: toolCall.name,
+        summaryHeader,
         target: String(toolTarget).slice(0, 140),
+        lineRange,
+        lspCheck,
         argsSummary: JSON.stringify(parsedToolArgs).slice(0, 600),
         status: toolStatus,
         durationMs: toolDurationMs,
         exitCode: toolResult?.exit_code ?? null,
-        outputSummary: String(rawOutStr || '').slice(0, 2048),
+        outputSummary: String(rawOutStr || '').slice(0, 2560),
         timestamp: Date.now(),
       });
+      if (toolResult?.lsp_post_edit_alert) {
+        turnTimelineEvents.push({
+          type: 'error',
+          title: `LSP Post-Edit Alert (${toolTarget})`,
+          message: String(toolResult.lsp_post_edit_alert).slice(0, 600),
+          timestamp: Date.now(),
+        });
+      }
       if (toolStatus === 'blocked' && rawErrStr) {
         turnTimelineEvents.push({
           type: 'error',
@@ -2234,6 +2268,76 @@ export function repairMalformedToolArgs(rawArgs) {
   };
 }
 
+function isCodeFileForLsp(filePath) {
+  return /\.(?:ts|tsx|js|jsx|mjs|cjs|rs|py|go|java|c|cpp|h|css|json)$/i.test(String(filePath || '').trim());
+}
+
+function diagSignature(d) {
+  return `${String(d?.severity || '').toLowerCase()}:${d?.range?.start?.line ?? 0}:${d?.code || ''}:${d?.message || ''}`;
+}
+
+function computeCompactDiffAndRange(oldText = '', newText = '', maxLines = 40) {
+  const oldLines = oldText ? String(oldText).split('\n') : [];
+  const newLines = newText ? String(newText).split('\n') : [];
+  let start = 0;
+  while (start < oldLines.length && start < newLines.length && oldLines[start] === newLines[start]) {
+    start++;
+  }
+  let oldEnd = oldLines.length - 1;
+  let newEnd = newLines.length - 1;
+  while (oldEnd >= start && newEnd >= start && oldLines[oldEnd] === newLines[newEnd]) {
+    oldEnd--;
+    newEnd--;
+  }
+  const deletions = Math.max(0, oldEnd - start + 1);
+  const additions = Math.max(0, newEnd - start + 1);
+  const rangeStart = start + 1;
+  const rangeEnd = Math.max(rangeStart, newEnd + 1);
+  const lineRange = (additions > 0 || deletions > 0) ? `L${rangeStart}–${rangeEnd}` : null;
+
+  const hunks = [];
+  if (additions > 0 || deletions > 0) {
+    hunks.push(`@@ -${rangeStart},${deletions} +${rangeStart},${additions} @@`);
+    const ctxPreStart = Math.max(0, start - 2);
+    for (let i = ctxPreStart; i < start; i++) hunks.push(`  ${oldLines[i]}`);
+    for (let i = start; i <= oldEnd; i++) {
+      if (hunks.length >= maxLines) break;
+      hunks.push(`- ${oldLines[i]}`);
+    }
+    for (let i = start; i <= newEnd; i++) {
+      if (hunks.length >= maxLines) break;
+      hunks.push(`+ ${newLines[i]}`);
+    }
+  }
+  return {
+    additions,
+    deletions,
+    lineRange,
+    diffSnippet: hunks.slice(0, maxLines).join('\n'),
+  };
+}
+
+function formatToolSummaryHeader({ name, target, lineRange, status, durationMs, exitCode, isNew }) {
+  const shortTarget = target ? String(target).split(/[\\/]/).slice(-2).join('/') : '';
+  const durLabel = durationMs ? (durationMs < 1000 ? `${durationMs}ms` : `${(durationMs / 1000).toFixed(1)}s`) : '';
+  if (name === 'patch_file' || name === 'write_file' || name === 'vfs_shadow_write') {
+    const verb = isNew ? 'Created' : 'Edited';
+    const rangeTxt = lineRange ? ` (${lineRange})` : '';
+    return `${verb} ${shortTarget || target}${rangeTxt}`;
+  }
+  if (name === 'delete_file') return `Deleted ${shortTarget || target}`;
+  if (name === 'run_command') {
+    const exitPart = exitCode !== null && exitCode !== undefined ? `exit ${exitCode}` : status;
+    return `Ran ${String(target || '').slice(0, 48)}${durLabel ? ` (${exitPart} · ${durLabel})` : ` (${exitPart})`}`;
+  }
+  if (name === 'read_file' || name === 'read_file_lines') {
+    return `Read ${shortTarget || target}`;
+  }
+  if (name === 'read_skill') return `Loaded skill ${target}`;
+  if (name === 'inspect_mcp_server') return `Inspected MCP ${target}`;
+  return shortTarget ? `${name} · ${shortTarget}` : name;
+}
+
 export async function processToolCallWithPolicy(toolCall) {
   const { name } = toolCall;
   // Multi-stage JSON repair for stringified tool arguments
@@ -2458,12 +2562,26 @@ export async function processToolCallWithPolicy(toolCall) {
   else if (name === 'query_information_directory') opSummary = `Querying Knowledge Library: ${args.query || 'past data'}`;
   updateLiveActivityOp(opSummary);
 
-  // Pre-capture original file content for files about to be modified
+  // Pre-capture original file content & LSP diagnostics snapshot before modifying a file
   let preToolFileContent = '';
-  if (['write_file', 'patch_file'].includes(name) && args && args.path) {
+  if (['write_file', 'patch_file', 'vfs_shadow_write', 'delete_file'].includes(name) && args && args.path) {
     try {
       const prev = await invoke('read_file', { path: args.path });
       preToolFileContent = prev?.content || '';
+    } catch (_) {}
+  }
+  const shouldAutoLspCheck = ['write_file', 'patch_file', 'vfs_shadow_write'].includes(name) && args?.path && isCodeFileForLsp(args.path);
+  const beforeLspErrorKeys = new Set();
+  if (shouldAutoLspCheck) {
+    try {
+      const beforeDiags = await invoke('lsp_get_diagnostics', { path: args.path });
+      if (Array.isArray(beforeDiags)) {
+        for (const d of beforeDiags) {
+          if (String(d?.severity || '').toLowerCase() === 'error') {
+            beforeLspErrorKeys.add(diagSignature(d));
+          }
+        }
+      }
     } catch (_) {}
   }
 
@@ -2514,11 +2632,35 @@ export async function processToolCallWithPolicy(toolCall) {
         success: output?.success !== false,
       });
     }
-    if (['write_file', 'patch_file', 'delete_file'].includes(name)) {
+    if (['write_file', 'patch_file', 'delete_file', 'vfs_shadow_write'].includes(name)) {
       diffDeck.refresh();
     }
 
     updateToolBoxStatus(toolBoxId, 'Success', 'success');
+
+    // Closed-Loop Automatic Post-Edit LSP Diagnostic Check (~380ms debounce for didChange)
+    if (shouldAutoLspCheck && !output?.error) {
+      try {
+        await new Promise((r) => setTimeout(r, 380));
+        const afterDiags = await invoke('lsp_get_diagnostics', { path: args.path });
+        const afterErrors = Array.isArray(afterDiags)
+          ? afterDiags.filter((d) => String(d?.severity || '').toLowerCase() === 'error')
+          : [];
+        const newErrors = afterErrors.filter((d) => !beforeLspErrorKeys.has(diagSignature(d)));
+        updateToolBoxLspBadge(toolBoxId, newErrors.length);
+        if (output && typeof output === 'object') {
+          output._lspNewErrorsCount = newErrors.length;
+          if (newErrors.length > 0) {
+            const formattedErrs = newErrors.slice(0, 6).map((d) => {
+              const ln = (d?.range?.start?.line ?? 0) + 1;
+              const codeTag = d?.code ? ` [${d.code}]` : '';
+              return `- Line ${ln}${codeTag}: ${d?.message || 'Syntax/Type error'}`;
+            }).join('\n');
+            output.lsp_post_edit_alert = `[LSP Post-Edit Alert] Your edit to ${args.path} introduced ${newErrors.length} new diagnostic error(s). Fix these immediately before proceeding:\n${formattedErrs}`;
+          }
+        }
+      } catch (_) {}
+    }
 
     // Track read files in session for Read-Before-Write enforcement
     if (!output?.error) {
@@ -2602,8 +2744,8 @@ export async function processToolCallWithPolicy(toolCall) {
       } catch (_) {}
     }
 
-    // If writing or patching a file succeeded, stage for review and update Monaco diff
-    if (['write_file', 'patch_file'].includes(name) && args && args.path) {
+    // If writing, patching, or shadow-writing a file succeeded, stage for review and update Monaco diff
+    if (['write_file', 'patch_file', 'vfs_shadow_write'].includes(name) && args && args.path && !output?.error) {
       let postToolFileContent = output?.diff?.shadow_content ?? args.content;
       if (postToolFileContent === undefined || postToolFileContent === null) {
         try {
@@ -2618,16 +2760,23 @@ export async function processToolCallWithPolicy(toolCall) {
           }
         }
       }
-      const isNewFile = output?.diff?.status === 'Created' || (!preToolFileContent && name === 'write_file');
+      const prevEntry = runtimeState.turnModifiedFiles?.get(args.path);
+      const baseOldContent = prevEntry ? prevEntry.oldContent : preToolFileContent;
+      const isNewFile = prevEntry ? prevEntry.isNew : (output?.diff?.status === 'Created' || (!preToolFileContent && name === 'write_file'));
+      const diffMeta = computeCompactDiffAndRange(baseOldContent, postToolFileContent, 40);
       runtimeState.turnModifiedFiles?.set(args.path, {
-        oldContent: preToolFileContent,
+        oldContent: baseOldContent,
         newContent: postToolFileContent,
         isNew: isNewFile,
-        diff: output?.diff || null
+        action: isNewFile ? 'Created' : 'Modified',
+        lineRange: diffMeta.lineRange,
+        diffSnippet: diffMeta.diffSnippet,
+        diff: output?.diff || null,
+        reviewStatus: prevEntry?.reviewStatus || 'Pending',
       });
       try {
         const { showVfsFileReview } = await import('../editor/monaco.js');
-        showVfsFileReview(args.path, preToolFileContent, postToolFileContent, output?.diff);
+        showVfsFileReview(args.path, baseOldContent, postToolFileContent, output?.diff);
       } catch (e) {
         console.warn('Failed to launch in-editor file review:', e);
       }
@@ -2635,7 +2784,18 @@ export async function processToolCallWithPolicy(toolCall) {
       window.dispatchEvent(new CustomEvent('orbital:file-written', { detail: { path: args.path } }));
       import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
       showToast(`✅ Agent modified: ${args.path.split(/[/\\]/).pop()}`, 'success', 2200);
-    } else if (name === 'delete_file' && args.path) {
+    } else if (name === 'delete_file' && args.path && !output?.error) {
+      const diffMeta = computeCompactDiffAndRange(preToolFileContent, '', 40);
+      runtimeState.turnModifiedFiles?.set(args.path, {
+        oldContent: preToolFileContent,
+        newContent: '',
+        isNew: false,
+        action: 'Deleted',
+        lineRange: diffMeta.lineRange,
+        diffSnippet: diffMeta.diffSnippet,
+        diff: null,
+        reviewStatus: 'Accepted',
+      });
       window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: 'delete_file', path: args.path, source: 'ai' } }));
       showToast(`✅ Agent deleted: ${args.path}`, 'success', 2500);
     } else if ((name === 'delete_directory' || name === 'delete_folder') && args.path) {
