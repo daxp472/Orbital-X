@@ -102,6 +102,9 @@ pub async fn run_orbital_doctor(state: State<'_, AppState>) -> Result<DoctorResu
     // 6. Rules / Skill Syntax
     checks.extend(check_skills(&ws_root));
 
+    // 7. RAM Context Spillover Pool
+    checks.push(check_ram_cache(&state));
+
     // Compute overall status
     let has_error = checks.iter().any(|c| c.status == "error");
     let has_warning = checks.iter().any(|c| c.status == "warning");
@@ -582,6 +585,41 @@ fn validate_skill_frontmatter(content: &str) -> bool {
         || frontmatter.lines().any(|l| l.trim().starts_with("when_to_use:"));
 
     has_name && has_description && has_when_to_use
+}
+
+fn check_ram_cache(state: &State<'_, AppState>) -> DoctorCheck {
+    let ram = crate::commands::system::get_system_ram_info().ok();
+    let stats = state.context_cache.try_read().ok().map(|s| s.stats());
+    match (ram, stats) {
+        (Some(r), Some(st)) => {
+            if st.enabled {
+                DoctorCheck::ok(
+                    "ram_context_pool",
+                    "memory",
+                    &format!(
+                        "Active ({} GB alloc: {:.1} MB / {} MB used, {} chunks, {} hits · {:.1} GB system RAM)",
+                        st.alloc_gb, st.used_mb, st.budget_mb, st.chunk_count, st.recall_hits, r.total_ram_gb
+                    ),
+                )
+            } else if r.total_ram_gb >= 20.0 {
+                DoctorCheck::warning(
+                    "ram_context_pool",
+                    "memory",
+                    &format!(
+                        "Disabled ({:.1} GB system RAM detected — {} GB pool recommended in Settings → Performance/Memory)",
+                        r.total_ram_gb, r.recommended_pool_gb
+                    ),
+                )
+            } else {
+                DoctorCheck::ok(
+                    "ram_context_pool",
+                    "memory",
+                    &format!("Disabled ({:.1} GB system RAM detected)", r.total_ram_gb),
+                )
+            }
+        }
+        _ => DoctorCheck::warning("ram_context_pool", "memory", "RAM context pool stats unavailable"),
+    }
 }
 
 #[cfg(test)]
