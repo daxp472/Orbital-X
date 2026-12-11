@@ -2,6 +2,7 @@
 
 pub mod boilerplate;
 pub mod commands;
+pub mod context_cache;
 pub mod diagnostics;
 pub mod isolation;
 pub mod lsp;
@@ -25,8 +26,9 @@ mod workspace;
 use policy::AgentMode;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter, Manager};
 use terminal::InteractiveTerminalManager;
 use tokio_util::sync::CancellationToken;
 use workspace::WorkspaceService;
@@ -47,6 +49,10 @@ pub struct AppState {
     pub tool_registry: Arc<tools::ToolRegistry>,
     pub mcp_manager: Arc<mcp::McpManager>,
     pub lsp_manager: Arc<lsp::LspManager>,
+    pub context_cache: Arc<RwLock<context_cache::RamContextStore>>,
+    pub is_shutting_down: Arc<AtomicBool>,
+    pub shutdown_complete: Arc<AtomicBool>,
+    pub shutdown_frontend_notify: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -54,6 +60,8 @@ impl AppState {
         let tool_registry = Arc::new(tools::ToolRegistry::with_builtin_handlers());
         let mcp_manager = mcp::McpManager::new(tool_registry.clone());
         let lsp_manager = lsp::LspManager::new();
+        let (ram_enabled, ram_gb) = commands::system::read_ram_cache_config_sync();
+        let context_cache = Arc::new(RwLock::new(context_cache::RamContextStore::new(ram_enabled, ram_gb)));
         Self {
             workspace: Arc::new(Mutex::new(WorkspaceService::new())),
             active_mode: Arc::new(RwLock::new(AgentMode::Dev)),
@@ -68,6 +76,10 @@ impl AppState {
             tool_registry,
             mcp_manager,
             lsp_manager,
+            context_cache,
+            is_shutting_down: Arc::new(AtomicBool::new(false)),
+            shutdown_complete: Arc::new(AtomicBool::new(false)),
+            shutdown_frontend_notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -95,6 +107,45 @@ impl Default for AppState {
     }
 }
 
+pub async fn run_graceful_shutdown_sequence(app: AppHandle) {
+    let state = app.state::<AppState>();
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(3500), async {
+        // Step A: Cancel active agent ops & allow frontend 600ms max to flush sessions/config
+        let notify_fut = state.shutdown_frontend_notify.notified();
+        if let Ok(mut ops) = state.active_ops.lock() {
+            for (_, tok) in ops.drain() {
+                tok.cancel();
+            }
+        }
+        let _ = app.emit("orbital:app-shutting-down", ());
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(600), notify_fut).await;
+
+        // Step B & C: Flush RAM Context Pool to Knowledge Directory & free/shrink RAM to 0 MB
+        let ws_root = state.workspace.try_lock().ok().and_then(|w| w.get_root());
+        if let Ok(mut cache) = state.context_cache.write() {
+            let _ = cache.flush_to_knowledge_dir("session_snapshots", ws_root.as_deref());
+            cache.purge_and_shrink();
+        }
+
+        // Step D: Tear down child LSP servers, stdio MCP servers, and PTY terminals cleanly
+        let lsp = state.lsp_manager.clone();
+        let mcp = state.mcp_manager.clone();
+        let _ = tokio::join!(
+            lsp.shutdown_all(),
+            mcp.shutdown_all(),
+            state.terminal_mgr.close_all_sessions(),
+        );
+    })
+    .await;
+
+    // Step E: Mark complete and exit cleanly
+    state.shutdown_complete.store(true, Ordering::SeqCst);
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.destroy();
+    }
+    app.exit(0);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // True Portable Mode: detect sibling Data/ directory, PORTABLE marker, or --portable flag
@@ -117,7 +168,6 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState::new())
         .setup(|app| {
-            use tauri::Manager;
             let state = app.state::<AppState>();
             state.mcp_manager.set_app_handle(app.handle().clone());
             state.lsp_manager.set_app_handle(app.handle().clone());
@@ -127,6 +177,21 @@ pub fn run() {
                 mcp_mgr.reload_from_disk(None).await;
             });
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle().clone();
+                let state = app.state::<AppState>();
+                if state.shutdown_complete.load(Ordering::SeqCst) {
+                    return;
+                }
+                api.prevent_close();
+                if !state.is_shutting_down.swap(true, Ordering::SeqCst) {
+                    tauri::async_runtime::spawn(async move {
+                        run_graceful_shutdown_sequence(app).await;
+                    });
+                }
+            }
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -243,6 +308,15 @@ pub fn run() {
             commands::agent::ollama_model_info,
             commands::agent::ollama_running_models,
             commands::system::get_hardware_info,
+            commands::system::get_system_ram_info,
+            commands::system::configure_ram_context_cache,
+            commands::system::stash_and_clear_ram_context,
+            commands::system::clear_ram_context_cache,
+            commands::system::frontend_shutdown_flushed,
+            commands::system::execute_graceful_shutdown,
+            commands::system::get_ram_context_stats,
+            commands::system::store_ram_context_chunk,
+            commands::system::recall_ram_context_chunks,
             commands::agent::list_installed_extensions,
             commands::agent::install_extension_from_manifest,
             commands::agent::install_extension_from_folder,
