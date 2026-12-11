@@ -30,9 +30,11 @@ import {
   clearAgentContext,
   compactAgentContext,
   estimateTokens,
+  estimateMessagesTokens,
   getEffectiveNumCtx,
   buildContextWindow,
   compressStaleToolOutputs,
+  buildParallelTurnContext,
   compactToolResult,
   toolResultForContext,
   resolveFileMentions,
@@ -340,7 +342,7 @@ export function getAgentFlags() {
   return { ...agentFlags };
 }
 
-export async function saveGlobalAgentConfig() {
+export async function saveGlobalAgentConfig(extra = {}) {
   try {
     const config = {
       effort: agentFlags.effort ?? state.ai?.settings?.effort ?? 'medium',
@@ -349,6 +351,8 @@ export async function saveGlobalAgentConfig() {
       ultracode: Boolean(agentFlags.ultracode ?? state.ai?.settings?.ultracodeEnabled ?? false),
       model: state.ai?.model || '',
       advanced_slash_commands: localStorage.getItem('orbital_advanced_slash_commands') === 'true',
+      ram_cache_enabled: extra.ram_cache_enabled ?? (localStorage.getItem('orbital_ram_cache_enabled') === 'true'),
+      ram_cache_gb: Number(extra.ram_cache_gb ?? (localStorage.getItem('orbital_ram_cache_gb') || 1)),
     };
     await invoke('save_global_agent_config', { config });
   } catch (_) {}
@@ -380,6 +384,48 @@ export async function loadGlobalAgentConfig() {
       if (typeof cfg.advanced_slash_commands === 'boolean') {
         localStorage.setItem('orbital_advanced_slash_commands', String(cfg.advanced_slash_commands));
       }
+      if (typeof cfg.ram_cache_enabled === 'boolean') {
+        localStorage.setItem('orbital_ram_cache_enabled', String(cfg.ram_cache_enabled));
+        if (state.ai?.settings) state.ai.settings.ramCacheEnabled = cfg.ram_cache_enabled;
+      }
+      if (Number.isFinite(Number(cfg.ram_cache_gb))) {
+        localStorage.setItem('orbital_ram_cache_gb', String(cfg.ram_cache_gb));
+        if (state.ai?.settings) state.ai.settings.ramCacheGb = Number(cfg.ram_cache_gb);
+      }
+      const ramEnabled = localStorage.getItem('orbital_ram_cache_enabled') === 'true';
+      const ramGb = Number(localStorage.getItem('orbital_ram_cache_gb') || 1);
+      if (state.ai?.settings) {
+        state.ai.settings.ramCacheEnabled = ramEnabled;
+        state.ai.settings.ramCacheGb = ramGb;
+      }
+      await invoke('configure_ram_context_cache', {
+        enabled: ramEnabled,
+        allocGb: ramGb,
+      }).catch(() => {});
+    } else {
+      // Auto-recommend and enable High-RAM cache if >= 20 GB RAM on first boot
+      try {
+        const hw = await invoke('get_system_ram_info');
+        if (hw && Number(hw.totalRamGb) >= 20 && localStorage.getItem('orbital_ram_cache_enabled') === null) {
+          const recGb = Number(hw.recommendedPoolGb || 2);
+          localStorage.setItem('orbital_ram_cache_enabled', 'true');
+          localStorage.setItem('orbital_ram_cache_gb', String(recGb));
+          if (state.ai?.settings) {
+            state.ai.settings.ramCacheEnabled = true;
+            state.ai.settings.ramCacheGb = recGb;
+          }
+          await invoke('configure_ram_context_cache', { enabled: true, allocGb: recGb }).catch(() => {});
+          await saveGlobalAgentConfig({ ram_cache_enabled: true, ram_cache_gb: recGb });
+        } else {
+          const ramEnabled = localStorage.getItem('orbital_ram_cache_enabled') === 'true';
+          const ramGb = Number(localStorage.getItem('orbital_ram_cache_gb') || 1);
+          if (state.ai?.settings) {
+            state.ai.settings.ramCacheEnabled = ramEnabled;
+            state.ai.settings.ramCacheGb = ramGb;
+          }
+          await invoke('configure_ram_context_cache', { enabled: ramEnabled, allocGb: ramGb }).catch(() => {});
+        }
+      } catch (_) {}
     }
   } catch (_) {}
 }
@@ -414,7 +460,10 @@ export function stopAgentTurn() {
 }
 
 export function initAgent() {
-  loadGlobalAgentConfig();
+  loadGlobalAgentConfig().then(() => {
+    const activeMsgs = state.conversation.filter(m => !m._ephemeral && !m._compactedOut);
+    updateContextMeter(estimateMessagesTokens(activeMsgs), getEffectiveNumCtx(), null);
+  }).catch(() => {});
   const sendBtn = document.getElementById('btn-agent-send');
   const stopBtn = document.getElementById('btn-agent-stop');
   const inputElem = document.getElementById('agent-input');
@@ -435,12 +484,40 @@ export function initAgent() {
       e.stopPropagation();
       const isVisible = ctxPopover.style.display !== 'none';
       ctxPopover.style.display = isVisible ? 'none' : 'flex';
+      if (!isVisible) {
+        updateContextMeter(null, getEffectiveNumCtx(), null);
+      }
     });
 
-    document.getElementById('popover-btn-compact')?.addEventListener('click', (e) => {
+    document.getElementById('popover-btn-compact')?.addEventListener('click', async (e) => {
       e.stopPropagation();
       ctxPopover.style.display = 'none';
-      compactAgentContext();
+      await compactAgentContext(false, { sessionId: 'active', taskPlan: null, modifiedFiles: [] });
+    });
+
+    document.getElementById('popover-btn-stash-ram')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        const res = await invoke('stash_and_clear_ram_context');
+        const count = res?.report?.chunksWritten ?? res?.purgedChunks ?? 0;
+        showToast(`Stashed ${count} RAM chunks to Knowledge Dir (0.0 MB in RAM)`, 'success');
+        updateContextMeter(null, getEffectiveNumCtx(), null);
+        window.dispatchEvent(new CustomEvent('orbital:ram-cache-updated'));
+      } catch (err) {
+        showToast(`RAM stash failed: ${err}`, 'error');
+      }
+    });
+
+    document.getElementById('popover-btn-clear-ram')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        await invoke('clear_ram_context_cache');
+        showToast('Cleared RAM context pool (0.0 MB)', 'info');
+        updateContextMeter(null, getEffectiveNumCtx(), null);
+        window.dispatchEvent(new CustomEvent('orbital:ram-cache-updated'));
+      } catch (err) {
+        showToast(`RAM clear failed: ${err}`, 'error');
+      }
     });
 
     document.getElementById('popover-btn-clear')?.addEventListener('click', (e) => {
@@ -669,8 +746,8 @@ export function initAgent() {
   document.getElementById('btn-clear-agent-context')?.addEventListener('click', () => {
     clearAgentContext();
   });
-  document.getElementById('btn-compact-context')?.addEventListener('click', () => {
-    compactAgentContext();
+  document.getElementById('btn-compact-context')?.addEventListener('click', async () => {
+    await compactAgentContext(false, { sessionId: 'active', taskPlan: null, modifiedFiles: [] });
   });
 }
 
@@ -1337,6 +1414,12 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   const liveTodoBlock = buildLiveTodoBlock(plan || state.orchestrator?.activePlan);
 
   const mcpCapabilitiesBlock = buildMcpCapabilitiesBlock(getCachedMcpServers(), initialUserPrompt);
+  const verifiedKnowledgeBlock = await buildParallelTurnContext({
+    promptText: initialUserPrompt,
+    workspaceRoot: state.workspace?.rootPath || '',
+    sessionId: 'active',
+    latencyBudgetMs: 150,
+  });
 
   let systemPrompt = assembleStructuredPrompt({
     mode: state.agentMode,
@@ -1348,6 +1431,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     mcpCapabilitiesBlock,
     liveTodoBlock,
     memoryContext,
+    verifiedKnowledgeBlock,
     completedActionsBlock,
     userDecisionsBlock,
     continuityBlock: conversationalContinuityBlock,
@@ -1370,7 +1454,8 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   runtimeState.activeTurnCard = activeTurnCard;
   let accumulatedNarrative = '';
   let turnHasFinalized = false;
-  let turnHasAutoCompacted = false;
+  let lastObservedPromptTokens = 0;
+  let lastCompactedMsgCount = 0;
   let proseDumpNudgeCount = 0;
 
   // Structured Rich Timeline metadata captured per assistant turn for durable session persistence
@@ -1431,11 +1516,19 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   let lastErrorHash = null;
   let consecutiveSameErrorCount = 0;
   const errorHashCounts = new Map();
-  const hashNormalizedError = (raw) => {
-    const norm = String(raw || '').toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim().slice(0, 260);
+  const hashNormalizedError = (raw, target = '') => {
+    const cleanTarget = String(target || '').toLowerCase().replace(/\\/g, '/').trim().slice(0, 120);
+    const norm = String(raw || '')
+      .toLowerCase()
+      .replace(/0x[0-9a-f]+/g, '0x#')
+      .replace(/\b\d{6,}\b/g, '#ts')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 260);
+    const key = cleanTarget ? `${cleanTarget}::${norm}` : norm;
     let h = 2166136261;
-    for (let i = 0; i < norm.length; i++) {
-      h ^= norm.charCodeAt(i);
+    for (let i = 0; i < key.length; i++) {
+      h ^= key.charCodeAt(i);
       h = Math.imul(h, 16777619);
     }
     return (h >>> 0).toString(16);
@@ -1445,14 +1538,26 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     iteration++;
     updateStatusBarAgentStatus(`Agent running… step ${iteration}/${maxIterations}`);
 
-    // Auto-compact only if approaching genuine context exhaustion (>90%),
-    // only if at least 12 active messages exist, and at most ONCE per user turn.
-    if (!turnHasAutoCompacted) {
-      const activeMsgs = state.conversation.filter(m => !m._ephemeral && !m._compactedOut);
-      const activeTokens = estimateTokens(activeMsgs.map(m => m.content || '').join(''));
-      if (activeTokens > numCtx * 0.90 && activeMsgs.length >= 12) {
-        compactAgentContext(true);
-        turnHasAutoCompacted = true;
+    // Automatic 3-Tier Compaction whenever utilization reaches >= 90% of context capacity
+    const activeMsgsForCompaction = state.conversation.filter(m => !m._ephemeral && !m._compactedOut);
+    const estimatedWithSchemas = estimateTokens(systemPrompt) + estimateMessagesTokens(activeMsgsForCompaction) + 6000;
+    const effectiveUsedTokens = Math.max(estimatedWithSchemas, lastObservedPromptTokens);
+    const usageRatio = numCtx > 0 ? (effectiveUsedTokens / numCtx) : 0;
+    if (
+      usageRatio >= 0.90 &&
+      activeMsgsForCompaction.length >= 6 &&
+      activeMsgsForCompaction.length >= lastCompactedMsgCount + 4
+    ) {
+      const didCompact = await compactAgentContext(true, {
+        usagePct: Math.min(99, Math.round(usageRatio * 100)),
+        taskPlan: turnTaskPlanSnapshot,
+        modifiedFiles: Array.from(turnModifiedFiles.keys()),
+        sessionId: 'active',
+      });
+      if (didCompact) {
+        const remainingMsgs = state.conversation.filter(m => !m._ephemeral && !m._compactedOut);
+        lastCompactedMsgCount = remainingMsgs.length;
+        lastObservedPromptTokens = estimateTokens(systemPrompt) + estimateMessagesTokens(remainingMsgs) + 6000;
       }
     }
 
@@ -1536,16 +1641,19 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         mid: turnAssistantMid,
         tool_calls: undefined,
       });
-      import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+      import('../components/chat-sessions.js').then(m => m.saveActiveSession()).catch(() => {});
       break;
     }
 
     // Context + speed telemetry
     const promptTok = resp.usage?.prompt_tokens;
+    if (promptTok > 0) {
+      lastObservedPromptTokens = promptTok;
+    }
     if (promptTok || resp.metrics?.tokensPerSecond) {
       updateContextMeter(promptTok, numCtx, resp.metrics?.tokensPerSecond);
     }
-    import('../components/usage.js').then(m => m.loadAndRenderUsage(false));
+    import('../components/usage.js').then(m => m.loadAndRenderUsage(false)).catch(() => {});
 
     const now = Date.now();
 
@@ -1558,7 +1666,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       mid: turnAssistantMid,
       tool_calls: resp.tool_calls && resp.tool_calls.length > 0 ? resp.tool_calls : undefined,
     });
-    import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+    import('../components/chat-sessions.js').then(m => m.saveActiveSession()).catch(() => {});
 
     if (!resp.tool_calls || resp.tool_calls.length === 0) {
       // Empty response with no tools — retry with a nudge instead of dying
@@ -1971,13 +2079,14 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         });
       }
 
-      // Error-Hash Circuit Breaker: halt if identical error repeats 2 consecutive times or 3 times total
+      // Error-Hash Circuit Breaker: halt if identical tool error repeats 2 consecutive times or 3 times total
       const toolErrText = toolResult?.error
-        || (toolResult?.exit_code && toolResult.exit_code !== 0 ? (toolResult.stderr || `exit ${toolResult.exit_code}`) : null)
-        || toolResult?.verification?.diagnostic
-        || null;
+        || (toolResult?.exit_code !== undefined && toolResult.exit_code !== 0
+          ? (toolResult.stderr || `exit ${toolResult.exit_code}`)
+          : null);
       if (toolErrText) {
-        const errHash = hashNormalizedError(`${toolCall.name}:${toolErrText}`);
+        const toolTarget = toolCall.arguments?.path || toolCall.arguments?.file_path || toolCall.arguments?.command || '';
+        const errHash = hashNormalizedError(`${toolCall.name}:${toolErrText}`, toolTarget);
         consecutiveSameErrorCount = (errHash === lastErrorHash) ? (consecutiveSameErrorCount + 1) : 1;
         lastErrorHash = errHash;
         const totalErrCount = (errorHashCounts.get(errHash) || 0) + 1;
@@ -2025,7 +2134,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         content: toolResultForContext(toolCall.name, toolCall.arguments, toolResult),
       });
 
-      import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+      import('../components/chat-sessions.js').then(m => m.saveActiveSession()).catch(() => {});
     }
   }
 
@@ -2059,7 +2168,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
 
   // Ensure completed assistant message + rich timeline artifacts are recorded in state.conversation
   attachTurnArtifactsToAssistantMsg(finalTurnCalibration);
-  import('../components/chat-sessions.js').then(m => m.saveActiveSession());
+  import('../components/chat-sessions.js').then(m => m.saveActiveSession()).catch(() => {});
 
   if (iteration >= maxIterations) {
     // FIX 11: offer a one-click continue instead of a dead-end message
@@ -2669,6 +2778,92 @@ export async function processToolCallWithPolicy(toolCall) {
       } else if (name === 'read_multiple_files' && Array.isArray(args?.paths)) {
         for (const p of args.paths) {
           if (p) readFilesInSession.add(normalizeSessionPath(p));
+        }
+      }
+      // Page substantial file snapshots, slices, edits, AST graphs, searches, and terminal outputs into Rust RAM Spillover Pool
+      const pageChunkToRam = (payload) => {
+        invoke('store_ram_context_chunk', payload)
+          .then((stored) => {
+            if (stored) {
+              updateContextMeter(null, getEffectiveNumCtx(), null);
+              window.dispatchEvent(new CustomEvent('orbital:ram-cache-updated'));
+            }
+          })
+          .catch((err) => {
+            console.warn('[Orbital RAM Cache] store_ram_context_chunk failed:', err);
+          });
+      };
+
+      if ((name === 'read_file' || name === 'vfs_read_file') && args?.path && typeof output?.content === 'string' && output.content.length > 300) {
+        pageChunkToRam({
+          sessionId: 'active',
+          chunkId: `file_${normalizeSessionPath(args.path)}`,
+          kind: 'file_snapshot',
+          filePath: args.path,
+          keywords: [args.path, String(args.path).split(/[\\/]/).pop() || ''],
+          summary: `Full snapshot of ${args.path} (${output.content.split('\n').length} lines)`,
+          content: output.content,
+          importance: 4,
+        });
+      } else if (name === 'read_file_lines' && args?.path && typeof output?.content === 'string' && output.content.length > 300) {
+        pageChunkToRam({
+          sessionId: 'active',
+          chunkId: `lines_${normalizeSessionPath(args.path)}_${args?.start_line || 0}_${args?.end_line || 0}`,
+          kind: 'file_slice',
+          filePath: args.path,
+          keywords: [args.path, String(args.path).split(/[\\/]/).pop() || '', `${args?.start_line || 1}-${args?.end_line || ''}`],
+          summary: `Lines ${args?.start_line || 1}-${args?.end_line || 'EOF'} of ${args.path}`,
+          content: output.content,
+          importance: 4,
+        });
+      } else if (name === 'read_multiple_files') {
+        const filesArr = Array.isArray(output?.files) ? output.files : [];
+        for (const f of filesArr) {
+          const fp = f?.path || f?.relative_path;
+          if (fp && typeof f?.content === 'string' && f.content.length > 300) {
+            pageChunkToRam({
+              sessionId: 'active',
+              chunkId: `file_${normalizeSessionPath(fp)}`,
+              kind: 'file_snapshot',
+              filePath: fp,
+              keywords: [fp, String(fp).split(/[\\/]/).pop() || ''],
+              summary: `Full snapshot of ${fp} (${f.content.split('\n').length} lines)`,
+              content: f.content,
+              importance: 4,
+            });
+          }
+        }
+      } else if ((name === 'write_file' || name === 'patch_file') && args?.path) {
+        const body = name === 'write_file'
+          ? String(args?.content || '')
+          : String(output?.diff || args?.replace || args?.new_str || '');
+        if (body.length > 300) {
+          pageChunkToRam({
+            sessionId: 'active',
+            chunkId: name === 'write_file' ? `file_${normalizeSessionPath(args.path)}` : `patch_${normalizeSessionPath(args.path)}_${Date.now()}`,
+            kind: name === 'write_file' ? 'file_snapshot' : 'file_patch',
+            filePath: args.path,
+            keywords: [args.path, String(args.path).split(/[\\/]/).pop() || '', name],
+            summary: `${name} ${args.path} (${body.split('\n').length} lines)`,
+            content: body.slice(0, 64000),
+            importance: 5,
+          });
+        }
+      } else if (name === 'search_files' || name === 'query_code_graph' || name === 'run_command') {
+        const body = name === 'run_command'
+          ? `${output?.stdout || ''}\n${output?.stderr || ''}`.trim()
+          : JSON.stringify(output);
+        if (body.length > 300) {
+          pageChunkToRam({
+            sessionId: 'active',
+            chunkId: `${name}_${Date.now()}`,
+            kind: name === 'query_code_graph' ? 'ast_graph' : (name === 'search_files' ? 'search_result' : 'terminal_output'),
+            filePath: args?.path || null,
+            keywords: [name, String(args?.pattern || args?.query || args?.symbol || args?.command || '').slice(0, 60)],
+            summary: `${name} (${String(args?.pattern || args?.query || args?.symbol || args?.command || '').slice(0, 80)})`,
+            content: body.slice(0, 32000),
+            importance: 3,
+          });
         }
       }
     }
