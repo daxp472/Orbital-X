@@ -10,6 +10,8 @@ import {
   activeExecutionMemory,
   estimateTokens,
   estimateCostCents,
+  getEffectiveNumCtx,
+  getLastPromptBreakdown,
   shortenPath,
 } from './context-engine.js';
 
@@ -425,22 +427,43 @@ export function renderThinkingSection(card, thinking) {
 
 // Edit a user message: replaces content, truncates everything after, re-sends
 
+let lastRenderedPromptTokens = 0;
+let lastRenderedNumCtx = 32768;
+let lastRenderedTps = null;
+let ramPopoverReqSeq = 0;
+
 export function updateContextMeter(promptTokens, numCtx, tokensPerSecond) {
+  if (typeof promptTokens === 'number' && Number.isFinite(promptTokens)) {
+    lastRenderedPromptTokens = Math.max(0, promptTokens);
+  }
+  if (typeof numCtx === 'number' && Number.isFinite(numCtx) && numCtx > 0) {
+    lastRenderedNumCtx = numCtx;
+  } else if (!lastRenderedNumCtx) {
+    lastRenderedNumCtx = getEffectiveNumCtx();
+  }
+  if (tokensPerSecond !== undefined && tokensPerSecond !== null) {
+    lastRenderedTps = tokensPerSecond;
+  }
+
   const el = document.getElementById('sb-ctx-meter');
-  const used = promptTokens || 0;
-  const pct = numCtx ? Math.min(100, Math.round((used / numCtx) * 100)) : 0;
-  const tps = tokensPerSecond ? ` · ${tokensPerSecond} tok/s` : '';
+  const used = lastRenderedPromptTokens;
+  const effectiveCtx = lastRenderedNumCtx || 32768;
+  const pct = effectiveCtx ? Math.min(100, Math.round((used / effectiveCtx) * 100)) : 0;
+  const tps = lastRenderedTps ? ` · ${lastRenderedTps} tok/s` : '';
+
+  const ringColor = pct >= 90
+    ? 'var(--accent-red, #ef4444)'
+    : (pct >= 75 ? 'var(--accent-orange, #f59e0b)' : 'var(--accent-cyan, #4F7CFF)');
 
   if (el) {
-    el.textContent = `${used.toLocaleString()}/${numCtx.toLocaleString()} ctx${tps}`;
-    el.style.color = pct > 85 ? 'var(--accent-red)' : (pct > 65 ? 'var(--accent-orange)' : '');
+    el.textContent = `${used.toLocaleString()}/${effectiveCtx.toLocaleString()} ctx${tps}`;
+    el.style.color = pct >= 90 ? 'var(--accent-red)' : (pct >= 75 ? 'var(--accent-orange)' : '');
     el.title = `Context window usage: ${pct}% (prompt tokens / effective context size)`;
   }
 
   // Tiny circular context ring next to the Send button
   const ring = document.getElementById('composer-context-ring-arc');
   const pctLabel = document.getElementById('composer-context-pct');
-  const ringColor = pct > 85 ? 'var(--accent-red)' : (pct > 65 ? 'var(--accent-orange)' : 'var(--accent-cyan)');
   if (ring && pctLabel) {
     const circ = 2 * Math.PI * 6.5;          // r=6.5 → circumference ≈ 40.84
     const offset = circ - (pct / 100) * circ;
@@ -449,18 +472,87 @@ export function updateContextMeter(promptTokens, numCtx, tokensPerSecond) {
     pctLabel.textContent = pct + '%';
   }
 
-  // Floating Context Popover details
+  // Floating Dual VRAM + RAM Context Popover details
   const popPct = document.getElementById('context-popover-pct');
+  const popVramPct = document.getElementById('context-popover-vram-pct');
   const popFill = document.getElementById('context-popover-fill');
   const popStats = document.getElementById('context-popover-stats');
-  if (popPct) popPct.textContent = pct + '%';
+  if (popPct) {
+    popPct.textContent = pct + '%';
+    popPct.style.color = ringColor;
+  }
+  if (popVramPct) {
+    popVramPct.textContent = pct + '%';
+    popVramPct.style.color = ringColor;
+  }
   if (popFill) {
     popFill.style.width = Math.min(100, Math.max(0, pct)) + '%';
     popFill.style.background = ringColor;
   }
   if (popStats) {
-    popStats.textContent = `${used.toLocaleString()} / ${numCtx.toLocaleString()} tokens`;
+    popStats.textContent = `${used.toLocaleString()} / ${effectiveCtx.toLocaleString()} tokens • ${pct}%`;
   }
+
+  // Async refresh of Bar 2 (RAM Spillover Pool), combined split, and 6-category breakdown
+  const reqId = ++ramPopoverReqSeq;
+  invoke('get_ram_context_stats').then((stats) => {
+    if (reqId !== ramPopoverReqSeq || !stats) return;
+    const enabled = Boolean(stats.enabled);
+    const usedMb = Number(stats.usedMb || 0);
+    const budgetMb = Number(stats.budgetMb || (Number(stats.allocGb || 1) * 1024));
+    const ramPct = enabled && budgetMb > 0 ? Math.min(100, Math.round((usedMb / budgetMb) * 1000) / 10) : 0;
+    const ramTokens = enabled ? Math.round(Number(stats.usedBytes || 0) / 3.6) : 0;
+    const chunks = Number(stats.chunkCount || 0);
+    const hits = Number(stats.recallHits || 0);
+
+    const ramPctEl = document.getElementById('context-popover-ram-pct');
+    const ramFillEl = document.getElementById('context-popover-ram-fill');
+    const ramStatsEl = document.getElementById('context-popover-ram-stats');
+    if (ramPctEl) ramPctEl.textContent = enabled ? `${ramPct.toFixed(1)}%` : 'OFF';
+    if (ramFillEl) {
+      ramFillEl.style.width = enabled ? `${Math.min(100, Math.max(usedMb > 0 ? 2 : 0, ramPct))}%` : '0%';
+      ramFillEl.style.background = ramPct >= 90 ? '#ef4444' : '#818cf8';
+    }
+    if (ramStatsEl) {
+      ramStatsEl.textContent = enabled
+        ? `${usedMb.toFixed(1)} / ${budgetMb.toLocaleString()} MB • ~${ramTokens.toLocaleString()} tok (${chunks} chunks, ${hits} hits)`
+        : 'Disabled — Enable in Settings → Developer';
+    }
+
+    const combinedEl = document.getElementById('context-popover-combined');
+    if (combinedEl) {
+      const remaining = Math.max(0, effectiveCtx - used);
+      combinedEl.textContent = enabled
+        ? `Used: ${(used + ramTokens).toLocaleString()} tok (VRAM + RAM) · Window Free: ${remaining.toLocaleString()} tok`
+        : `Active Window: ${effectiveCtx.toLocaleString()} tok · Remaining: ${remaining.toLocaleString()} tok`;
+    }
+
+    const totalManaged = Math.max(1, used + ramTokens);
+    const activeShare = Math.round((used / totalManaged) * 100);
+    const ramShare = enabled && ramTokens > 0 ? Math.max(0, 100 - activeShare) : 0;
+    const shareEl = document.getElementById('context-popover-share');
+    if (shareEl) {
+      shareEl.textContent = `Active Window: ${used === 0 && ramTokens > 0 ? 0 : activeShare}% · RAM Spillover: ${ramShare}%`;
+    }
+
+    const breakdownEl = document.getElementById('context-popover-breakdown');
+    if (breakdownEl) {
+      const bd = getLastPromptBreakdown() || {};
+      const sysTok = Number(bd.coreSystemTokens || 0);
+      const skillTok = Number(bd.activeSkillsTokens || 0);
+      const mcpTok = Number(bd.mcpSchemasTokens || 0);
+      const memTok = Number(bd.projectMemoryTokens || 0);
+      const histTok = Math.max(0, used - (sysTok + skillTok + mcpTok + memTok));
+      breakdownEl.innerHTML = [
+        `<span>System: <b>${sysTok.toLocaleString()}</b></span>`,
+        `<span>Skills: <b>${skillTok.toLocaleString()}</b></span>`,
+        `<span>MCP: <b>${mcpTok.toLocaleString()}</b></span>`,
+        `<span>Memory: <b>${memTok.toLocaleString()}</b></span>`,
+        `<span>History: <b>${histTok.toLocaleString()}</b></span>`,
+        `<span>RAM Paged: <b>${ramTokens.toLocaleString()}</b></span>`,
+      ].join('');
+    }
+  }).catch(() => {});
 }
 
 

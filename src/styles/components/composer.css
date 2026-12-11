@@ -2598,3 +2598,88 @@ input:checked + .settings-toggle-slider:before {
   max-height: 240px;
 }
 
+/* ==========================================================================
+   Dual VRAM + System RAM Context Popover
+   ========================================================================== */
+.ox-dual-ctx-popover {
+  width: 320px;
+  padding: 12px 14px;
+  gap: 8px;
+}
+
+.ox-dual-ctx-combined {
+  font-family: var(--font-mono, monospace);
+  font-size: 10.5px;
+  color: var(--text-secondary, #b2bccd);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ox-dual-ctx-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ox-dual-ctx-row-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ox-dual-ctx-share {
+  font-size: 10.5px;
+  color: var(--text-muted, #8b95a7);
+  font-family: var(--font-mono, monospace);
+  text-align: center;
+  padding: 2px 0;
+  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
+}
+
+.ox-dual-ctx-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  font-size: 10.5px;
+  color: var(--text-secondary, #b2bccd);
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ox-dual-ctx-grid span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.ox-dual-ctx-grid b {
+  font-family: var(--font-mono, monospace);
+  font-weight: 600;
+  color: var(--text-primary-bright, #e2e8f0);
+}
+
+.ox-dual-ctx-popover .context-popover-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.ox-dual-ctx-popover .context-popover-btn {
+  width: 100%;
+  font-size: 11px;
+  padding: 5px 8px;
+}
+
+

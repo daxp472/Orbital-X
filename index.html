@@ -1054,31 +1054,66 @@
               <div class="composer-actions">
                 <span class="composer-token-counter" id="composer-token-counter">~0 tokens</span>
 
-                <!-- Tiny Context Ring Popover (Floats directly above the circle) -->
-                <div class="composer-context-popover" id="composer-context-popover" style="display: none;">
+                <!-- Dual VRAM + RAM Context Popover (Floats directly above the circle) -->
+                <div class="composer-context-popover ox-dual-ctx-popover" id="composer-context-popover" style="display: none;">
                   <div class="context-popover-header">
-                    <span class="context-popover-title">Context Window</span>
+                    <span class="context-popover-title">Context &amp; RAM Pool</span>
                     <span class="context-popover-badge" id="context-popover-pct">0%</span>
                   </div>
-                  <div class="context-popover-track">
-                    <div class="context-popover-fill" id="context-popover-fill" style="width: 0%;"></div>
+                  <div class="ox-dual-ctx-combined" id="context-popover-combined">Combined Capacity: 32,768 tok · Remaining: 32,768 tok</div>
+
+                  <!-- Bar 1: Active Model Context (VRAM) -->
+                  <div class="ox-dual-ctx-section">
+                    <div class="ox-dual-ctx-row-hdr">
+                      <span>Active Model Context (VRAM)</span>
+                      <span id="context-popover-vram-pct">0%</span>
+                    </div>
+                    <div class="context-popover-track">
+                      <div class="context-popover-fill" id="context-popover-fill" style="width: 0%;"></div>
+                    </div>
+                    <div class="context-popover-stats" id="context-popover-stats">0 / 32,768 tokens • 0%</div>
                   </div>
-                  <div class="context-popover-stats" id="context-popover-stats">0 / 16,384 tokens</div>
+
+                  <!-- Bar 2: System RAM Spillover Pool -->
+                  <div class="ox-dual-ctx-section">
+                    <div class="ox-dual-ctx-row-hdr">
+                      <span>System RAM Spillover Pool</span>
+                      <span id="context-popover-ram-pct">OFF</span>
+                    </div>
+                    <div class="context-popover-track">
+                      <div class="context-popover-fill" id="context-popover-ram-fill" style="width: 0%; background: #818cf8;"></div>
+                    </div>
+                    <div class="context-popover-stats" id="context-popover-ram-stats">Disabled — Enable in Settings → Developer</div>
+                  </div>
+
+                  <!-- Combined Share & 6-Category Breakdown -->
+                  <div class="ox-dual-ctx-share" id="context-popover-share">Active Window: 100% · RAM Spillover: 0%</div>
+                  <div class="ox-dual-ctx-grid" id="context-popover-breakdown">
+                    <span>System: <b>0</b></span>
+                    <span>Skills: <b>0</b></span>
+                    <span>MCP: <b>0</b></span>
+                    <span>Memory: <b>0</b></span>
+                    <span>History: <b>0</b></span>
+                    <span>RAM Paged: <b>0</b></span>
+                  </div>
+
                   <div class="context-popover-actions">
-                    <button class="context-popover-btn" id="popover-btn-compact" title="Summarise older turns to free context">
+                    <button class="context-popover-btn" id="popover-btn-compact" title="Run 3-Tier Preservation & spill older turns to RAM">
                       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="4 14 10 14 10 20"></polyline>
                         <polyline points="20 10 14 10 14 4"></polyline>
                         <line x1="14" y1="10" x2="21" y2="3"></line>
                         <line x1="3" y1="21" x2="10" y2="14"></line>
                       </svg>
-                      <span>Compact</span>
+                      <span>3-Tier Compact</span>
+                    </button>
+                    <button class="context-popover-btn" id="popover-btn-stash-ram" title="Flush RAM chunks to Knowledge Directory and free RAM">
+                      <span>Stash RAM</span>
+                    </button>
+                    <button class="context-popover-btn" id="popover-btn-clear-ram" title="Purge RAM Context Cache (0 MB)">
+                      <span>Clear RAM</span>
                     </button>
                     <button class="context-popover-btn danger" id="popover-btn-clear" title="Reset model context window tokens (keeps conversation history visible in chat)">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <line x1="18" y1="6" x2="6" y2="18"></line>
-                        <line x1="6" y1="6" x2="18" y2="18"></line>
-                      </svg>
                       <span>Reset Context</span>
                     </button>
                   </div>
@@ -1612,6 +1647,46 @@
               </div>
               <div id="numctx-hint" style="font-size: 10px; color: var(--text-muted);">
                 The effective context is automatically capped by each model's real limit (read from Ollama) — never above what the model supports.
+              </div>
+
+              <!-- High-RAM Extended Context Spillover Pool (1 GB - 4 GB) -->
+              <div class="ox-ram-cache-settings" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 10px;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+                  <div>
+                    <div style="font-size: 12px; font-weight: 600; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
+                      <span>Enable High-RAM Extended Context Cache</span>
+                      <span id="ram-cache-rec-badge" style="display: none; font-size: 10px; padding: 1px 6px; border-radius: 999px; background: rgba(79, 124, 255, 0.16); color: #9bb5ff; border: 1px solid rgba(79, 124, 255, 0.35);">Recommended</span>
+                    </div>
+                    <div id="ram-cache-hw-caption" style="font-size: 10.5px; color: var(--text-muted); margin-top: 2px;">Spills full file snapshots, AST graphs, and Tier-2 compacted turns into bounded system RAM for &lt;2ms recall.</div>
+                  </div>
+                  <label class="settings-toggle-switch">
+                    <input type="checkbox" id="cfg-ram-cache-enabled" />
+                    <span class="settings-toggle-slider"></span>
+                  </label>
+                </div>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px;">
+                  <div class="form-group" style="margin: 0; min-width: 170px;">
+                    <label class="form-label" style="font-size: 11px;">RAM Context Allocation</label>
+                    <select class="select-input" id="cfg-ram-cache-gb">
+                      <option value="1">1 GB Pool</option>
+                      <option value="2">2 GB Pool</option>
+                      <option value="4">4 GB Pool</option>
+                    </select>
+                  </div>
+                  <div style="flex: 1; display: flex; flex-direction: column; gap: 4px;">
+                    <div style="display: flex; justify-content: space-between; font-size: 10.5px; color: var(--text-secondary);">
+                      <span>Pool Usage</span>
+                      <span id="ram-cache-meter-text" style="font-variant-numeric: tabular-nums;">0 MB / 1,024 MB used</span>
+                    </div>
+                    <div style="height: 5px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden;">
+                      <div id="ram-cache-meter-bar" style="width: 0%; height: 100%; background: #4F7CFF; transition: width 0.2s ease;"></div>
+                    </div>
+                  </div>
+                </div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-ram-stash" style="font-size: 11px;">Stash to Disk &amp; Free RAM</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-ram-clear" style="font-size: 11px; color: #fca5a5;">Clear RAM Cache</button>
+                </div>
               </div>
             </div>
           </div>
@@ -2203,6 +2278,34 @@
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                 <span>Clear App Storage / Cache</span>
               </button>
+            </div>
+          </div>
+
+          <!-- Section 5b: High-RAM Context Spillover Cache (Developer Control) -->
+          <div class="dev-card">
+            <div class="settings-setting-row" style="margin-bottom: 10px;">
+              <div class="settings-setting-info">
+                <span class="settings-setting-label">Enable High-RAM Context Spillover Cache</span>
+                <span class="settings-setting-caption" id="dev-ram-cache-caption">Offload full file snapshots &amp; compacted turns to system RAM (1–4 GB). Toggling OFF automatically flushes to Knowledge Directory &amp; frees RAM.</span>
+              </div>
+              <div>
+                <label class="settings-toggle-switch">
+                  <input type="checkbox" id="cfg-dev-ram-cache-enabled">
+                  <span class="settings-toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+              <select class="select-input" id="cfg-dev-ram-cache-gb" style="width: 130px; font-size: 11px;">
+                <option value="1">1 GB Pool</option>
+                <option value="2">2 GB Pool</option>
+                <option value="4">4 GB Pool</option>
+              </select>
+              <span id="dev-ram-cache-meter-text" style="font-size: 11px; font-family: monospace; color: var(--text-secondary); font-variant-numeric: tabular-nums;">0.0 MB / 1,024 MB used</span>
+              <div style="display: flex; gap: 8px; margin-left: auto;">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-dev-ram-stash" style="font-size: 11px;">Stash to Disk &amp; Free RAM</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-dev-ram-clear" style="font-size: 11px; color: #fca5a5;">Clear RAM Cache</button>
+              </div>
             </div>
           </div>
 
