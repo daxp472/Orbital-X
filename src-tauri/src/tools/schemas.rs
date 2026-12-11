@@ -612,6 +612,27 @@ pub fn get_available_tool_schemas() -> serde_json::Value {
         {
             "type": "function",
             "function": {
+                "name": "recall_ram_context",
+                "description": "Fast sub-2ms recall of full file snapshots, AST graphs, terminal logs, or compacted Tier-2 turns paged into the Rust RAM Context Spillover Pool.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query_or_path": {
+                            "type": "string",
+                            "description": "File path, symbol name, or keyword to recall from system RAM"
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "description": "Optional max chunks to return (default 4)"
+                        }
+                    },
+                    "required": ["query_or_path"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "set_working_directory",
                 "description": "Set the agent's active sub-working directory relative to workspace root (e.g. 'src/frontend' or 'backend'). Future terminal commands, file reads, and searches will be scoped to this directory. Call with '.' or empty string to reset back to root.",
                 "parameters": {

@@ -227,6 +227,14 @@ impl MemoryService {
             }
         }
 
+        // 3. Search workspace .orbital/knowledge/ and global C:\OrbitalX\knowledge\ snapshots
+        let ws_knowledge_dir = workspace_root.join(".orbital").join("knowledge");
+        Self::scan_knowledge_dir(&ws_knowledge_dir, "workspace_knowledge", &q_lower, &mut matching_records);
+
+        let core_knowledge = crate::commands::system::orbital_core_dir().join("knowledge");
+        Self::scan_knowledge_dir(&core_knowledge.join("session_snapshots"), "session_snapshot", &q_lower, &mut matching_records);
+        Self::scan_knowledge_dir(&core_knowledge.join("ram_offload"), "ram_offload", &q_lower, &mut matching_records);
+
         let total_matches = matching_records.len();
         let summary = if total_matches == 0 {
             format!("Information Directory Indexer: No records matched '{}'. Available categories in library: architecture, convention, iteration_history, rule, progress.", query)
@@ -239,7 +247,62 @@ impl MemoryService {
             "query": query,
             "total_matches": total_matches,
             "indexer_note": summary,
-            "records": matching_records.into_iter().take(5).collect::<Vec<_>>()
+            "records": matching_records.into_iter().take(6).collect::<Vec<_>>()
         })
+    }
+
+    pub fn query_global_knowledge_only(query: &str) -> serde_json::Value {
+        let q_lower = query.trim().to_lowercase();
+        let mut matching_records = Vec::new();
+        let core_knowledge = crate::commands::system::orbital_core_dir().join("knowledge");
+        Self::scan_knowledge_dir(&core_knowledge.join("session_snapshots"), "session_snapshot", &q_lower, &mut matching_records);
+        Self::scan_knowledge_dir(&core_knowledge.join("ram_offload"), "ram_offload", &q_lower, &mut matching_records);
+        serde_json::json!({
+            "status": "success",
+            "query": query,
+            "total_matches": matching_records.len(),
+            "records": matching_records.into_iter().take(6).collect::<Vec<_>>()
+        })
+    }
+
+    fn scan_knowledge_dir(
+        dir: &Path,
+        source_tag: &str,
+        q_lower: &str,
+        out: &mut Vec<serde_json::Value>,
+    ) {
+        if !dir.exists() {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        paths.reverse();
+        for path in paths.into_iter().take(18) {
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if ext != "md" && ext != "json" {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let filename = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            if q_lower.is_empty()
+                || filename.to_lowercase().contains(q_lower)
+                || content.to_lowercase().contains(q_lower)
+            {
+                let preview: String = content.chars().take(700).collect();
+                out.push(serde_json::json!({
+                    "source": source_tag,
+                    "id": filename.clone(),
+                    "category": "knowledge_snapshot",
+                    "title": format!("Knowledge: {}", filename),
+                    "content": preview,
+                    "timestamp": chrono::Utc::now().to_rfc3339(),
+                }));
+            }
+        }
     }
 }
