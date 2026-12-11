@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -114,12 +114,13 @@
     }
 
     .docs-section h2 {
-      font-size: 1.75rem;
+      font-size: clamp(1.35rem, 3.5vw, 1.75rem);
       font-weight: 700;
       letter-spacing: -0.5px;
       margin: 36px 0 16px;
       color: var(--text-primary-bright);
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 10px;
     }
@@ -172,6 +173,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
       padding: 8px 16px;
       background: rgba(255, 255, 255, 0.03);
       border-bottom: 1px solid var(--border-subtle);
@@ -192,10 +195,20 @@
     @media (max-width: 900px) {
       .docs-layout {
         grid-template-columns: 1fr;
-        padding-top: 80px;
+        padding: 88px 16px 60px;
       }
       .docs-sidebar {
         display: none;
+      }
+    }
+
+    @media (max-width: 600px) {
+      .docs-section h1 {
+        font-size: 1.9rem;
+      }
+      .docs-code-content {
+        padding: 12px;
+        font-size: 0.8rem;
       }
     }
   </style>
@@ -251,6 +264,7 @@
         <a href="#ollama-ai" class="docs-nav-link">Local AI with Ollama</a>
         <a href="#two-tier-memory" class="docs-nav-link">Two-Tier Project Memory</a>
         <a href="#model-routing" class="docs-nav-link">Smart Model Routing</a>
+        <a href="#custom-skills" class="docs-nav-link">Custom Skills (SKILL.md)</a>
         <a href="#workspace" class="docs-nav-link">Workspaces &amp; File Tree</a>
         <a href="#editor-terminal" class="docs-nav-link">Monaco &amp; Terminal</a>
       </div>
@@ -453,6 +467,79 @@ ollama pull deepseek-coder-v2:16b</div>
         </ul>
       </section>
 
+      <!-- 5d. Custom Skills Authoring Guide -->
+      <section class="docs-section" id="custom-skills">
+        <h2>Custom Skills (<code>SKILL.md</code>) Authoring Guide</h2>
+        <p>
+          Custom Skills let you package repeatable team workflows, coding standards, and domain checklists into lightweight Markdown files. Place a <code>SKILL.md</code> file inside <code>.orbital/skills/</code> and Orbital X automatically discovers it for your workspace.
+        </p>
+
+        <h3>1. Directory Layout</h3>
+        <p>
+          Each skill lives in its own folder under <code>.orbital/skills/&lt;skill-name&gt;/SKILL.md</code>. Keeping skills in your repository lets teammates pick them up automatically on <code>git pull</code>.
+        </p>
+
+        <div class="docs-code-block">
+          <div class="docs-code-header">
+            <span>Workspace Skill Structure</span>
+          </div>
+          <pre class="docs-code-content">.orbital/
+└── skills/
+    └── api-review/
+        ├── SKILL.md          # Required: frontmatter + instructions
+        └── checklist.md      # Optional: supporting reference file</pre>
+        </div>
+
+        <h3>2. Starter <code>SKILL.md</code> Template</h3>
+        <p>
+          Every <code>SKILL.md</code> starts with YAML frontmatter (<code>name</code> and <code>description</code>) followed by clear, actionable instructions for the agent.
+        </p>
+
+        <div class="docs-code-block">
+          <div class="docs-code-header">
+            <span>.orbital/skills/api-review/SKILL.md</span>
+            <button type="button" class="docs-copy-btn" data-copy-target="skill-template-code" aria-label="Copy SKILL.md starter template">
+              Copy Template
+            </button>
+          </div>
+          <pre class="docs-code-content" id="skill-template-code">---
+name: api-review
+description: Review REST or Tauri IPC endpoints for input validation, error handling, and consistent response schemas.
+---
+
+# API &amp; IPC Endpoint Review
+
+When this skill is invoked, inspect the target handler or diff and verify:
+
+1. **Input Validation:** All request parameters and payloads are validated before use.
+2. **Error Handling:** Failures return structured, user-safe errors without leaking stack traces or secrets.
+3. **Auth &amp; Policy:** Permission checks and `PolicyEngine` rules are enforced before mutating state.
+4. **Tests:** Add or update unit tests covering both the happy path and invalid-input edge cases.
+
+## Output Format
+- Summarize findings grouped by **Critical**, **Warning**, and **Suggestion**.
+- Reference exact file paths and line numbers for each item.</pre>
+        </div>
+        <span class="sr-only" id="copy-status" aria-live="polite"></span>
+
+        <h3>3. Invoking Custom Skills</h3>
+        <div class="docs-skill-grid">
+          <div class="docs-skill-card">
+            <h4>Via <code>/skill</code> Composer Chips</h4>
+            <p>Type <code>/skill</code> in the chat composer to browse available workspace skills, preview their description, and attach one as an active chip.</p>
+          </div>
+          <div class="docs-skill-card">
+            <h4>Direct <code>/&lt;skill&gt;</code> Shorthand</h4>
+            <p>Invoke any skill directly by its folder/frontmatter name—for example, type <code>/api-review @src-tauri/src/commands/</code> to run it immediately.</p>
+          </div>
+        </div>
+
+        <div class="docs-callout">
+          <div class="docs-callout-title">Sharing Skills with Teammates</div>
+          <p style="margin: 0;">Commit <code>.orbital/skills/</code> to your Git repository so every contributor gets the same review checklists, migration guides, and release workflows out of the box—no manual plugin setup required.</p>
+        </div>
+      </section>
+
       <!-- 6. Menubar & Shortcuts -->
       <section class="docs-section" id="menubar-shortcuts">
         <h2>Menubar &amp; Keyboard Shortcuts</h2>
@@ -573,6 +660,89 @@ ollama pull deepseek-coder-v2:16b</div>
   </footer>
 
   <script src="app.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      // Sync sidebar active link on click, hash, and scroll
+      var navLinks = Array.prototype.slice.call(document.querySelectorAll('.docs-nav-link[href^="#"]'));
+      var setActiveLink = function(hash) {
+        if (!hash) return;
+        var matched = navLinks.some(function(link) {
+          return link.getAttribute('href') === hash;
+        });
+        if (!matched) return;
+        navLinks.forEach(function(link) {
+          link.classList.toggle('active', link.getAttribute('href') === hash);
+        });
+      };
+
+      if (window.location.hash) {
+        setActiveLink(window.location.hash);
+      }
+
+      navLinks.forEach(function(link) {
+        link.addEventListener('click', function() {
+          setActiveLink(link.getAttribute('href'));
+        });
+      });
+
+      window.addEventListener('hashchange', function() {
+        setActiveLink(window.location.hash);
+      });
+
+      var sections = Array.prototype.slice.call(document.querySelectorAll('.docs-section[id]'));
+      if ('IntersectionObserver' in window && sections.length) {
+        var observer = new IntersectionObserver(function(entries) {
+          entries.forEach(function(entry) {
+            if (entry.isIntersecting) {
+              setActiveLink('#' + entry.target.id);
+            }
+          });
+        }, { rootMargin: '-100px 0px -65% 0px', threshold: 0 });
+        sections.forEach(function(sec) { observer.observe(sec); });
+      }
+
+      // Copy-to-clipboard for SKILL.md starter template
+      var copyButtons = document.querySelectorAll('.docs-copy-btn[data-copy-target]');
+      var copyStatus = document.getElementById('copy-status');
+
+      copyButtons.forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          var targetId = btn.getAttribute('data-copy-target');
+          var targetEl = document.getElementById(targetId);
+          if (!targetEl) return;
+
+          var text = targetEl.textContent;
+          var onCopied = function() {
+            var originalText = btn.textContent;
+            btn.textContent = 'Copied!';
+            btn.classList.add('is-copied');
+            if (copyStatus) copyStatus.textContent = 'SKILL.md template copied to clipboard.';
+            setTimeout(function() {
+              btn.textContent = originalText;
+              btn.classList.remove('is-copied');
+            }, 2000);
+          };
+
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(onCopied).catch(function() {});
+          } else {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+              document.execCommand('copy');
+              onCopied();
+            } finally {
+              document.body.removeChild(ta);
+            }
+          }
+        });
+      });
+    });
+  </script>
 </body>
 </html>
 
