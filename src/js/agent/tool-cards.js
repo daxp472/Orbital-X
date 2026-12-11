@@ -864,6 +864,24 @@ export function updateToolBoxStatus(boxId, statusText, statusType) {
   }
 }
 
+export function updateToolBoxLspBadge(boxId, newErrorCount) {
+  const statusElem = document.getElementById(`${boxId}_status`);
+  if (!statusElem || !statusElem.parentElement) return;
+  let badge = document.getElementById(`${boxId}_lsp_badge`);
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.id = `${boxId}_lsp_badge`;
+    statusElem.parentElement.insertBefore(badge, statusElem);
+  }
+  if (newErrorCount > 0) {
+    badge.className = 'ox-lsp-check-badge has-errors';
+    badge.textContent = `LSP Check: ${newErrorCount} new error${newErrorCount > 1 ? 's' : ''} — auto-fixing...`;
+  } else {
+    badge.className = 'ox-lsp-check-badge is-clean';
+    badge.textContent = 'LSP Check: 0 errors';
+  }
+}
+
 export function appendThinkingIndicator() {
   const timeline = document.getElementById('agent-timeline');
   const id = 'think_' + Math.random().toString(36).substring(2, 9);
