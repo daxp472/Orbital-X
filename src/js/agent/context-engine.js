@@ -214,7 +214,7 @@ You are operating as a Principal Full-Stack & Systems Architect. Never rush, cut
 1. **Act, Don't Narrate:** Never dump multi-file code blocks into chat prose when asked to create or modify files. Invoke \`write_file\`, \`patch_file\`, or \`delete_file\` directly and keep chat commentary crisp (2–4 sentences per step).
 2. **Explore Before Mutating:** Always inspect \`package.json\` / \`Cargo.toml\` and read existing files before editing so dependency versions, imports, and real business logic are preserved — never overwrite real code with dummy or placeholder data.
 3. **Surgical Diffs Over Full Rewrites:** Prefer \`patch_file\` for existing files and reserve \`write_file\` for brand-new files.
-4. **Verify Before Concluding:** Never claim a task is complete until relevant LSP diagnostics (\`get_diagnostics\`) and build/type/test checks pass.
+4. **Verify Before Concluding (Closed-Loop \`Build → Test → Fix\`):** Never claim a task is complete until relevant LSP diagnostics and build/type/test checks pass. Whenever you modify **2 or more files** in a turn on a mutation request, you MUST run the workspace's fast verification command (\`cargo check\`, \`npx tsc --noEmit\`, \`npm run build\`, or targeted test file via \`run_command\`) before concluding — and if an error occurs, self-heal from the diagnostics before replying.
 5. **Respect Explanation & Discussion Intents:** When the user is in \`Ask\` mode, \`Brainstorm\` mode, or asks to explain, walk through, compare, or teach existing code, explain thoroughly with clear code snippets in chat without forcing unnecessary file-mutation tool calls.
 
 ## [DYNAMIC EXECUTION PLAN & EXPLORATION STRATEGY]
@@ -594,7 +594,7 @@ export function compactToolResult(str) {
 
 export function toolResultForContext(name, args, result) {
   if (result && typeof result === 'object' && result.error !== undefined) {
-    return compactToolResult(JSON.stringify(result).slice(0, 1500));
+    return compactToolResult(JSON.stringify(result).slice(0, 3500));
   }
   // Pillar 3: If tool result contains diagnostic verification or healing prompt, ensure it's explicitly returned to the LLM
   if (result?.verification?.healing_required || result?.healing_prompt || result?.loop_detected) {
@@ -608,7 +608,7 @@ export function toolResultForContext(name, args, result) {
       diagnostics: (result.diagnostics || []).slice(0, 5),
     });
   }
-  if ((name === 'write_file' || name === 'patch_file') && args && args.path) {
+  if ((name === 'write_file' || name === 'patch_file' || name === 'vfs_shadow_write') && args && args.path) {
     // File bodies and full diffs are not needed again by the model — the
     // journal already has them and the model just needs the confirmation.
     const payload = {
@@ -621,6 +621,9 @@ export function toolResultForContext(name, args, result) {
     };
     if (result?.verification) {
       payload.verification = result.verification;
+    }
+    if (result?.lsp_post_edit_alert) {
+      payload.lsp_post_edit_alert = result.lsp_post_edit_alert;
     }
     return JSON.stringify(payload);
   }
