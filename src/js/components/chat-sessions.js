@@ -24,6 +24,7 @@ let hasLoadedFromDisk = false;
 
 export async function initChatSessions() {
   await loadSessions();
+  renderFullTimeline(state.conversation || []);
 
   const btnNewChat = document.getElementById('btn-new-chat');
   const welcomeBtnNewChat = document.getElementById('welcome-btn-new-chat');
@@ -222,7 +223,7 @@ export async function onWorkspaceChanged(workspacePath) {
   state.conversation = [];
 
   // Clear timeline container
-  const timeline = document.getElementById('agent-chat-timeline');
+  const timeline = document.getElementById('agent-timeline') || document.getElementById('agent-chat-timeline');
   if (timeline) {
     timeline.innerHTML = '';
   }
@@ -230,11 +231,9 @@ export async function onWorkspaceChanged(workspacePath) {
   // Load new isolated sessions for the target workspace
   await loadSessions(workspacePath);
 
-  // Re-render
+  // Re-render full rich timeline (or welcome hero when empty)
   updateTitleDisplay();
-  if (state.conversation && state.conversation.length > 0) {
-    renderFullTimeline(state.conversation);
-  }
+  renderFullTimeline(state.conversation || []);
 }
 
 export async function loadSessions(workspacePath = null) {
@@ -319,19 +318,22 @@ export function saveActiveSession() {
   if (!current) return;
 
   // Ephemeral nudges/retry notices never belong to persisted history;
-  // keep rich timelineEvents (~2 KB output cap), taskPlan, fileChanges & calibration intact.
+  // keep rich timelineItems (<= 2.5 KB output cap), taskPlan, fileChanges & calibration intact.
   current.messages = (state.conversation || [])
     .filter(m => !m._ephemeral)
     .map(m => {
-      if (!Array.isArray(m.timelineEvents)) return m;
-      return {
-        ...m,
-        timelineEvents: m.timelineEvents.map(ev =>
-          ev && typeof ev.outputSummary === 'string' && ev.outputSummary.length > 2048
-            ? { ...ev, outputSummary: ev.outputSummary.slice(0, 2048) }
-            : ev
-        ),
-      };
+      const capItems = (arr) => Array.isArray(arr)
+        ? arr.map(ev =>
+            ev && typeof ev.outputSummary === 'string' && ev.outputSummary.length > 2560
+              ? { ...ev, outputSummary: ev.outputSummary.slice(0, 2560) }
+              : ev
+          )
+        : undefined;
+      if (!Array.isArray(m.timelineItems) && !Array.isArray(m.timelineEvents)) return m;
+      const out = { ...m };
+      if (Array.isArray(m.timelineItems)) out.timelineItems = capItems(m.timelineItems);
+      if (Array.isArray(m.timelineEvents)) out.timelineEvents = capItems(m.timelineEvents);
+      return out;
     });
   current.mode = state.agentMode;
   current.updatedAt = new Date().toISOString();
@@ -729,14 +731,15 @@ function escapeHtml(str) {
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('orbital:vfs-review-status', (e) => {
-    const { path, reviewStatus } = e?.detail || {};
+  const applyReviewStatusUpdate = (targetPath, reviewStatus, applyAll = false) => {
     if (!reviewStatus) return;
+    const normTarget = targetPath ? String(targetPath).replace(/\\/g, '/').toLowerCase() : null;
     let updated = false;
     for (const msg of state.conversation || []) {
       if (!Array.isArray(msg?.fileChanges)) continue;
       for (const fc of msg.fileChanges) {
-        if (!path || fc.path === path) {
+        const fcNorm = fc?.path ? String(fc.path).replace(/\\/g, '/').toLowerCase() : '';
+        if (applyAll || !normTarget || fcNorm === normTarget || fcNorm.endsWith('/' + normTarget) || normTarget.endsWith('/' + fcNorm)) {
           fc.reviewStatus = reviewStatus;
           updated = true;
         }
@@ -745,5 +748,15 @@ if (typeof window !== 'undefined') {
     if (updated) {
       saveActiveSession();
     }
+  };
+  window.addEventListener('orbital:vfs-review-status', (e) => {
+    const { path, reviewStatus } = e?.detail || {};
+    applyReviewStatusUpdate(path, reviewStatus, !path);
+  });
+  window.addEventListener('orbital:vfs-file-resolved', (e) => {
+    const { path, all, action } = e?.detail || {};
+    if (!action) return;
+    const status = action === 'accepted' ? 'Accepted' : (action === 'rejected' ? 'Rejected' : null);
+    if (status) applyReviewStatusUpdate(path, status, Boolean(all));
   });
 }
