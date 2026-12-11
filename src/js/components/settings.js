@@ -850,6 +850,8 @@ export function openSettings(targetPaneId) {
   const maxIterInput = document.getElementById('cfg-max-iterations');
   if (maxIterInput) maxIterInput.value = s.maxIterations || 30;
 
+  refreshRamCacheSettingsUI();
+
   populateThemeDropdown();
   selectSecurityCard(state.agentMode);
 
@@ -912,6 +914,27 @@ function saveAndClose() {
   if (Number.isFinite(numPredictVal) && numPredictVal >= 128) state.ai.settings.numPredict = numPredictVal;
   const maxIterVal = parseInt(document.getElementById('cfg-max-iterations')?.value, 10);
   if (Number.isFinite(maxIterVal) && maxIterVal >= 1 && maxIterVal <= 100) state.ai.settings.maxIterations = maxIterVal;
+
+  const ramEnabledEl = document.getElementById('cfg-ram-cache-enabled');
+  const ramGbEl = document.getElementById('cfg-ram-cache-gb');
+  const devRamEnabledEl = document.getElementById('cfg-dev-ram-cache-enabled');
+  const devRamGbEl = document.getElementById('cfg-dev-ram-cache-gb');
+  const effectiveRamEl = devRamEnabledEl && document.getElementById('spane-developer')?.style.display !== 'none'
+    ? devRamEnabledEl
+    : (ramEnabledEl || devRamEnabledEl);
+  const effectiveGbEl = devRamGbEl && document.getElementById('spane-developer')?.style.display !== 'none'
+    ? devRamGbEl
+    : (ramGbEl || devRamGbEl);
+  if (effectiveRamEl && effectiveGbEl) {
+    const enabled = Boolean(effectiveRamEl.checked);
+    const allocGb = Number(effectiveGbEl.value || 1);
+    state.ai.settings.ramCacheEnabled = enabled;
+    state.ai.settings.ramCacheGb = allocGb;
+    localStorage.setItem('orbital_ram_cache_enabled', String(enabled));
+    localStorage.setItem('orbital_ram_cache_gb', String(allocGb));
+    invoke('configure_ram_context_cache', { enabled, allocGb }).catch(() => {});
+    import('../agent/state-machine.js').then(m => m.saveGlobalAgentConfig?.({ ram_cache_enabled: enabled, ram_cache_gb: allocGb })).catch(() => {});
+  }
 
   const mode = document.getElementById('cfg-default-mode')?.value || state.agentMode;
   import('./agent.js').then(m => m.switchMode(mode));
@@ -2751,4 +2774,106 @@ function loadDevOptionsIntoUI() {
   if (advancedSlashToggle) {
     advancedSlashToggle.checked = localStorage.getItem('orbital_advanced_slash_commands') === 'true';
   }
+  refreshRamCacheSettingsUI();
+}
+
+let ramCacheListenersBound = false;
+async function refreshRamCacheSettingsUI() {
+  const perfToggle = document.getElementById('cfg-ram-cache-enabled');
+  const perfSelect = document.getElementById('cfg-ram-cache-gb');
+  const devToggle = document.getElementById('cfg-dev-ram-cache-enabled');
+  const devSelect = document.getElementById('cfg-dev-ram-cache-gb');
+  const recBadge = document.getElementById('ram-cache-rec-badge');
+  const hwCap = document.getElementById('ram-cache-hw-caption');
+  const meterText = document.getElementById('ram-cache-meter-text');
+  const devMeterText = document.getElementById('dev-ram-cache-meter-text');
+  const meterBar = document.getElementById('ram-cache-meter-bar');
+  if (!perfToggle && !devToggle) return;
+
+  const updateMeter = async () => {
+    try {
+      const [hw, st] = await Promise.all([
+        invoke('get_system_ram_info').catch(() => null),
+        invoke('get_ram_context_stats').catch(() => null),
+      ]);
+      if (hw && Number(hw.totalRamGb) >= 20 && recBadge) {
+        recBadge.style.display = 'inline-flex';
+      }
+      if (hw && hwCap) {
+        hwCap.textContent = `Detected ${hw.totalRamGb} GB RAM (${hw.availableRamGb} GB free) · Recommended Pool: ${hw.recommendedPoolGb || 1} GB. Spills full snapshots & compacted turns for <2ms recall.`;
+      }
+      if (st) {
+        const enabled = Boolean(st.enabled);
+        const gbStr = String(st.allocGb || 1);
+        if (perfToggle) perfToggle.checked = enabled;
+        if (perfSelect) perfSelect.value = gbStr;
+        if (devToggle) devToggle.checked = enabled;
+        if (devSelect) devSelect.value = gbStr;
+        const pct = st.budgetMb > 0 ? Math.min(100, Math.round((st.usedMb / st.budgetMb) * 100)) : 0;
+        const txt = enabled
+          ? `${st.usedMb.toFixed(1)} MB / ${Number(st.budgetMb).toLocaleString()} MB used (${st.chunkCount} chunks)`
+          : `Disabled · 0.0 MB allocated`;
+        if (meterText) meterText.textContent = txt;
+        if (devMeterText) devMeterText.textContent = txt;
+        if (meterBar) meterBar.style.width = `${enabled ? pct : 0}%`;
+      }
+    } catch (_) {}
+  };
+
+  if (!ramCacheListenersBound) {
+    ramCacheListenersBound = true;
+    const applyRamConfig = async (enabled, allocGb) => {
+      if (!state.ai.settings) state.ai.settings = {};
+      state.ai.settings.ramCacheEnabled = enabled;
+      state.ai.settings.ramCacheGb = allocGb;
+      localStorage.setItem('orbital_ram_cache_enabled', String(enabled));
+      localStorage.setItem('orbital_ram_cache_gb', String(allocGb));
+      try {
+        const res = await invoke('configure_ram_context_cache', { enabled, allocGb });
+        const flushed = res?.flushReport?.chunksFlushed || 0;
+        if (!enabled && flushed > 0) {
+          showToast(`✓ Flushed ${flushed} chunk(s) (${res.flushReport.freedMb} MB) to Knowledge Directory & freed RAM to 0 MB`, 'success', 3200);
+        } else {
+          showToast(enabled ? `✓ RAM Context Cache enabled (${allocGb} GB)` : '✓ RAM Context Cache disabled (0 MB)', 'info', 2200);
+        }
+      } catch (err) {
+        showToast(`RAM config error: ${err}`, 'error', 2800);
+      }
+      import('../agent/state-machine.js').then(m => m.saveGlobalAgentConfig?.({ ram_cache_enabled: enabled, ram_cache_gb: allocGb })).catch(() => {});
+      await updateMeter();
+    };
+
+    const handleStash = async () => {
+      try {
+        const res = await invoke('stash_and_clear_ram_context');
+        const n = res?.report?.chunksFlushed || 0;
+        showToast(`✓ Stashed ${n} chunk(s) to Knowledge Directory & freed RAM (0 MB)`, 'success', 3000);
+      } catch (err) {
+        showToast(`Stash failed: ${err}`, 'error', 2800);
+      }
+      await updateMeter();
+    };
+
+    const handleClear = async () => {
+      try {
+        await invoke('clear_ram_context_cache');
+        showToast('✓ RAM context cache purged (0 MB)', 'info', 2200);
+      } catch (err) {
+        showToast(`Clear RAM failed: ${err}`, 'error', 2800);
+      }
+      await updateMeter();
+    };
+
+    perfToggle?.addEventListener('change', () => applyRamConfig(Boolean(perfToggle.checked), Number(perfSelect?.value || 1)));
+    perfSelect?.addEventListener('change', () => applyRamConfig(Boolean(perfToggle?.checked), Number(perfSelect.value || 1)));
+    devToggle?.addEventListener('change', () => applyRamConfig(Boolean(devToggle.checked), Number(devSelect?.value || 1)));
+    devSelect?.addEventListener('change', () => applyRamConfig(Boolean(devToggle?.checked), Number(devSelect.value || 1)));
+
+    document.getElementById('btn-ram-stash')?.addEventListener('click', handleStash);
+    document.getElementById('btn-dev-ram-stash')?.addEventListener('click', handleStash);
+    document.getElementById('btn-ram-clear')?.addEventListener('click', handleClear);
+    document.getElementById('btn-dev-ram-clear')?.addEventListener('click', handleClear);
+  }
+
+  await updateMeter();
 }
