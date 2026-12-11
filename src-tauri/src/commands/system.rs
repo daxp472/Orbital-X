@@ -730,6 +730,169 @@ pub fn get_hardware_info() -> Result<HardwareInfo, String> {
     })
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemRamInfo {
+    pub total_ram_gb: f64,
+    pub available_ram_gb: f64,
+    pub recommended_pool_gb: u32,
+}
+
+pub fn read_ram_cache_config_sync() -> (bool, u32) {
+    let path = orbital_core_dir().join("config.json");
+    if let Ok(bytes) = std::fs::read(&path) {
+        if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            let enabled = val.get("ram_cache_enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+            let gb = val.get("ram_cache_gb").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+            return (enabled, gb.clamp(1, 4));
+        }
+    }
+    (false, 1)
+}
+
+#[tauri::command]
+pub fn get_system_ram_info() -> Result<SystemRamInfo, String> {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let total_bytes = sys.total_memory();
+    let avail_bytes = sys.available_memory();
+    let gb_div = 1024.0 * 1024.0 * 1024.0;
+    let total_ram_gb = ((total_bytes as f64 / gb_div) * 10.0).round() / 10.0;
+    let available_ram_gb = ((avail_bytes as f64 / gb_div) * 10.0).round() / 10.0;
+    let recommended_pool_gb = if total_ram_gb >= 32.0 {
+        4
+    } else if total_ram_gb >= 20.0 {
+        2
+    } else if total_ram_gb >= 12.0 {
+        1
+    } else {
+        0
+    };
+    Ok(SystemRamInfo {
+        total_ram_gb,
+        available_ram_gb,
+        recommended_pool_gb,
+    })
+}
+
+#[tauri::command]
+pub fn configure_ram_context_cache(
+    enabled: bool,
+    alloc_gb: u32,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let ws_root = state.workspace.try_lock().ok().and_then(|w| w.get_root());
+    let mut flush_report: Option<crate::context_cache::FlushReport> = None;
+
+    {
+        let mut guard = state.context_cache.write().map_err(|e| e.to_string())?;
+        let was_enabled = guard.is_enabled();
+        if was_enabled && !enabled {
+            flush_report = guard.flush_to_knowledge_dir("ram_offload", ws_root.as_deref()).ok();
+            guard.purge_and_shrink();
+        }
+        guard.configure(enabled, alloc_gb);
+    }
+
+    // Persist ram_cache_enabled & ram_cache_gb inside C:\OrbitalX\config.json
+    let cfg_path = orbital_core_dir().join("config.json");
+    let mut map: serde_json::Map<String, serde_json::Value> = std::fs::read(&cfg_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    map.insert("ram_cache_enabled".to_string(), serde_json::Value::Bool(enabled));
+    map.insert("ram_cache_gb".to_string(), serde_json::json!(alloc_gb.clamp(1, 4)));
+    if let Ok(bytes) = serde_json::to_vec_pretty(&serde_json::Value::Object(map)) {
+        let _ = portable::safe_atomic_write(&cfg_path, &bytes);
+    }
+
+    let stats = state.context_cache.read().map_err(|e| e.to_string())?.stats();
+    Ok(serde_json::json!({
+        "stats": stats,
+        "flushReport": flush_report,
+    }))
+}
+
+#[tauri::command]
+pub fn stash_and_clear_ram_context(
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let ws_root = state.workspace.try_lock().ok().and_then(|w| w.get_root());
+    let mut guard = state.context_cache.write().map_err(|e| e.to_string())?;
+    let report = guard.flush_to_knowledge_dir("ram_offload", ws_root.as_deref())?;
+    let (purged_chunks, freed_bytes) = guard.purge_and_shrink();
+    Ok(serde_json::json!({
+        "report": report,
+        "purgedChunks": purged_chunks,
+        "freedBytes": freed_bytes,
+        "stats": guard.stats(),
+    }))
+}
+
+#[tauri::command]
+pub fn clear_ram_context_cache(
+    state: State<'_, AppState>,
+) -> Result<crate::context_cache::RamCacheStats, String> {
+    let mut guard = state.context_cache.write().map_err(|e| e.to_string())?;
+    guard.purge_and_shrink();
+    Ok(guard.stats())
+}
+
+#[tauri::command]
+pub fn frontend_shutdown_flushed(state: State<'_, AppState>) {
+    state.shutdown_frontend_notify.notify_waiters();
+}
+
+#[tauri::command]
+pub async fn execute_graceful_shutdown(app: AppHandle) -> Result<(), String> {
+    crate::run_graceful_shutdown_sequence(app).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_ram_context_stats(
+    state: State<'_, AppState>,
+) -> Result<crate::context_cache::RamCacheStats, String> {
+    let guard = state.context_cache.read().map_err(|e| e.to_string())?;
+    Ok(guard.stats())
+}
+
+#[tauri::command]
+pub fn store_ram_context_chunk(
+    session_id: String,
+    chunk_id: String,
+    kind: String,
+    file_path: Option<String>,
+    keywords: Vec<String>,
+    summary: String,
+    content: String,
+    importance: Option<u8>,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let mut guard = state.context_cache.write().map_err(|e| e.to_string())?;
+    Ok(guard.store_chunk(
+        session_id,
+        chunk_id,
+        kind,
+        file_path,
+        keywords,
+        summary,
+        content,
+        importance.unwrap_or(3),
+    ))
+}
+
+#[tauri::command]
+pub fn recall_ram_context_chunks(
+    query_or_path: String,
+    session_id: Option<String>,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::context_cache::RamRecallHit>, String> {
+    let mut guard = state.context_cache.write().map_err(|e| e.to_string())?;
+    Ok(guard.recall(&query_or_path, session_id.as_deref(), limit.unwrap_or(4)))
+}
+
 // ============================================================================
 // Extension management (declarative packs — theme / prompt-pack / command-pack)
 // ============================================================================
