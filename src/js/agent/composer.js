@@ -902,6 +902,13 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
       const estCents = estimateCostCents(state.ai?.provider, state.ai?.model, msgTokens, 0);
       const compStats = getCompressionStats();
       const breakdown = getLastPromptBreakdown();
+      let ramPoolLine = 'Disabled';
+      try {
+        const ramStats = await invoke('get_ram_context_stats');
+        if (ramStats?.enabled) {
+          ramPoolLine = `${ramStats.usedMb.toFixed(1)} / ${Number(ramStats.budgetMb).toLocaleString()} MB (${ramStats.chunkCount} chunks, ${ramStats.recallHits} hits)`;
+        }
+      } catch (_) {}
       const html = `
         <div class="ox-tokens-card">
           <div class="ox-card-hdr"><span>📊 Session Token &amp; Context Usage</span><span class="ox-pill-meta">${pct}% of ${numCtx.toLocaleString()}</span></div>
@@ -912,6 +919,7 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
             <div><span>Project Memory</span><strong>${breakdown.projectMemoryTokens.toLocaleString()} tok</strong></div>
             <div><span>Conversation History</span><strong>${msgTokens.toLocaleString()} tok (${(state.conversation || []).length} turns)</strong></div>
             <div><span>Evicted / Saved</span><strong>${compStats.compressedBlocks} blocks (${compStats.evictedSkillMcpBlocks || 0} skill/MCP, ~${compStats.savedTokens.toLocaleString()} tok saved)</strong></div>
+            <div><span>RAM Context Pool</span><strong>${escapeHtml(ramPoolLine)}</strong></div>
             <div><span>Est. Cost</span><strong>$${(estCents / 100).toFixed(4)}</strong></div>
             <div><span>Model</span><strong>${escapeHtml(state.ai?.model || 'default')}</strong></div>
           </div>
