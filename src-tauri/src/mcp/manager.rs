@@ -294,6 +294,17 @@ impl McpManager {
         }
     }
 
+    pub async fn shutdown_all(&self) {
+        let names: Vec<String> = self
+            .servers
+            .read()
+            .map(|map| map.keys().cloned().collect())
+            .unwrap_or_default();
+        for name in names {
+            self.disconnect_server(&name).await;
+        }
+    }
+
     pub async fn restart_server(self: &Arc<Self>, name: &str) -> Result<(), String> {
         let cfg = {
             let map = self.servers.read().map_err(|e| e.to_string())?;
