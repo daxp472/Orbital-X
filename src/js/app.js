@@ -275,6 +275,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initUnifiedContextMenu();
   initDeveloperMenu();
   initMenubar();
+  initGracefulShutdownCoordinator();
 
   // 4. Panel Layout Toggles (Matching screenshot buttons)
   const sidebarEl = document.getElementById('sidebar');
@@ -2736,3 +2737,43 @@ window.addEventListener('keydown', (e) => {
     }
   }
 });
+
+function initGracefulShutdownCoordinator() {
+  const showShutdownBanner = () => {
+    if (document.getElementById('ox-shutdown-overlay')) return;
+    const overlay = document.createElement('div');
+    overlay.id = 'ox-shutdown-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(11,13,18,0.72);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;pointer-events:auto;';
+    overlay.innerHTML = `
+      <div style="padding:14px 20px;border-radius:10px;background:var(--bg-elevated,#161A23);border:1px solid var(--border-subtle,rgba(255,255,255,0.1));box-shadow:0 16px 40px rgba(0,0,0,0.45);display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--text-primary-bright,#f3f6ff);">
+        <span style="width:14px;height:14px;border:2px solid #4F7CFF;border-top-color:transparent;border-radius:50%;display:inline-block;animation:oxPlanSpin 0.8s linear infinite;"></span>
+        <span>Saving workspace, flushing context memory &amp; closing Orbital X...</span>
+      </div>`;
+    document.body.appendChild(overlay);
+  };
+
+  window.addEventListener('beforeunload', () => {
+    import('./components/chat-sessions.js').then(m => m.saveActiveSession?.()).catch(() => {});
+  });
+
+  if (window.__TAURI_INTERNALS__ || window.__TAURI__) {
+    import('@tauri-apps/api/event')
+      .then(({ listen }) => {
+        listen('orbital:app-shutting-down', async () => {
+          const bannerTimer = setTimeout(showShutdownBanner, 150);
+          try {
+            const sm = await import('./agent/state-machine.js');
+            sm.stopAgentTurn?.();
+            await sm.saveGlobalAgentConfig?.();
+          } catch (_) {}
+          try {
+            const cs = await import('./components/chat-sessions.js');
+            cs.saveActiveSession?.();
+          } catch (_) {}
+          clearTimeout(bannerTimer);
+          await invoke('frontend_shutdown_flushed').catch(() => {});
+        });
+      })
+      .catch(() => {});
+  }
+}
