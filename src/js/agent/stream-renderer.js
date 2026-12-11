@@ -768,14 +768,15 @@ export function renderFullTimeline(messages = []) {
     return;
   }
 
-  // Index tool results by tool_call_id so legacy sessions without timelineEvents still rehydrate nicely
+  // Index tool results by tool_call_id so legacy sessions without timelineItems/timelineEvents still rehydrate nicely
   const legacyToolOutputs = new Map();
   const midsWithRichEvents = new Set();
   for (const m of messages) {
     if (m.role === 'tool' && m.tool_call_id) {
       legacyToolOutputs.set(m.tool_call_id, typeof m.content === 'string' ? m.content : JSON.stringify(m.content || ''));
     }
-    if (m.role === 'assistant' && m.mid && (Array.isArray(m.timelineEvents) || m.taskPlan || Array.isArray(m.fileChanges))) {
+    const items = m.timelineItems || m.timelineEvents;
+    if (m.role === 'assistant' && m.mid && (Array.isArray(items) || m.taskPlan || Array.isArray(m.fileChanges))) {
       midsWithRichEvents.add(m.mid);
     }
   }
@@ -787,26 +788,28 @@ export function renderFullTimeline(messages = []) {
     }
     if (msg.role !== 'assistant') return;
 
-    const hasRich = Boolean((msg.timelineEvents && msg.timelineEvents.length) || msg.taskPlan || (msg.fileChanges && msg.fileChanges.length));
+    const storedItems = msg.timelineItems || msg.timelineEvents;
+    const hasRich = Boolean((storedItems && storedItems.length) || msg.taskPlan || (msg.fileChanges && msg.fileChanges.length));
     // Intermediate tool-only turn whose mid also appears on the final consolidated assistant message
     if (!msg.content && !hasRich && msg.mid && midsWithRichEvents.has(msg.mid)) {
       return;
     }
 
-    const legacyEvents = (!msg.timelineEvents && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0)
+    const legacyEvents = (!storedItems && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0)
       ? msg.tool_calls.map(tc => ({
           type: 'tool',
           id: tc.id || '',
           name: tc.name || 'tool',
+          summaryHeader: `${tc.name || 'tool'}${tc.arguments?.path ? ` · ${tc.arguments.path}` : ''}`,
           target: tc.arguments?.path || tc.arguments?.command || tc.arguments?.name || '',
           argsSummary: JSON.stringify(tc.arguments || {}).slice(0, 600),
           status: 'success',
           durationMs: null,
-          outputSummary: (legacyToolOutputs.get(tc.id) || '').slice(0, 2048),
+          outputSummary: (legacyToolOutputs.get(tc.id) || '').slice(0, 2560),
         }))
       : [];
 
-    const events = Array.isArray(msg.timelineEvents) ? msg.timelineEvents : legacyEvents;
+    const events = Array.isArray(storedItems) ? storedItems : legacyEvents;
     if (!msg.content && events.length === 0 && !msg.taskPlan && (!msg.fileChanges || msg.fileChanges.length === 0)) {
       return;
     }
@@ -850,18 +853,27 @@ function renderRehydratedTurnArtifacts(card, { events = [], taskPlan = null, fil
       const pill = document.createElement('div');
       pill.className = `ox-rehydrated-tool-pill is-${escapeHtml(ev.status || 'success')}`;
       const statusIcon = ev.status === 'error' ? '✗' : (ev.status === 'blocked' ? '⊘' : '✓');
-      const durText = ev.durationMs ? `${ev.durationMs}ms` : '';
-      const targetHtml = ev.target ? `<span class="ox-tool-pill-target">${escapeHtml(ev.target)}</span>` : '';
-      const exitHtml = (ev.exitCode !== null && ev.exitCode !== undefined) ? `<span class="ox-tool-pill-meta">exit ${escapeHtml(String(ev.exitCode))}</span>` : '';
-      const durHtml = durText ? `<span class="ox-tool-pill-meta">${escapeHtml(durText)}</span>` : '';
+      const durText = ev.durationMs ? (ev.durationMs < 1000 ? `${ev.durationMs}ms` : `${(ev.durationMs / 1000).toFixed(1)}s`) : '';
+      const hdrTitle = ev.summaryHeader || ev.name || 'tool';
+      const targetHtml = (!ev.summaryHeader && ev.target) ? `<span class="ox-tool-pill-target">${escapeHtml(ev.target)}</span>` : '';
+      const lspHtml = ev.lspCheck
+        ? `<span class="ox-lsp-check-badge ${ev.lspCheck === '0 errors' ? 'is-clean' : 'has-errors'}">LSP: ${escapeHtml(ev.lspCheck)}</span>`
+        : '';
+      const exitHtml = (ev.exitCode !== null && ev.exitCode !== undefined && !String(hdrTitle).includes('exit '))
+        ? `<span class="ox-tool-pill-meta">exit ${escapeHtml(String(ev.exitCode))}</span>`
+        : '';
+      const durHtml = (durText && !String(hdrTitle).includes(durText))
+        ? `<span class="ox-tool-pill-meta">${escapeHtml(durText)}</span>`
+        : '';
       pill.innerHTML = `
         <button type="button" class="ox-tool-pill-hdr" aria-expanded="false">
           <span class="ox-tool-pill-status">${statusIcon}</span>
-          <span class="ox-tool-pill-name">${escapeHtml(ev.name || 'tool')}</span>
+          <span class="ox-tool-pill-name">${escapeHtml(hdrTitle)}</span>
           ${targetHtml}
-          <span class="ox-tool-pill-right">${exitHtml}${durHtml}<span class="ox-tool-pill-chev">▸</span></span>
+          <span class="ox-tool-pill-right">${lspHtml}${exitHtml}${durHtml}<span class="ox-tool-pill-chev">▸</span></span>
         </button>
         <div class="ox-tool-pill-body" style="display:none;">
+          ${ev.lineRange ? `<div class="ox-tool-pill-sec"><strong>Line Range:</strong> <code>${escapeHtml(ev.lineRange)}</code></div>` : ''}
           ${ev.argsSummary ? `<div class="ox-tool-pill-sec"><strong>Arguments</strong><pre>${escapeHtml(ev.argsSummary)}</pre></div>` : ''}
           ${ev.outputSummary ? `<div class="ox-tool-pill-sec"><strong>Output</strong><pre>${escapeHtml(ev.outputSummary)}</pre></div>` : ''}
         </div>`;
@@ -883,16 +895,42 @@ function renderRehydratedTurnArtifacts(card, { events = [], taskPlan = null, fil
   if (Array.isArray(fileChanges) && fileChanges.length > 0) {
     const fcBox = document.createElement('div');
     fcBox.className = 'ox-rehydrated-files-card';
-    const rowsHtml = fileChanges.map((fc) => {
+    const rowsHtml = fileChanges.map((fc, idx) => {
       const st = fc.reviewStatus || 'Pending';
       const stClass = st === 'Accepted' ? 'is-accepted' : (st === 'Rejected' ? 'is-rejected' : 'is-pending');
-      return `<div class="ox-rehydrated-file-row" data-file-path="${escapeHtml(fc.path)}">
-        <span class="ox-rf-name" title="${escapeHtml(fc.path)}">📄 ${escapeHtml(String(fc.path || '').split(/[/\\]/).pop() || fc.path)}</span>
-        <span class="ox-rf-counts"><span class="is-add">+${fc.additions ?? 0}</span> <span class="is-del">-${fc.deletions ?? 0}</span></span>
-        <span class="ox-rf-badge ${stClass}">${escapeHtml(st)}</span>
+      const actionLabel = fc.action || (fc.isNew ? 'Created' : 'Modified');
+      const rangeBadge = fc.lineRange ? `<span class="ox-rf-lines">${escapeHtml(fc.lineRange)}</span>` : '';
+      const hasDiff = Boolean(fc.diffSnippet && fc.diffSnippet.trim());
+      const diffToggle = hasDiff
+        ? `<button type="button" class="ox-rf-diff-toggle" data-diff-idx="${idx}" aria-expanded="false">Diff</button>`
+        : '';
+      const diffBody = hasDiff
+        ? `<pre class="ox-rf-diff-pre" id="ox-rf-diff-${idx}" style="display:none;">${escapeHtml(fc.diffSnippet)}</pre>`
+        : '';
+      return `<div class="ox-rehydrated-file-wrap">
+        <div class="ox-rehydrated-file-row" data-file-path="${escapeHtml(fc.path)}">
+          <span class="ox-rf-action is-${escapeHtml(actionLabel.toLowerCase())}">${escapeHtml(actionLabel)}</span>
+          <span class="ox-rf-name" title="${escapeHtml(fc.path)}">${escapeHtml(String(fc.path || '').split(/[/\\]/).pop() || fc.path)}</span>
+          ${rangeBadge}
+          <span class="ox-rf-counts"><span class="is-add">+${fc.additions ?? 0}</span> <span class="is-del">-${fc.deletions ?? 0}</span></span>
+          ${diffToggle}
+          <span class="ox-rf-badge ${stClass}">${escapeHtml(st)}</span>
+        </div>
+        ${diffBody}
       </div>`;
     }).join('');
     fcBox.innerHTML = `<div class="ox-rf-hdr">Modified Files (${fileChanges.length})</div><div class="ox-rf-list">${rowsHtml}</div>`;
+    fcBox.querySelectorAll('.ox-rf-diff-toggle').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const wrap = btn.closest('.ox-rehydrated-file-wrap');
+        const pre = wrap?.querySelector('.ox-rf-diff-pre');
+        if (!pre) return;
+        const open = pre.style.display !== 'none';
+        pre.style.display = open ? 'none' : 'block';
+        btn.setAttribute('aria-expanded', String(!open));
+      });
+    });
     fcBox.querySelectorAll('.ox-rehydrated-file-row').forEach((row) => {
       row.addEventListener('click', async () => {
         const fp = row.dataset.filePath;
