@@ -11,8 +11,12 @@ import { showToast } from '../services/notifications.js';
 import { FocusTrap } from '../utils/focus-trap.js';
 
 const MRU_KEY = 'orbital_palette_mru';
+const MRU_LIMIT = 8;
 let mru = [];
-try { mru = JSON.parse(localStorage.getItem(MRU_KEY) || '[]'); } catch (e) { mru = []; }
+try {
+  const parsedMru = JSON.parse(localStorage.getItem(MRU_KEY) || '[]');
+  mru = Array.isArray(parsedMru) ? parsedMru.slice(0, MRU_LIMIT) : [];
+} catch (e) { mru = []; }
 
 let commands = [];
 let filtered = [];
@@ -238,41 +242,79 @@ export function openPalette() {
   input.focus();
 }
 
-/** Subsequence fuzzy match with contiguous bonus; returns score or -1. */
-function fuzzyScore(text, query) {
-  text = text.toLowerCase();
-  query = query.toLowerCase();
-  if (!query) return 0;
-  let ti = 0, score = 0, streak = 0;
-  for (const ch of query) {
-    const found = text.indexOf(ch, ti);
-    if (found === -1) return -1;
+/** Subsequence fuzzy match with contiguous & word-boundary bonuses; returns { score, indices } or null. */
+function fuzzyScoreWithIndices(text, query) {
+  const lowerText = text.toLowerCase();
+  const lowerQuery = query.toLowerCase();
+  if (!lowerQuery) return { score: 0, indices: new Set() };
+  let ti = 0;
+  let score = 0;
+  let streak = 0;
+  const indices = new Set();
+  for (const ch of lowerQuery) {
+    const found = lowerText.indexOf(ch, ti);
+    if (found === -1) return null;
     streak = found === ti ? streak + 2 : 0;
-    score += 1 + streak + (found === 0 || /[\s./_-]/.test(text[found - 1] || '') ? 3 : 0);
+    const isBoundary = found === 0 || /[\s./_-]/.test(lowerText[found - 1] || '');
+    score += 1 + streak + (isBoundary ? 3 : 0);
+    indices.add(found);
     ti = found + 1;
   }
-  return score;
+  return { score, indices };
+}
+
+/** Score a command against query, preferring direct title matches and returning title match indices. */
+function matchCommand(cmd, query) {
+  const titleMatch = fuzzyScoreWithIndices(cmd.title, query);
+  if (titleMatch) {
+    return { score: titleMatch.score + 5, indices: titleMatch.indices };
+  }
+
+  const titleGroupMatch = fuzzyScoreWithIndices(`${cmd.title} ${cmd.group}`, query);
+  if (titleGroupMatch) {
+    const titleIndices = new Set();
+    for (const idx of titleGroupMatch.indices) {
+      if (idx < cmd.title.length) titleIndices.add(idx);
+    }
+    return { score: titleGroupMatch.score, indices: titleIndices };
+  }
+
+  const groupTitleMatch = fuzzyScoreWithIndices(`${cmd.group} ${cmd.title}`, query);
+  if (groupTitleMatch) {
+    const offset = cmd.group.length + 1;
+    const titleIndices = new Set();
+    for (const idx of groupTitleMatch.indices) {
+      if (idx >= offset) titleIndices.add(idx - offset);
+    }
+    return { score: groupTitleMatch.score, indices: titleIndices };
+  }
+
+  return null;
 }
 
 function filterCommands(query) {
-  if (!query.trim()) {
-    // Empty query: MRU order first (grouped under Recently Used), then other commands by registry order
+  const trimmed = query.trim();
+  if (!trimmed) {
     const mruItems = [];
     const regularItems = [];
     for (const mruId of mru) {
       const found = commands.find(c => c.id === mruId);
-      if (found) mruItems.push({ ...found, group: 'Recently Used' });
+      if (found) mruItems.push({ ...found, isRecent: true, matchedIndices: null });
     }
     for (const c of commands) {
-      if (!mru.includes(c.id)) regularItems.push(c);
+      if (!mru.includes(c.id)) regularItems.push({ ...c, isRecent: false, matchedIndices: null });
     }
     filtered = [...mruItems, ...regularItems];
   } else {
     filtered = commands
-      .map(c => ({ c, score: fuzzyScore(`${c.title} ${c.group}`, query.trim()) }))
-      .filter(x => x.score >= 0)
-      .sort((a, b) => b.score - a.score)
-      .map(x => x.c);
+      .map(c => {
+        const match = matchCommand(c, trimmed);
+        if (!match) return null;
+        const mruBonus = mru.includes(c.id) ? 0.5 : 0;
+        return { ...c, isRecent: false, score: match.score + mruBonus, matchedIndices: match.indices };
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.score - a.score);
   }
   selectedIndex = 0;
 }
@@ -305,8 +347,8 @@ function updateSelectionDOM() {
 function executeSelected() {
   const cmd = filtered[selectedIndex];
   if (!cmd) return;
-  // Update MRU
-  mru = [cmd.id, ...mru.filter(id => id !== cmd.id)].slice(0, 8);
+  // Update MRU (persist last 8 executed command IDs)
+  mru = [cmd.id, ...mru.filter(id => id !== cmd.id)].slice(0, MRU_LIMIT);
   try { localStorage.setItem(MRU_KEY, JSON.stringify(mru)); } catch (e) { /* quota */ }
   closePalette();
   try {
@@ -316,6 +358,34 @@ function executeSelected() {
   }
 }
 
+/** Render title with contiguous matched characters wrapped in <mark class="cp-match">. */
+function highlightMatches(title, matchedIndices) {
+  if (!matchedIndices || matchedIndices.size === 0) return escapeHtml(title);
+  let html = '';
+  let inMark = false;
+  for (let i = 0; i < title.length; i++) {
+    const isMatch = matchedIndices.has(i);
+    if (isMatch && !inMark) {
+      html += '<mark class="cp-match">';
+      inMark = true;
+    } else if (!isMatch && inMark) {
+      html += '</mark>';
+      inMark = false;
+    }
+    html += escapeHtml(title[i]);
+  }
+  if (inMark) html += '</mark>';
+  return html;
+}
+
+function createSectionHeader(label) {
+  const header = document.createElement('div');
+  header.className = 'command-palette-section-header';
+  header.setAttribute('role', 'presentation');
+  header.textContent = label;
+  return header;
+}
+
 function renderList(listEl) {
   if (!listEl) return;
   listEl.innerHTML = '';
@@ -323,7 +393,22 @@ function renderList(listEl) {
     listEl.innerHTML = '<div class="command-palette-empty">No matching commands.</div>';
     return;
   }
+
+  const hasRecent = filtered.some(cmd => cmd.isRecent);
+  let renderedRecentHeader = false;
+  let renderedAllHeader = false;
+
   filtered.forEach((cmd, i) => {
+    if (hasRecent) {
+      if (cmd.isRecent && !renderedRecentHeader) {
+        listEl.appendChild(createSectionHeader('Recently Used'));
+        renderedRecentHeader = true;
+      } else if (!cmd.isRecent && !renderedAllHeader) {
+        listEl.appendChild(createSectionHeader('All Commands'));
+        renderedAllHeader = true;
+      }
+    }
+
     const item = document.createElement('div');
     const isSelected = i === selectedIndex;
     item.className = `command-palette-item${isSelected ? ' selected' : ''}`;
@@ -332,7 +417,7 @@ function renderList(listEl) {
     item.setAttribute('aria-selected', isSelected ? 'true' : 'false');
     item.innerHTML = `
       <span class="cp-icon">${cmd.icon}</span>
-      <span class="cp-title">${escapeHtml(cmd.title)}</span>
+      <span class="cp-title">${highlightMatches(cmd.title, cmd.matchedIndices)}</span>
       ${cmd.keybinding ? `<span class="cp-keybinding">${escapeHtml(cmd.keybinding)}</span>` : ''}
       <span class="cp-group">${escapeHtml(cmd.group)}</span>
     `;
