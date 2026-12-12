@@ -4,8 +4,8 @@ import { showToast } from '../services/notifications.js';
 import { showInputDialog } from '../services/dialogs.js';
 import { getDragSession } from '../components/file-tree.js';
 import { getInstalledSkills } from '../components/skills.js';
-import { runtimeState, estimateTokens, clearAgentContext, compactAgentContext, buildContextWindow, getCompressionStats, getLastPromptBreakdown, estimateCostCents, refreshCheckpointsView, exportChatToMarkdown } from './context-engine.js';
-import { escapeHtml, getModeDisplayName, MODE_DESCRIPTIONS, updateStatusBarAgentStatus, updateTokenEstimate, appendTimelineCard, appendSessionSummaryCard } from './stream-renderer.js';
+import { runtimeState, estimateTokens, getEffectiveNumCtx, clearAgentContext, compactAgentContext, buildContextWindow, getCompressionStats, getLastPromptBreakdown, estimateCostCents, refreshCheckpointsView, exportChatToMarkdown } from './context-engine.js';
+import { escapeHtml, getModeDisplayName, MODE_DESCRIPTIONS, updateStatusBarAgentStatus, updateTokenEstimate, formatRamUsageHuman, appendTimelineCard, appendSessionSummaryCard } from './stream-renderer.js';
 import { setAgentFlags, getAgentFlags } from './state-machine.js';
 
 const agentMessageQueue = runtimeState.queuedMessages;
@@ -895,7 +895,7 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
       return;
     }
     case 'tokens': {
-      const numCtx = parseInt(state.ai?.settings?.numCtx, 10) || 32768;
+      const numCtx = getEffectiveNumCtx();
       const msgTokens = (state.conversation || []).reduce((sum, m) => sum + estimateTokens(m.content || ''), 0);
       const draftTokens = estimateTokens(inputEl?.value || '');
       const pct = Math.min(100, Math.round(((msgTokens + draftTokens) / numCtx) * 100));
@@ -903,10 +903,15 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
       const compStats = getCompressionStats();
       const breakdown = getLastPromptBreakdown();
       let ramPoolLine = 'Disabled';
+      let vramSavedLine = '0 tok';
       try {
         const ramStats = await invoke('get_ram_context_stats');
         if (ramStats?.enabled) {
-          ramPoolLine = `${ramStats.usedMb.toFixed(1)} / ${Number(ramStats.budgetMb).toLocaleString()} MB (${ramStats.chunkCount} chunks, ${ramStats.recallHits} hits)`;
+          const humanRam = formatRamUsageHuman(ramStats.usedBytes || 0);
+          const ramTok = Math.round(Number(ramStats.usedBytes || 0) / 3.6);
+          const savedTok = Number(ramStats.tokensSavedFromVram || 0);
+          ramPoolLine = `${humanRam} / ${Number(ramStats.budgetMb).toLocaleString()} MB • ~${ramTok.toLocaleString()} tok (${ramStats.chunkCount} chunks, ${ramStats.recallHits} hits)`;
+          vramSavedLine = `${savedTok.toLocaleString()} tok swapped out`;
         }
       } catch (_) {}
       const html = `
@@ -914,11 +919,12 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
           <div class="ox-card-hdr"><span>📊 Session Token &amp; Context Usage</span><span class="ox-pill-meta">${pct}% of ${numCtx.toLocaleString()}</span></div>
           <div class="ox-kv-grid">
             <div><span>Core System</span><strong>${breakdown.coreSystemTokens.toLocaleString()} tok</strong></div>
+            <div><span>Tool Schemas</span><strong>${(breakdown.toolSchemasTokens || 0).toLocaleString()} tok</strong></div>
             <div><span>Active Skills</span><strong>${breakdown.activeSkillsTokens.toLocaleString()} tok</strong></div>
             <div><span>MCP Schemas</span><strong>${breakdown.mcpSchemasTokens.toLocaleString()} tok</strong></div>
             <div><span>Project Memory</span><strong>${breakdown.projectMemoryTokens.toLocaleString()} tok</strong></div>
             <div><span>Conversation History</span><strong>${msgTokens.toLocaleString()} tok (${(state.conversation || []).length} turns)</strong></div>
-            <div><span>Evicted / Saved</span><strong>${compStats.compressedBlocks} blocks (${compStats.evictedSkillMcpBlocks || 0} skill/MCP, ~${compStats.savedTokens.toLocaleString()} tok saved)</strong></div>
+            <div><span>Evicted / Saved</span><strong>${compStats.compressedBlocks} blocks (~${compStats.savedTokens.toLocaleString()} tok) · VM ${escapeHtml(vramSavedLine)}</strong></div>
             <div><span>RAM Context Pool</span><strong>${escapeHtml(ramPoolLine)}</strong></div>
             <div><span>Est. Cost</span><strong>$${(estCents / 100).toFixed(4)}</strong></div>
             <div><span>Model</span><strong>${escapeHtml(state.ai?.model || 'default')}</strong></div>
@@ -928,7 +934,7 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
       return;
     }
     case 'status': {
-      const numCtx = parseInt(state.ai?.settings?.numCtx, 10) || 32768;
+      const numCtx = getEffectiveNumCtx();
       const maxIter = flags.ultracode ? 150 : (parseInt(state.ai?.settings?.maxIterations, 10) || 60);
       const html = `
         <div class="ox-tokens-card">
