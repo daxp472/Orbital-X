@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -67,6 +67,31 @@
   <!-- Detailed Feature Cards Grid -->
   <main class="container whatsnew-section">
     <div class="whatsnew-grid">
+
+      <!-- Feature Highlight: Dual-Model Speculative Streamline & Virtual Memory Pager -->
+      <div class="whatsnew-card" style="grid-column: 1 / -1; background: #10131A; border-color: rgba(79, 124, 255, 0.35);">
+        <div>
+          <div class="whatsnew-header">
+            <div class="whatsnew-icon-box" style="background: rgba(79, 124, 255, 0.14); color: #4F7CFF;">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
+            </div>
+            <div>
+              <div class="whatsnew-pill" style="background: rgba(79, 124, 255, 0.14); color: #9bb5ff;">Performance &amp; Dual-Model Orchestration</div>
+              <div class="whatsnew-title">Virtual Memory Pager, Dual-Model Streamline &amp; 382.2 MB Benchmark</div>
+            </div>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; align-items: center; margin-top: 12px;">
+            <div class="whatsnew-points">
+              <div class="whatsnew-point-row"><span class="whatsnew-point-label">Ultra-Low Memory:</span><span>Measured at <strong>~100–200 MB idle RAM</strong> and <strong>~300–500 MB active RAM</strong> (<strong>382.2 MB</strong> live in Windows Task Manager) vs. 1–2+ GB in Electron/JVM IDEs.</span></div>
+              <div class="whatsnew-point-row"><span class="whatsnew-point-label">1–4 GB RAM Pool:</span><span>Opt-in Rust System RAM Context Spillover Pool swaps bulky reads out of VRAM at <code>65%</code> and recalls chunks in <code>&lt;2ms</code>.</span></div>
+              <div class="whatsnew-point-row"><span class="whatsnew-point-label">Dual-Model Lanes:</span><span>Role-partitioned Architect/Verifier (Lane 1) &amp; Fast Speculative Executor (Lane 2) with per-file locks and prose-to-tool auto-bridging.</span></div>
+            </div>
+            <div>
+              <img src="assets/benchmarks/orbital-x-ram-benchmark.png" alt="Orbital X running at 382.2 MB RAM in Windows Task Manager" style="width: 100%; border-radius: 10px; border: 1px solid rgba(79, 124, 255, 0.3);" />
+            </div>
+          </div>
+        </div>
+      </div>
 
       <!-- v2.6.0 Feature 1: Sub-250ms Tab FIM Autocomplete -->
       <div class="whatsnew-card">

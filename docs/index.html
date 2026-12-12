@@ -796,11 +796,11 @@
   </section>
 
   <!-- Benchmarks Section -->
-  <section class="section" id="benchmarks" style="background: rgba(13, 18, 28, 0.4);">
+  <section class="section" id="benchmarks" style="background: #0B0D12;">
     <div class="container">
       <div class="section-header">
-        <h2>Benchmarked Against Legacy IDEs</h2>
-        <p>Measurable native performance metrics tested on standard developer hardware.</p>
+        <h2>Performance &amp; Ultra-Low Memory Footprint</h2>
+        <p>Verified in Windows Task Manager: <strong>~100–200 MB idle RAM</strong> and <strong>~300–500 MB active RAM</strong> with local AI &amp; themes vs. 1–2+ GB in Electron/Java IDEs.</p>
       </div>
 
       <div class="table-container benchmark-table-wrapper">
@@ -808,50 +808,72 @@
           <thead>
             <tr>
               <th>Metric</th>
-              <th class="highlight">Orbital X (v2.6.0)</th>
-              <th>Cursor (Electron)</th>
-              <th>VS Code + Copilot</th>
+              <th class="highlight">Orbital X (Tauri 2 + Rust)</th>
+              <th>Cursor / VS Code (Electron)</th>
+              <th>IntelliJ / JetBrains (JVM)</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td><strong>Idle RAM Footprint</strong></td>
-              <td class="bench-highlight">~95 MB</td>
-              <td class="bench-bad">~1,850 MB</td>
-              <td class="bench-bad">~1,200 MB</td>
+              <td class="bench-highlight">~100–200 MB</td>
+              <td class="bench-bad">~850–1,200 MB</td>
+              <td class="bench-bad">~1,100–1,600 MB</td>
+            </tr>
+            <tr>
+              <td><strong>Active Local-AI Workspace RAM</strong></td>
+              <td class="bench-highlight">~300–500 MB (382.2 MB measured)</td>
+              <td class="bench-bad">~1,400–2,200 MB+</td>
+              <td class="bench-bad">~2,000–3,500 MB+</td>
+            </tr>
+            <tr>
+              <td><strong>Extended Context Pool</strong></td>
+              <td class="bench-highlight">1–4 GB Opt-In System RAM Pool (&lt;2ms recall)</td>
+              <td class="bench-bad">None (Fixed Context Window)</td>
+              <td class="bench-bad">None</td>
+            </tr>
+            <tr>
+              <td><strong>Dual-Model Speculative Engine</strong></td>
+              <td class="bench-highlight">Cooperative Lane 1 + Lane 2 Zero-Collision Swap</td>
+              <td class="bench-bad">Cloud Single-Stream</td>
+              <td class="bench-bad">Cloud Only</td>
             </tr>
             <tr>
               <td><strong>Cold Launch Latency</strong></td>
               <td class="bench-highlight">~280 ms</td>
-              <td class="bench-bad">~3,400 ms</td>
-              <td class="bench-bad">~2,900 ms</td>
-            </tr>
-            <tr>
-              <td><strong>Monaco Editor Smoothness</strong></td>
-              <td class="bench-highlight">Solid 120+ FPS</td>
-              <td class="bench-bad">60 - 90 FPS</td>
-              <td class="bench-bad">60 FPS</td>
-            </tr>
-            <tr>
-              <td><strong>Local AI (Ollama) Support</strong></td>
-              <td class="bench-highlight">Native First-Class (Offline)</td>
-              <td class="bench-bad">Cloud Biased</td>
-              <td class="bench-bad">Requires Extension Stack</td>
+              <td class="bench-bad">~2,900–3,400 ms</td>
+              <td class="bench-bad">~4,500 ms+</td>
             </tr>
             <tr>
               <td><strong>Telemetry &amp; Code Privacy</strong></td>
-              <td class="bench-highlight">Zero Telemetry (100% Private)</td>
+              <td class="bench-highlight">Zero Telemetry (100% Local-First)</td>
               <td class="bench-bad">Cloud Telemetry Active</td>
-              <td class="bench-bad">Cloud Telemetry Active</td>
-            </tr>
-            <tr>
-              <td><strong>Installer Bundle Size</strong></td>
-              <td class="bench-highlight">~5.8 MB (NSIS)</td>
-              <td class="bench-bad">120 MB+</td>
-              <td class="bench-bad">95 MB+</td>
+              <td class="bench-bad">Telemetry Active</td>
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <div style="margin-top: 28px; background: #10131A; border: 1px solid rgba(79, 124, 255, 0.28); border-radius: 14px; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.45);">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; align-items: center;">
+          <div>
+            <div style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(79, 124, 255, 0.14); border: 1px solid rgba(79, 124, 255, 0.35); color: #9bb5ff; font-size: 0.78rem; font-weight: 700; margin-bottom: 12px;">
+              VERIFIED WINDOWS TASK MANAGER BENCHMARK · 382.2 MB
+            </div>
+            <h3 style="font-size: 1.35rem; color: #f8fafc; margin-bottom: 10px;">Active Project Workspace at 382.2 MB</h3>
+            <p style="color: var(--text-secondary); font-size: 0.94rem; line-height: 1.6; margin-bottom: 14px;">
+              Captured live while editing a multi-file workspace with Orbital Cobalt themes, Monaco Editor, WebView2 GPU compositing, and local-AI tools enabled. Even under active load, Orbital X uses <strong>3–5× less memory</strong> than Electron and JVM IDEs.
+            </p>
+            <div style="display: flex; flex-wrap: wrap; gap: 10px; font-size: 0.82rem; color: #cbd5e1;">
+              <span style="padding: 5px 10px; border-radius: 8px; background: #161A23; border: 1px solid rgba(255,255,255,0.08);">Idle: <strong style="color: #4F7CFF;">100–200 MB</strong></span>
+              <span style="padding: 5px 10px; border-radius: 8px; background: #161A23; border: 1px solid rgba(255,255,255,0.08);">Active AI: <strong style="color: #4ade80;">300–500 MB</strong></span>
+              <span style="padding: 5px 10px; border-radius: 8px; background: #161A23; border: 1px solid rgba(255,255,255,0.08);">Spillover Pool: <strong style="color: #a78bfa;">1–4 GB Opt-In</strong></span>
+            </div>
+          </div>
+          <div>
+            <img src="assets/benchmarks/orbital-x-ram-benchmark.png" alt="Orbital X running active workspace at 382.2 MB in Windows Task Manager" style="width: 100%; border-radius: 10px; border: 1px solid rgba(79, 124, 255, 0.35); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);" />
+          </div>
+        </div>
       </div>
     </div>
   </section>

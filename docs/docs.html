@@ -287,7 +287,7 @@
         <p>
           Welcome to the official technical documentation for <strong>Orbital X</strong>.
           Orbital X is an open-source, ultra-efficient desktop coding IDE engineered on <strong>Tauri 2 and Rust</strong>.
-          It delivers native speed, complete data confidentiality with 100% offline local model inference, durable memory, and an idle memory footprint of just <strong>~95 MB RAM</strong>.
+          It delivers native speed, complete data confidentiality with 100% offline local model inference, durable memory, and an ultra-lean footprint of <strong>~100–200 MB idle RAM</strong> (and <strong>~300–500 MB active RAM</strong> running live local-AI workspaces — <strong>382.2 MB</strong> verified in Windows Task Manager).
         </p>
 
         <div class="docs-callout">
@@ -330,14 +330,19 @@
       <section class="docs-section" id="architecture">
         <h2>Architecture &amp; Native Rust IPC</h2>
         <p>
-          Unlike legacy Electron-based editors (which bundle Chromium and Node.js for every window and consume 1.5GB to 2.2GB RAM upon launch), Orbital X separates frontend rendering from operating system execution:
+          Unlike legacy Electron and JVM IDEs (which consume 1–2+ GB of RAM on active workspaces), Orbital X separates frontend rendering from operating system execution and adds an opt-in <strong>1–4 GB System RAM Context Spillover Pool</strong>:
         </p>
 
         <ul style="color: var(--text-secondary); margin-left: 20px; margin-bottom: 20px;">
           <li><strong>Rust Backend Core:</strong> Handles file I/O, OS directory watchers, PTY terminal execution, workspace boundary guards, and memory index storage.</li>
-          <li><strong>OS Native Webview (WebView2 / WebKit):</strong> Provides a hardware-accelerated 120+ FPS canvas for Monaco Editor and the agent workspace.</li>
-          <li><strong>Zero Cross-Thread Deadlocks:</strong> File dialogs and OS calls execute asynchronously on dedicated blocking tasks, ensuring the UI remains buttery smooth.</li>
+          <li><strong>OS Native Webview (WebView2 / WebKit):</strong> Provides a hardware-accelerated 120+ FPS canvas for Monaco Editor at ~100–200 MB idle / ~300–500 MB active RAM.</li>
+          <li><strong>Virtual Memory Context Pager:</strong> Automatically swaps heavy file blocks out of tight LLM VRAM at 65% capacity into Rust RAM (`1–4 GB` opt-in) with `&lt;2ms` recall on follow-ups.</li>
         </ul>
+
+        <div style="background: #10131A; border: 1px solid rgba(79, 124, 255, 0.3); border-radius: 10px; padding: 16px; margin: 18px 0;">
+          <div style="font-size: 0.82rem; font-weight: 700; color: #9bb5ff; margin-bottom: 10px;">Live Windows Task Manager Benchmark — 382.2 MB Active Workspace</div>
+          <img src="assets/benchmarks/orbital-x-ram-benchmark.png" alt="Orbital X Windows Task Manager Memory Benchmark showing 382.2 MB" style="width: 100%; max-width: 720px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1);" />
+        </div>
       </section>
 
       <!-- 4. Safety Modes -->

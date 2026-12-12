@@ -22,7 +22,28 @@
 
 **Orbital X** combines a native desktop code editor with a deeply integrated, tool-using autonomous AI agent — engineered for software engineers who require **complete privacy**, **offline-first local models** (via [Ollama](https://ollama.com)), and **zero bloat**.
 
-While Electron editors idle at 1.5 GB+ of RAM, Orbital X runs on **Tauri 2 + Rust** with Edge WebView2 — maintaining a lean ~120 MB idle footprint with full Monaco editing power underneath.
+While Electron and JVM IDEs routinely consume **1–2+ GB of RAM**, Orbital X runs on **Tauri 2 + Rust** with Edge WebView2 — idling at **~100–200 MB RAM** and holding **~300–500 MB active RAM** even during full local-AI editing sessions.
+
+---
+
+## Performance & Ultra-Low Memory Footprint
+
+| IDE / Environment | Idle RAM | Active AI + Workspace RAM | Virtual Memory Context Extension |
+|---|---|---|---|
+| **Orbital X (Tauri 2 + Rust)** | **~100–200 MB** | **~300–500 MB** (`382.2 MB` verified) | **1–4 GB Opt-In System RAM Context Spillover Pool** (`<2ms` recall) |
+| **VS Code / Cursor (Electron)** | ~800–1,200 MB | ~1,400–2,200 MB+ | N/A |
+| **IntelliJ / JetBrains (JVM)** | ~1,100–1,600 MB | ~2,000–3,500 MB+ | N/A |
+
+<div align="center">
+
+![Orbital X Active Workspace Memory Benchmark — 382.2 MB in Windows Task Manager](assets/benchmarks/orbital-x-ram-benchmark.png)
+
+*Live Windows Task Manager capture: Orbital X running a full project workspace, Monaco Editor, WebView2 GPU compositing, and local-AI tooling at **382.2 MB** total memory.*
+
+</div>
+
+- **Zero Electron Overhead:** Native OS webview + Rust backend separates UI compositing from LSP, PTY, and VFS I/O.
+- **1–4 GB Opt-In System RAM Context Spillover Pool:** Proactively swaps bulky file snapshots and stale tool outputs out of tight LLM VRAM at `65%` capacity into bounded Rust host RAM, then hot-swaps matching chunks back in `<2ms` on demand.
 
 The agent streams tokens as they are generated, manages its own context window against real model limits, executes multi-step engineering tasks through a permission-gated tool matrix, researches live documentation when needed, and reports deterministic, evidence-backed progress throughout every turn.
 
