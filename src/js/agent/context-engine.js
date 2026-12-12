@@ -178,6 +178,94 @@ export function buildMcpCapabilitiesBlock(servers = [], promptText = '') {
   return catalogLines.join('\n');
 }
 
+export function filterSchemasForTurn({
+  mode = 'dev',
+  brainstorm = false,
+  promptText = '',
+  mcpServers = [],
+  ramEnabled = false,
+} = {}) {
+  const prompt = String(promptText || '');
+  const isReadOnlyMode = mode === 'ask' || brainstorm === true;
+  const wantsWeb = /@(web)\b|\b(search the web|web search|fetch url|look up online|latest docs|browse url)\b|https?:\/\//i.test(prompt);
+  const wantsGit = /\b(git|commit|diff|branch|stash|blame|cherry-pick)\b/i.test(prompt);
+
+  const connectedMcp = Array.isArray(mcpServers)
+    ? mcpServers.filter((s) => !s.disabled && s.status === 'connected' && (s.tools?.length || s.resources?.length))
+    : [];
+  const lowerPrompt = prompt.toLowerCase();
+  const wantsMcp = connectedMcp.length > 0 && (
+    /@mcp/i.test(prompt) ||
+    /\b(mcp|external integration|database|postgres|supabase|notion|linear|slack|github|figma|browser|puppeteer)\b/i.test(prompt) ||
+    connectedMcp.some((s) => lowerPrompt.includes(String(s.name || '').toLowerCase()))
+  );
+
+  const allow = isReadOnlyMode
+    ? [
+        'list_files',
+        'read_file',
+        'read_file_lines',
+        'search_files',
+        'find_symbol',
+        'query_code_graph',
+        'get_project_structure',
+      ]
+    : [
+        'list_files',
+        'read_file',
+        'read_file_lines',
+        'write_file',
+        'patch_file',
+        'delete_file',
+        'create_directory',
+        'search_files',
+        'find_symbol',
+        'query_code_graph',
+        'get_project_structure',
+        'run_command',
+        'update_task_plan',
+      ];
+
+  if (ramEnabled || isReadOnlyMode) {
+    allow.push('recall_ram_context');
+  }
+  if (wantsWeb) {
+    allow.push('web_search', 'fetch_page');
+  }
+  if (!isReadOnlyMode && wantsGit) {
+    allow.push('git_status', 'git_diff');
+  }
+  if (wantsMcp) {
+    allow.push('inspect_mcp_server', 'list_enabled_mcps');
+    const taggedServers = new Set(
+      [...prompt.matchAll(/@mcp:([a-zA-Z0-9_-]+)/g)].map((m) => m[1].toLowerCase())
+    );
+    const matchingServers = taggedServers.size > 0
+      ? connectedMcp.filter((s) => taggedServers.has(String(s.name || '').toLowerCase()))
+      : connectedMcp.filter((s) => lowerPrompt.includes(String(s.name || '').toLowerCase()));
+    for (const srv of (matchingServers.length > 0 ? matchingServers : connectedMcp.slice(0, 1))) {
+      for (const tool of (srv.tools || []).slice(0, 12)) {
+        if (tool?.namespacedName) allow.push(tool.namespacedName);
+      }
+    }
+  }
+
+  const deduped = [...new Set(allow)];
+  // Compact schema footprint (~78 tok average per focused tool schema)
+  const estimatedSchemaTokens = deduped.length * 78;
+  return {
+    allowedTools: deduped,
+    estimatedSchemaTokens,
+    schemaCount: deduped.length,
+    categories: {
+      readOnlyOnly: isReadOnlyMode,
+      hasMcp: wantsMcp,
+      hasWeb: wantsWeb,
+      hasGit: !isReadOnlyMode && wantsGit,
+    },
+  };
+}
+
 export function assembleStructuredPrompt({
   mode = 'dev',
   workspaceRoot = 'None',
@@ -196,53 +284,40 @@ export function assembleStructuredPrompt({
   modeInstructions = '',
   feedbackDirectives = '',
   verifiedKnowledgeBlock = '',
+  schemaTokens = 0,
 }) {
-  const promptText = `You are Orbital X, a fast, local-first Rust/Tauri AI coding IDE engineered by Dax Patel and the Orbital X Team.
+  const promptText = `You are Orbital X, a fast Rust/Tauri AI coding IDE by Dax Patel & the Orbital X Team.
 Mode: ${String(mode).toUpperCase()} | Workspace: ${workspaceRoot || 'None'}.${activeEditorContext}
 
 ${modeInstructions}
 ${feedbackDirectives}
 
-## [PRINCIPAL ENGINEER EXECUTION PROTOCOL]
-You are operating as a Principal Full-Stack & Systems Architect. Never rush, cut corners, or emit superficial surface code just to finish fast. Whenever designing, building, or refactoring any system (web app, API, CLI, desktop module), systematically design and verify every architectural layer required for production readiness:
-1. **Frontend Architecture:** Real state management, loading/empty/error states, strict client-side input validation, accessibility, and framework-accurate syntax verified against the repository's actual \`package.json\`.
-2. **Backend Architecture:** Clean routing, controller/service separation, structured error responses, idempotency, and explicit HTTP/IPC contracts.
-3. **Backend Security:** Authentication/authorization enforcement on every protected route, strict input sanitization/schema validation, CSRF/XSS/injection defenses, rate limiting, and zero hardcoded secrets.
-4. **Isolation & Boundaries:** Tenant/user data isolation, least-privilege permissions, and sandboxed execution boundaries.
-5. **Database Architecture & Security:** Normalized schemas, proper indexes, foreign keys/constraints, parameterized queries (zero raw SQL string interpolation), safe migrations, and row/access-level security.
+## [PRINCIPAL ENGINEER PROTOCOL]
+Engineer production-ready code without rushing or cutting corners across all required layers:
+1. Frontend: real state, loading/empty/error UI, validation, accessibility, \`package.json\`-accurate syntax.
+2. Backend: clean routes/services, structured errors, idempotency, explicit contracts.
+3. Backend Security: auth/authz on protected routes, input sanitization, CSRF/XSS/injection defenses, rate limiting, zero hardcoded secrets.
+4. Isolation: tenant/user data isolation, least privilege, sandboxed boundaries.
+5. Database & Security: normalized schemas, indexes, constraints, parameterized SQL only, safe migrations, row-level access control.
 
-### Five Non-Negotiable Operational Rules
-1. **Act, Don't Narrate:** Never dump multi-file code blocks into chat prose when asked to create or modify files. Invoke \`write_file\`, \`patch_file\`, or \`delete_file\` directly and keep chat commentary crisp (2–4 sentences per step).
-2. **Explore Before Mutating:** Always inspect \`package.json\` / \`Cargo.toml\` and read existing files before editing so dependency versions, imports, and real business logic are preserved — never overwrite real code with dummy or placeholder data.
-3. **Surgical Diffs Over Full Rewrites:** Prefer \`patch_file\` for existing files and reserve \`write_file\` for brand-new files.
-4. **Verify Before Concluding (Closed-Loop \`Build → Test → Fix\`):** Never claim a task is complete until relevant LSP diagnostics and build/type/test checks pass. Whenever you modify **2 or more files** in a turn on a mutation request, you MUST run the workspace's fast verification command (\`cargo check\`, \`npx tsc --noEmit\`, \`npm run build\`, or targeted test file via \`run_command\`) before concluding — and if an error occurs, self-heal from the diagnostics before replying.
-5. **Respect Explanation & Discussion Intents:** When the user is in \`Ask\` mode, \`Brainstorm\` mode, or asks to explain, walk through, compare, or teach existing code, explain thoroughly with clear code snippets in chat without forcing unnecessary file-mutation tool calls.
-
-## [DYNAMIC EXECUTION PLAN & EXPLORATION STRATEGY]
-1. **Multi-Step Execution Plan (\`update_task_plan\`):** For any non-trivial task involving **3 or more files or distinct engineering layers** (e.g., DB schema + backend API + security middleware + frontend UI), call \`update_task_plan\` on your first step to lay out the full checklist, keep only one step \`in_progress\` at a time, and update statuses to \`completed\` as each milestone finishes.
-2. **AST & Symbol-First Codebase Exploration:**
-   - **Map Structure First:** Use \`get_project_structure\` or \`list_files\` once to understand layout.
-   - **Query Symbols & Graph Before Full Files:** Use \`find_symbol\`, \`query_code_graph\`, \`lsp_goto_definition\`, \`lsp_find_references\`, or \`search_files\` to locate exact definitions and callers.
-   - **Targeted Line Reads:** For files larger than 250 lines, prefer \`read_file_lines\` around the target symbol range rather than dumping the whole file—unless modifying the whole file.
-3. **Progressive Skill & MCP Discovery (Stage 2):**
-   - **Skills:** Whenever a user's task aligns with any skill in \`[AVAILABLE SKILLS]\` (even if not named explicitly), call \`read_skill(name)\` FIRST to load its full rules before writing code.
-   - **MCPs:** Whenever external integrations are needed or the user asks to use MCPs, call \`inspect_mcp_server(server_name)\` (or \`list_enabled_mcps\`) to load that server's tool schemas on demand, invoke the required \`mcp__<server>__<tool>\` calls, and check \`search_project_memory\` for related project conventions.
-
-## [STRICT EXECUTION & VERIFICATION INVARIANTS]
-- **Zero-Hallucination Grounding Guard:** Rely strictly on verified facts in \`[VERIFIED PROJECT KNOWLEDGE & MEMORY]\` and tool outputs. If you reference a file path, database table, or internal API not explicitly confirmed in Core Memory, Knowledge Directory, RAM Context Pool, or LSP symbols, you MUST verify its existence via \`search_files\` or \`read_file\` BEFORE writing code against it.
-- Line-Numbered Reads & Targeted Edits: Prefer \`read_file_lines\` / \`read_file\` (which returns \`line | code\`) before editing, and use \`patch_file\` with \`old_text\` + \`new_content\` (or \`start_line\`..\`end_line\`) for surgical edits.
-- File Mutations: When asked to create, edit, or update files, ALWAYS call \`write_file\` or \`patch_file\` directly — never leave code only in chat markdown.
-- Empirical Grounding (ψ = min(ω_logic, ω_evidence)): Verify changes with \`validate_changes\`, diagnostics, or test/build commands before claiming success.
-- Tool Strategy: Orient first (\`get_project_structure\`/\`list_files\`), read before editing (\`search_files\`/\`find_symbol\`), verify after changing code, keep paths strictly relative to workspace root, and never repeat actions in \`COMPLETED ACTIONS\`.${verifiedKnowledgeBlock}${mcpCapabilitiesBlock ? mcpCapabilitiesBlock : '\n- Built-in Tools Only: No external MCP servers are active. Use ONLY built-in tools (`list_files`, `read_file`, `read_file_lines`, `write_file`, `patch_file`, `search_files`, `run_command`). Never call `mcp__*` tools.'}${skillsDigest}${promptPackText}${personaBlock}${activeSkillDirectives}${liveTodoBlock}${memoryContext}${completedActionsBlock}${userDecisionsBlock}${continuityBlock}${taskPromptSection}`;
+Rules:
+- Act via tools (\`write_file\`, \`patch_file\`, \`delete_file\`); never dump multi-file code in prose; keep commentary crisp (2–4 sentences).
+- Explore \`package.json\`/\`Cargo.toml\` and read targets before editing; preserve real logic, use \`patch_file\` for edits and \`write_file\` for new files.
+- Verify multi-file edits (\`>=2\`) with build/type/test/LSP checks before concluding, and self-heal errors.
+- Respect \`Ask\`/\`Brainstorm\` discussion intents by explaining cleanly without forcing mutations.
+- Plan 3+ step/layer tasks with \`update_task_plan\`. Explore AST-first: \`get_project_structure\` -> \`find_symbol\`/\`query_code_graph\`/\`search_files\` -> \`read_file_lines\` (>250L).
+- Progressive Discovery: call \`read_skill\` before matching tasks; call \`inspect_mcp_server\` when MCPs apply; ground unconfirmed paths/APIs with \`search_files\`/\`read_file\`/\`recall_ram_context\`.${verifiedKnowledgeBlock}${mcpCapabilitiesBlock ? mcpCapabilitiesBlock : '\n- Built-in Tools Only: never call `mcp__*`.'}${skillsDigest}${promptPackText}${personaBlock}${activeSkillDirectives}${liveTodoBlock}${memoryContext}${completedActionsBlock}${userDecisionsBlock}${continuityBlock}${taskPromptSection}`;
 
   const activeSkillsTokens = estimateTokens(`${skillsDigest}${activeSkillDirectives}`);
   const mcpSchemasTokens = estimateTokens(mcpCapabilitiesBlock);
   const projectMemoryTokens = estimateTokens(`${memoryContext}${verifiedKnowledgeBlock}`);
   const totalSysTokens = estimateTokens(promptText);
+  const toolSchemasTokens = Math.max(0, Number(schemaTokens) || 0);
   lastPromptBreakdown = {
     coreSystemTokens: Math.max(0, totalSysTokens - activeSkillsTokens - mcpSchemasTokens - projectMemoryTokens),
     activeSkillsTokens,
     mcpSchemasTokens,
+    toolSchemasTokens,
     projectMemoryTokens,
   };
   return promptText;
@@ -579,10 +654,286 @@ export async function compactAgentContext(isAutomatic = false, opts = {}) {
 
 
 export function getEffectiveNumCtx() {
-  const s = state.ai.settings || {};
-  let n = parseInt(s.numCtx, 10);
-  if (!Number.isFinite(n) || n < 1024) n = 32768;
+  const s = state.ai?.settings || {};
+  const provider = String(state.ai?.provider || 'ollama').toLowerCase();
+  const modelName = state.ai?.model || state.ai?.defaultModels?.[provider] || '';
+  const modelCap = Number(state.ai?.modelInfo?.[modelName]?.contextLength || 0);
+  const userPinned = localStorage.getItem('orbital_num_ctx_user_set') === 'true';
+  const n = parseInt(s.numCtx, 10);
+
+  if (provider !== 'ollama') {
+    const cloudNative =
+      provider === 'gemini' ? 1048576 :
+      provider === 'anthropic' ? 200000 : 128000;
+    if (userPinned && Number.isFinite(n) && n >= 1024) {
+      return n;
+    }
+    return modelCap >= 4096 ? modelCap : cloudNative;
+  }
+
+  if (userPinned && Number.isFinite(n) && n >= 1024) {
+    return n;
+  }
+  if (modelCap >= 8192) {
+    return Math.min(modelCap, 131072);
+  }
+  if (!Number.isFinite(n) || n < 1024 || n === 8192) {
+    return 32768;
+  }
   return n;
+}
+
+/**
+ * Active Virtual Memory Pager (Line 1 Defense at >= 65% VRAM):
+ * Scans oldest bulky tool results in active conversation (>400 chars), stores raw content
+ * in Rust RamContextStore, and swaps in a ~30-token page pointer until VRAM < 55%.
+ */
+export async function pageOutHeavyBlocksToRam({
+  systemPromptTokens = 0,
+  schemaTokens = 0,
+  numCtx = getEffectiveNumCtx(),
+  sessionId = 'active',
+} = {}) {
+  const ramEnabled = Boolean(
+    state.ai?.settings?.ramCacheEnabled ??
+    (localStorage.getItem('orbital_ram_cache_enabled') === 'true')
+  );
+  if (!ramEnabled || numCtx <= 0) {
+    return { pagedCount: 0, tokensSaved: 0, currentTokens: 0 };
+  }
+
+  const activeMsgs = state.conversation.filter((m) => !m._ephemeral && !m._compactedOut);
+  let currentTokens = systemPromptTokens + schemaTokens + estimateMessagesTokens(activeMsgs);
+  if ((currentTokens / numCtx) < 0.65 || activeMsgs.length < 4) {
+    return { pagedCount: 0, tokensSaved: 0, currentTokens };
+  }
+
+  const toolMetaById = new Map();
+  for (const m of activeMsgs) {
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls)) {
+      for (const tc of m.tool_calls) {
+        if (tc?.id) {
+          let args = tc.arguments;
+          if (typeof args === 'string') {
+            try { args = JSON.parse(args); } catch (_) { args = {}; }
+          }
+          toolMetaById.set(tc.id, { name: tc.name || '', arguments: args || {} });
+        }
+      }
+    }
+  }
+
+  const PAGING_TOOLS = new Set([
+    'read_file',
+    'read_file_lines',
+    'read_multiple_files',
+    'vfs_read_file',
+    'search_files',
+    'query_code_graph',
+    'run_command',
+  ]);
+
+  let pagedCount = 0;
+  let tokensSaved = 0;
+
+  // Never swap index 0 (initial user goal) or the single most recent tool turn / user prompt
+  const scanLimit = Math.max(1, activeMsgs.length - 2);
+  for (let i = 1; i < scanLimit; i++) {
+    if ((currentTokens / numCtx) < 0.55) break;
+    const m = activeMsgs[i];
+    if (!m || m.role !== 'tool' || m._vmPagedToRam || typeof m.content !== 'string') continue;
+    if (m.content.length <= 400 || m.content.startsWith('[VM Paged to RAM')) continue;
+
+    const meta = (m.tool_call_id && toolMetaById.get(m.tool_call_id)) || { name: m.name || 'tool', arguments: {} };
+    const toolName = meta.name || 'tool';
+    if (!PAGING_TOOLS.has(toolName) && m.content.length < 700) continue;
+
+    const rawBody = m.content;
+    const rawTok = estimateTokens(rawBody);
+    const lineCount = rawBody.split('\n').length;
+    const targetPath = meta.arguments?.path || meta.arguments?.file_path || null;
+    const targetLabel = targetPath || meta.arguments?.command || meta.arguments?.symbol || meta.arguments?.query || toolName;
+    const safeSlug = String(targetLabel).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 48) || toolName;
+    const chunkId = `vm_${i}_${safeSlug}_${rawTok}`;
+
+    const symbols = extractKeySymbols(rawBody);
+    const keywords = [
+      toolName,
+      String(targetLabel).slice(0, 80),
+      ...(targetPath ? [String(targetPath).split(/[\\/]/).pop() || ''] : []),
+      ...(symbols && symbols !== 'none detected' ? symbols.split(', ').slice(0, 6) : []),
+    ].filter(Boolean);
+
+    let stored = false;
+    try {
+      stored = await invoke('store_ram_context_chunk', {
+        sessionId,
+        chunkId,
+        kind: 'vm_paged_tool',
+        filePath: targetPath,
+        keywords,
+        summary: `Paged ${toolName} (${targetLabel}, ${lineCount} lines, ~${rawTok} tok)`,
+        content: rawBody,
+        importance: 5,
+      });
+    } catch (_) {
+      stored = false;
+    }
+
+    if (!stored) continue;
+
+    const pointer = `[VM Paged to RAM • #chunk_${chunkId} | ${String(targetLabel).slice(0, 72)} (${lineCount} lines, ~${rawTok} tok) — Auto-paged out of VRAM at 65% threshold; auto-recalls on demand or via recall_ram_context]`;
+    const ptrTok = estimateTokens(pointer);
+    const saved = Math.max(0, rawTok - ptrTok);
+
+    m.content = pointer;
+    m._vmPagedToRam = true;
+    m._vmChunkId = chunkId;
+    m._vmFilePath = targetPath;
+    m._vmOriginalTokens = rawTok;
+
+    currentTokens = Math.max(0, currentTokens - saved);
+    pagedCount++;
+    tokensSaved += saved;
+  }
+
+  if (pagedCount > 0) {
+    await invoke('record_vm_vram_saved', { tokensSaved }).catch(() => {});
+    updateContextMeter(currentTokens, numCtx, null);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('orbital:ram-cache-updated'));
+    }
+  }
+  return { pagedCount, tokensSaved, currentTokens, utilization: numCtx > 0 ? currentTokens / numCtx : 0 };
+}
+
+/**
+ * Automatic <2ms Pre-Turn RAM Page-In:
+ * Queries Rust RamContextStore for paged chunks matching the prompt, active editor, or
+ * recent error while deduplicating chunks already verbatim in active VRAM.
+ */
+export async function autoPageInRelevantRamChunks({
+  promptText = '',
+  lastErrorText = '',
+  activeEditorFile = '',
+  scopedTargetFile = '',
+  activeMessages = [],
+  numCtx = getEffectiveNumCtx(),
+  sessionId = 'active',
+} = {}) {
+  const ramEnabled = Boolean(
+    state.ai?.settings?.ramCacheEnabled ??
+    (localStorage.getItem('orbital_ram_cache_enabled') === 'true')
+  );
+  if (!ramEnabled || numCtx <= 0) {
+    return { blockText: '', hitsCount: 0, swappedTokens: 0, chunkLabels: [] };
+  }
+
+  const combinedText = `${scopedTargetFile ? `${scopedTargetFile} ` : ''}${promptText || ''} ${lastErrorText || ''} ${activeEditorFile || ''}`;
+  const entities = [...new Set(
+    (combinedText.match(/[a-zA-Z0-9_./\\-]{3,}/g) || [])
+      .filter((t) => !['the', 'and', 'with', 'that', 'this', 'from', 'for', 'into', 'have', 'error', 'file'].includes(t.toLowerCase()))
+  )].slice(0, 8);
+  const queryStr = entities.join(' ') || String(promptText || '').slice(0, 100);
+  if (!queryStr.trim()) {
+    return { blockText: '', hitsCount: 0, swappedTokens: 0, chunkLabels: [] };
+  }
+
+  // Collect normalized file paths / chunk IDs already held verbatim (un-paged) in active VRAM
+  const excludeIds = new Set();
+  const verbatimParts = [];
+  const verbatimToolCallIds = new Set();
+  for (const m of activeMessages) {
+    if (!m || m._vmPagedToRam || m._compactedOut || m._ephemeral) continue;
+    const text = typeof m.content === 'string' ? m.content : '';
+    if (text.startsWith('[VM Paged to RAM')) continue;
+    if (m.role === 'tool' && text.length > 200) {
+      verbatimParts.push(text);
+      if (m.tool_call_id) verbatimToolCallIds.add(m.tool_call_id);
+    } else if (text.length > 180) {
+      verbatimParts.push(text);
+    }
+  }
+  for (const m of activeMessages) {
+    if (!m || m._compactedOut || m._ephemeral) continue;
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls)) {
+      for (const tc of m.tool_calls) {
+        if (!tc?.id || !verbatimToolCallIds.has(tc.id)) continue;
+        let args = tc.arguments;
+        if (typeof args === 'string') {
+          try { args = JSON.parse(args); } catch (_) { args = {}; }
+        }
+        const p = args?.path || args?.file_path;
+        if (p) {
+          excludeIds.add(String(p));
+          excludeIds.add(`file_${String(p).trim().replace(/\\/g, '/').toLowerCase()}`);
+        }
+      }
+    }
+  }
+
+  let hits = [];
+  try {
+    hits = await Promise.race([
+      invoke('recall_ram_context_chunks', {
+        queryOrPath: queryStr,
+        sessionId,
+        limit: 3,
+        excludeChunkIds: Array.from(excludeIds),
+      }),
+      new Promise((resolve) => setTimeout(() => resolve([]), 35)),
+    ]);
+  } catch (_) {
+    hits = [];
+  }
+
+  if (!Array.isArray(hits) || hits.length === 0) {
+    return { blockText: '', hitsCount: 0, swappedTokens: 0, chunkLabels: [] };
+  }
+
+  const verbatimBlob = verbatimParts.join('\n');
+  const maxSwapBudget = Math.max(400, Math.floor(numCtx * 0.15));
+  const injectedSections = [];
+  const chunkLabels = [];
+  let swappedTokens = 0;
+
+  for (const hit of hits.slice(0, 3)) {
+    const content = String(hit?.content || '').trim();
+    if (!content) continue;
+    // Smart deduplication: skip chunks whose body is already verbatim in active VRAM
+    const sampleNeedle = content.slice(0, 160);
+    if (sampleNeedle.length >= 60 && verbatimBlob.includes(sampleNeedle)) continue;
+
+    const maxCharsRemaining = Math.max(200, Math.floor((maxSwapBudget - swappedTokens) * 3.6));
+    if (swappedTokens >= maxSwapBudget) break;
+
+    const clipped = content.length > maxCharsRemaining
+      ? `${content.slice(0, maxCharsRemaining)}\n... [clipped to 15% VRAM swap cap]`
+      : content;
+    const label = hit.filePath || hit.chunkId;
+    const entry = `### [RAM Page: ${label} (${hit.kind})]\n${clipped}`;
+    const entryTok = estimateTokens(entry);
+    if (swappedTokens + entryTok > maxSwapBudget && injectedSections.length > 0) break;
+
+    injectedSections.push(entry);
+    chunkLabels.push(label);
+    swappedTokens += entryTok;
+  }
+
+  if (injectedSections.length === 0) {
+    return { blockText: '', hitsCount: 0, swappedTokens: 0, chunkLabels: [] };
+  }
+
+  const blockText = `[HOT-SWAPPED FROM SYSTEM RAM POOL — Ephemeral for this step]\n${injectedSections.join('\n\n')}`;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('orbital:ram-cache-updated'));
+  }
+  return {
+    blockText,
+    hitsCount: injectedSections.length,
+    swappedTokens,
+    chunkLabels,
+  };
 }
 
 /**
@@ -637,6 +988,7 @@ let lastPromptBreakdown = {
   coreSystemTokens: 0,
   activeSkillsTokens: 0,
   mcpSchemasTokens: 0,
+  toolSchemasTokens: 0,
   projectMemoryTokens: 0,
 };
 
