@@ -2188,6 +2188,58 @@ body.density-compact .agent-composer {
   color: var(--text-secondary);
 }
 
+.ox-stream-tool-pill.is-completed {
+  border-color: rgba(34, 197, 94, 0.3);
+  color: var(--accent-green, #22c55e);
+}
+
+.ox-stream-tool-pill.is-error {
+  border-color: rgba(239, 68, 68, 0.35);
+  color: var(--accent-red, #ef4444);
+}
+
+.ox-stream-tool-pill.is-cancelled {
+  border-color: rgba(245, 158, 11, 0.35);
+  color: var(--accent-orange, #f59e0b);
+}
+
+.ox-routing-vfs-pill {
+  margin-top: 8px;
+  border-color: rgba(79, 124, 255, 0.35);
+  background: rgba(79, 124, 255, 0.08);
+  color: #9bb5ff;
+}
+
+.ox-live-phase-ticker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(79, 124, 255, 0.08);
+  border: 1px solid rgba(79, 124, 255, 0.22);
+  font-size: 10.5px;
+  color: #a9c0ff;
+}
+
+.ox-live-phase-ticker.is-done {
+  background: rgba(34, 197, 94, 0.08);
+  border-color: rgba(34, 197, 94, 0.22);
+  color: var(--accent-green, #4ade80);
+}
+
+.ox-live-phase-ticker.is-error {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.25);
+  color: var(--accent-red, #f87171);
+}
+
+.ox-phase-elapsed {
+  font-family: var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
 .ox-pulse-dot {
   width: 6px;
   height: 6px;

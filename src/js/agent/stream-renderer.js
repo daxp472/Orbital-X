@@ -176,7 +176,7 @@ export class StreamRenderer {
       }
     }
     if (this.textEl && this.visibleBuffer) {
-      this.textEl.innerHTML = this.formatMarkdown(this.visibleBuffer);
+      this.textEl.innerHTML = this.formatMarkdown(this.visibleBuffer, { streaming: true });
     }
   }
 
@@ -401,28 +401,35 @@ export function attachMessageActions(card, { role, messageId, getText, onEdit, o
   });
 }
 
-/** I2: renders a collapsible thinking section. Returns display text minus think block. */
+  /** I2+: renders all <think>...</think> blocks cleanly with zero tag leakage. */
 export function extractThinking(text) {
-  const m = String(text || '').match(/<think>([\s\S]*?)(<\/think>|$)/);
-  if (!m) return { thinking: null, display: text };
-  const thinking = m[1].trim();
-  const display = String(text).replace(/<think>[\s\S]*?(<\/think>|$)/, '').trim();
-  return { thinking, display };
+  const src = String(text || '');
+  const parts = [];
+  const cleaned = src.replace(/<think>([\s\S]*?)(<\/think>|$)/g, (_, inner) => {
+    const trimmed = String(inner || '').trim();
+    if (trimmed) parts.push(trimmed);
+    return '';
+  }).trim();
+  if (parts.length === 0) return { thinking: null, display: src };
+  return { thinking: parts.join('\n\n---\n\n'), display: cleaned };
 }
 
 export function renderThinkingSection(card, thinking) {
   if (!thinking) return;
+  if (card.querySelector('.think-section.stream-think-accordion[data-populated="true"], .think-section.ox-static-think')) {
+    return;
+  }
   const wrap = document.createElement('details');
-  wrap.className = 'think-section';
+  wrap.className = 'think-section ox-think-drawer ox-static-think';
   wrap.style.cssText = 'margin: 4px 0 6px 0; border: 1px solid var(--border-subtle); border-radius: 6px; background: rgba(0,0,0,0.22); overflow: hidden;';
   const summary = document.createElement('summary');
-  summary.style.cssText = 'padding: 4px 10px; font-size: 10px; color: var(--text-muted); cursor: pointer; font-style: italic; user-select: none;';
-  summary.textContent = `🧠 Thinking… (${thinking.length.toLocaleString()} chars — click to expand)`;
+  summary.className = 'think-summary ox-think-summary';
+  summary.innerHTML = `<span class="think-title" style="display:flex;align-items:center;gap:6px;"><span>🧠 Thinking process… (${thinking.length.toLocaleString()} chars — click to expand)</span></span><span class="ox-think-chevron">▾</span>`;
   const body = document.createElement('div');
-  body.style.cssText = 'padding: 6px 10px; font-size: 11px; color: var(--text-secondary); font-style: italic; white-space: pre-wrap; max-height: 220px; overflow-y: auto; line-height: 1.5;';
+  body.className = 'think-body ox-think-body';
   body.textContent = thinking;
   wrap.append(summary, body);
-  card.appendChild(wrap);
+  card.insertBefore(wrap, card.querySelector('.timeline-card-body') || null);
 }
 
 // Edit a user message: replaces content, truncates everything after, re-sends
@@ -432,13 +439,24 @@ let lastRenderedNumCtx = 32768;
 let lastRenderedTps = null;
 let ramPopoverReqSeq = 0;
 
+export function formatRamUsageHuman(usedBytes) {
+  const bytes = Math.max(0, Number(usedBytes) || 0);
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function updateContextMeter(promptTokens, numCtx, tokensPerSecond) {
   if (typeof promptTokens === 'number' && Number.isFinite(promptTokens)) {
     lastRenderedPromptTokens = Math.max(0, promptTokens);
   }
   if (typeof numCtx === 'number' && Number.isFinite(numCtx) && numCtx > 0) {
     lastRenderedNumCtx = numCtx;
-  } else if (!lastRenderedNumCtx) {
+  } else {
     lastRenderedNumCtx = getEffectiveNumCtx();
   }
   if (tokensPerSecond !== undefined && tokensPerSecond !== null) {
@@ -447,7 +465,7 @@ export function updateContextMeter(promptTokens, numCtx, tokensPerSecond) {
 
   const el = document.getElementById('sb-ctx-meter');
   const used = lastRenderedPromptTokens;
-  const effectiveCtx = lastRenderedNumCtx || 32768;
+  const effectiveCtx = lastRenderedNumCtx || getEffectiveNumCtx() || 32768;
   const pct = effectiveCtx ? Math.min(100, Math.round((used / effectiveCtx) * 100)) : 0;
   const tps = lastRenderedTps ? ` · ${lastRenderedTps} tok/s` : '';
 
@@ -493,29 +511,32 @@ export function updateContextMeter(promptTokens, numCtx, tokensPerSecond) {
     popStats.textContent = `${used.toLocaleString()} / ${effectiveCtx.toLocaleString()} tokens • ${pct}%`;
   }
 
-  // Async refresh of Bar 2 (RAM Spillover Pool), combined split, and 6-category breakdown
+  // Async refresh of Bar 2 (RAM Spillover Pool), combined split, and breakdown
   const reqId = ++ramPopoverReqSeq;
   invoke('get_ram_context_stats').then((stats) => {
     if (reqId !== ramPopoverReqSeq || !stats) return;
     const enabled = Boolean(stats.enabled);
+    const usedBytes = Number(stats.usedBytes || 0);
     const usedMb = Number(stats.usedMb || 0);
     const budgetMb = Number(stats.budgetMb || (Number(stats.allocGb || 1) * 1024));
     const ramPct = enabled && budgetMb > 0 ? Math.min(100, Math.round((usedMb / budgetMb) * 1000) / 10) : 0;
-    const ramTokens = enabled ? Math.round(Number(stats.usedBytes || 0) / 3.6) : 0;
+    const ramTokens = enabled ? Math.round(usedBytes / 3.6) : 0;
     const chunks = Number(stats.chunkCount || 0);
     const hits = Number(stats.recallHits || 0);
+    const savedVramTok = Number(stats.tokensSavedFromVram || 0);
+    const humanRam = formatRamUsageHuman(usedBytes);
 
     const ramPctEl = document.getElementById('context-popover-ram-pct');
     const ramFillEl = document.getElementById('context-popover-ram-fill');
     const ramStatsEl = document.getElementById('context-popover-ram-stats');
     if (ramPctEl) ramPctEl.textContent = enabled ? `${ramPct.toFixed(1)}%` : 'OFF';
     if (ramFillEl) {
-      ramFillEl.style.width = enabled ? `${Math.min(100, Math.max(usedMb > 0 ? 2 : 0, ramPct))}%` : '0%';
+      ramFillEl.style.width = enabled ? `${Math.min(100, Math.max(usedBytes > 0 ? 2 : 0, ramPct))}%` : '0%';
       ramFillEl.style.background = ramPct >= 90 ? '#ef4444' : '#818cf8';
     }
     if (ramStatsEl) {
       ramStatsEl.textContent = enabled
-        ? `${usedMb.toFixed(1)} / ${budgetMb.toLocaleString()} MB • ~${ramTokens.toLocaleString()} tok (${chunks} chunks, ${hits} hits)`
+        ? `${humanRam} / ${budgetMb.toLocaleString()} MB • ~${ramTokens.toLocaleString()} tok (${chunks} chunks, ${hits} hits · ${savedVramTok.toLocaleString()} saved)`
         : 'Disabled — Enable in Settings → Developer';
     }
 
@@ -532,24 +553,27 @@ export function updateContextMeter(promptTokens, numCtx, tokensPerSecond) {
     const ramShare = enabled && ramTokens > 0 ? Math.max(0, 100 - activeShare) : 0;
     const shareEl = document.getElementById('context-popover-share');
     if (shareEl) {
-      shareEl.textContent = `Active Window: ${used === 0 && ramTokens > 0 ? 0 : activeShare}% · RAM Spillover: ${ramShare}%`;
+      shareEl.textContent = `Active Window: ${used === 0 && ramTokens > 0 ? 0 : activeShare}% · RAM Pool: ${ramShare}% · Hits: ${hits} · Saved: ${savedVramTok.toLocaleString()}`;
     }
 
     const breakdownEl = document.getElementById('context-popover-breakdown');
     if (breakdownEl) {
       const bd = getLastPromptBreakdown() || {};
       const sysTok = Number(bd.coreSystemTokens || 0);
+      const schemaTok = Number(bd.toolSchemasTokens || 0);
       const skillTok = Number(bd.activeSkillsTokens || 0);
       const mcpTok = Number(bd.mcpSchemasTokens || 0);
       const memTok = Number(bd.projectMemoryTokens || 0);
-      const histTok = Math.max(0, used - (sysTok + skillTok + mcpTok + memTok));
+      const histTok = Math.max(0, used - (sysTok + schemaTok + skillTok + mcpTok + memTok));
       breakdownEl.innerHTML = [
         `<span>System: <b>${sysTok.toLocaleString()}</b></span>`,
+        `<span>Schemas: <b>${schemaTok.toLocaleString()}</b></span>`,
         `<span>Skills: <b>${skillTok.toLocaleString()}</b></span>`,
         `<span>MCP: <b>${mcpTok.toLocaleString()}</b></span>`,
         `<span>Memory: <b>${memTok.toLocaleString()}</b></span>`,
         `<span>History: <b>${histTok.toLocaleString()}</b></span>`,
         `<span>RAM Paged: <b>${ramTokens.toLocaleString()}</b></span>`,
+        `<span>VRAM Saved: <b>${savedVramTok.toLocaleString()}</b></span>`,
       ].join('');
     }
   }).catch(() => {});
@@ -1054,7 +1078,7 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-export const CODE_BLOCK_PLACEHOLDER = '\u0000ORB_CODEBLOCK_';
+export const CODE_BLOCK_PLACEHOLDER = 'ORB_CODEBLOCK_';
 
 export const MONACO_LANG_MAP = {
   js: 'javascript', javascript: 'javascript', ts: 'typescript', typescript: 'typescript',
@@ -1095,8 +1119,8 @@ export function renderSafeTable(rows) {
   return html + '</table>';
 }
 
-export function formatMarkdown(text) {
-  return formatMarkdownInner(text);
+export function formatMarkdown(text, opts = {}) {
+  return formatMarkdownInner(text, opts);
 }
 
 const FILE_PATH_EXT_RE = '(?:js|ts|jsx|tsx|mjs|cjs|rs|py|go|css|scss|html|json|toml|md|yml|yaml|sql|sh|ps1|txt)';
@@ -1111,26 +1135,57 @@ function makeFileChipHtml(rawPath, lineStr) {
   return `<button type="button" class="ox-file-chip" data-file-path="${cleanPath}" data-file-line="${line || ''}" title="Open ${cleanPath}${line > 0 ? ` at line ${line}` : ''} in editor"><span class="ox-file-chip-icon">📄</span><span class="ox-file-chip-name">${baseName}</span>${lineBadge}</button>`;
 }
 
-export function formatMarkdownInner(text) {
-  const safe = escapeHtml(text);
-  const blocks = [];
+function makeCodeBlockHtml(lang, rawCode) {
+  const safeLang = escapeHtml(lang || 'code');
+  return `<div class="code-block-wrapper">
+      <div class="code-block-header">
+        <span class="code-block-lang">${safeLang}</span>
+        <div class="code-block-actions">
+          <button class="btn btn-secondary btn-sm btn-apply-to-file" title="Apply to active editor file via VFS Diff Review">Apply</button>
+          <button class="btn btn-secondary btn-sm btn-insert-cursor" title="Insert at editor cursor">Insert</button>
+          <button class="btn btn-secondary btn-sm btn-copy-code">Copy</button>
+        </div>
+      </div>
+      <pre class="code-block-pre"><code data-lang="${safeLang}">${rawCode}</code></pre>
+    </div>`;
+}
 
-  // Extract fenced code blocks first so inline transforms never touch them
+export function formatMarkdownInner(text, opts = {}) {
+  let rawInput = String(text ?? '');
+  // During live streaming, temporarily close any trailing unclosed triple-backtick fence
+  // so partial code blocks render live syntax-highlighted instead of flashing raw backticks.
+  if (opts.streaming) {
+    const fenceCount = (rawInput.match(/(?:^|\n)```/g) || []).length;
+    if (fenceCount % 2 === 1) {
+      rawInput += '\n```';
+    }
+  }
+
+  const safe = escapeHtml(rawInput);
+  const blocks = [];
+  let blockCounter = 0;
+
+  // Extract fenced code blocks using NUL-free ASCII sentinels & strictly numeric index counter
   let out = safe.replace(/```([a-zA-Z0-9_.-]*)\r?\n([\s\S]*?)```/g, (_, lang, code) => {
-    const idx = blocks.push(code).length - 1;
-    return `${CODE_BLOCK_PLACEHOLDER}${idx}_${lang || 'code'}\u0000`;
+    const idx = Number.isInteger(blockCounter) ? blockCounter : blocks.length;
+    blockCounter = idx + 1;
+    blocks[idx] = code;
+    const cleanLang = String(lang || 'code').replace(/[^a-zA-Z0-9_.-]/g, '') || 'code';
+    return `@@${CODE_BLOCK_PLACEHOLDER}${idx}_${cleanLang}@@`;
   });
 
   // Tables: | a | b |\n|---|---|\n| 1 | 2 |
   const tableBlocks = [];
+  let tableCounter = 0;
   out = out.replace(/(^\|[^\n]+\|\s*\r?\n\|[\s:|-]+\|\s*\r?\n(?:\|[^\n]+\|\s*\r?\n?)+)/gm, (table) => {
     const rows = table.trim().split(/\r?\n/).map(r =>
       r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim())
     );
-    // drop separator row
     const body = rows.filter(r => !/^[\s:|-]+$/.test(r.join('')));
-    const idx = tableBlocks.push(body).length - 1;
-    return `\u0000ORBTABLE_${idx}\u0000`;
+    const idx = Number.isInteger(tableCounter) ? tableCounter : tableBlocks.length;
+    tableCounter = idx + 1;
+    tableBlocks[idx] = body;
+    return `@@ORBTABLE_${idx}@@`;
   });
 
   // Checklists: - [x] / - [ ]
@@ -1150,7 +1205,7 @@ export function formatMarkdownInner(text) {
     '<img src="$2" alt="$1" class="md-img" style="max-width: 100%; border-radius: 6px; border: 1px solid var(--border-subtle); margin: 6px 0;" />');
   out = out.replace(/!\[([^\]\n]*)\]\((file:[^\s)]+|data:[^\s)]+)\)/g, '[image blocked — external web images only]');
 
-  // Inline formatting (convert file-path inline code into clickable file chips)
+  // Inline formatting (skip placeholders; convert file-path inline code into clickable file chips)
   out = out
     .replace(/`([^`\n]+)`/g, (_, inner) => {
       const m = inner.trim().match(INLINE_FILE_PATH_RE);
@@ -1163,7 +1218,7 @@ export function formatMarkdownInner(text) {
 
   // Auto-link bare file paths & @mcp:<server>(/<resource>) chips in prose segments only (skip HTML tags & placeholders)
   out = out
-    .split(/(<[^>]+>|\u0000[^\u0000]+\u0000)/g)
+    .split(/(<[^>]+>|@@(?:ORB_CODEBLOCK_|ORBTABLE_)[^@]+@@|\u0000[^\u0000]+\u0000)/g)
     .map((part, idx) => {
       if (idx % 2 === 1) return part;
       const withMcp = part.replace(/@mcp:([a-zA-Z0-9_-]+)(?:\/([^\s@"'`<]+))?/g, (full, srv, res) => {
@@ -1180,23 +1235,19 @@ export function formatMarkdownInner(text) {
     .replace(/\n/g, '<br>');
 
   // Re-insert tables
-  out = out.replace(/\u0000ORBTABLE_(\d+)\u0000/g, (_, i) => renderSafeTable(tableBlocks[Number(i)] || []));
+  out = out.replace(/@@ORBTABLE_(\d+)@@/g, (_, i) => renderSafeTable(tableBlocks[Number(i)] || []));
 
-  // Re-insert code blocks with Apply to File, Insert at Cursor, and Copy buttons
-  out = out.replace(new RegExp(`${CODE_BLOCK_PLACEHOLDER}(\\d+)_([a-zA-Z0-9_.-]+)\u0000`, 'g'), (match, i, lang) => {
-    if (blocks[Number(i)] === undefined) return match;
-    return `<div class="code-block-wrapper">
-      <div class="code-block-header">
-        <span class="code-block-lang">${escapeHtml(lang)}</span>
-        <div class="code-block-actions">
-          <button class="btn btn-secondary btn-sm btn-apply-to-file" title="Apply to active editor file via VFS Diff Review">Apply</button>
-          <button class="btn btn-secondary btn-sm btn-insert-cursor" title="Insert at editor cursor">Insert</button>
-          <button class="btn btn-secondary btn-sm btn-copy-code">Copy</button>
-        </div>
-      </div>
-      <pre class="code-block-pre"><code data-lang="${escapeHtml(lang)}">${escapeHtml(blocks[Number(i)])}</code></pre>
-    </div>`;
-  });
+  // Hydrate both modern @@ORB_CODEBLOCK_<idx>_<lang>@@ and any legacy \u0000ORB_CODEBLOCK_ placeholders
+  const hydrateBlock = (match, i, lang) => {
+    const idx = Number.parseInt(i, 10);
+    if (!Number.isFinite(idx) || blocks[idx] === undefined) return '';
+    return makeCodeBlockHtml(lang, blocks[idx]);
+  };
+  out = out.replace(/@@ORB_CODEBLOCK_(\d+)_([a-zA-Z0-9_.-]+)@@/g, hydrateBlock);
+  out = out.replace(/\u0000ORB_CODEBLOCK_(\d+)_([a-zA-Z0-9_.-]+)\u0000/g, hydrateBlock);
+
+  // Absolute guard against any malformed/NaN codeblock placeholder ever leaking into UI
+  out = out.replace(/(?:@@|\u0000)?ORB_CODEBLOCK_(?:NaN|undefined|null|\d+)_([a-zA-Z0-9_.-]+)(?:@@|\u0000)?/g, '');
 
   return out;
 }
@@ -1470,7 +1521,7 @@ export function renderTurnFileReviewDeck(card, modifiedFilesMap) {
  * Streaming assistant card: incremental flicker-free markdown streaming
  * with live collapsible <think> reasoning accordion and elapsed timer.
  */
-export function beginStreamingCard() {
+export function beginStreamingCard(opts = {}) {
   const timeline = document.getElementById('agent-timeline');
   if (!timeline) return null;
   document.getElementById('chat-welcome-hero')?.remove();
@@ -1484,9 +1535,14 @@ export function beginStreamingCard() {
 
   card.innerHTML = `
     <div class="timeline-card-header">
-      <div style="display: flex; align-items: center; gap: 6px;">
+      <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
         <span class="timeline-author-badge assistant">${badgeLabel}</span>
         ${providerMeta}
+        <span class="ox-live-phase-ticker">
+          <span class="ox-pulse-dot"></span>
+          <span class="ox-phase-text">Analyzing request…</span>
+          <span class="ox-phase-elapsed">0.0s</span>
+        </span>
         <span class="stream-status" style="font-size: 10px; color: var(--text-muted);"></span>
       </div>
       <span class="timeline-timestamp" data-timestamp="${msgTime}" style="font-size: 10px; color: var(--text-muted);">${getRelativeTimeString(msgTime)}</span>
@@ -1507,7 +1563,7 @@ export function beginStreamingCard() {
       <summary class="think-summary ox-think-summary">
         <span class="think-title" style="display: flex; align-items: center; gap: 6px;">
           <span class="spinner stream-think-spinner" style="width: 10px; height: 10px; border-width: 1.5px;"></span>
-          <span class="think-label stream-think-label">Thinking… 0.0s</span>
+          <span class="think-label stream-think-label">Thinking process… 0.0s</span>
         </span>
         <span class="ox-think-chevron">▾</span>
       </summary>
@@ -1522,6 +1578,10 @@ export function beginStreamingCard() {
 
   const bodyEl = card.querySelector('.persistent-streaming-body');
   const statusEl = card.querySelector('.stream-status');
+  const phaseTickerEl = card.querySelector('.ox-live-phase-ticker');
+  const phaseTextEl = card.querySelector('.ox-phase-text');
+  const phaseElapsedEl = card.querySelector('.ox-phase-elapsed');
+  const previewsEl = card.querySelector('.ox-stream-tool-previews');
   const activityTray = card.querySelector('.turn-activity-tray');
   const activityList = card.querySelector('.turn-activity-list');
   const activityLabel = card.querySelector('.turn-activity-label');
@@ -1532,6 +1592,7 @@ export function beginStreamingCard() {
   const thinkSpinner = card.querySelector('.stream-think-spinner');
   const thinkBody = card.querySelector('.stream-think-body');
 
+  let suppressCodeDumps = Boolean(opts.suppressCodeDumps);
   let toolCount = 0;
   let acc = '';
   let raf = null;
@@ -1539,8 +1600,93 @@ export function beginStreamingCard() {
   let thinkTimer = null;
   let thinkCompleted = false;
 
+  const phaseStartTime = Date.now();
+  let phaseTimerId = setInterval(() => {
+    if (phaseElapsedEl) {
+      phaseElapsedEl.textContent = `${((Date.now() - phaseStartTime) / 1000).toFixed(1)}s`;
+    }
+  }, 100);
+
+  const stopPhaseTicker = (finalTextLabel = 'Completed', isError = false) => {
+    if (phaseTimerId) {
+      clearInterval(phaseTimerId);
+      phaseTimerId = null;
+    }
+    if (phaseTickerEl) {
+      phaseTickerEl.classList.add(isError ? 'is-error' : 'is-done');
+      const dot = phaseTickerEl.querySelector('.ox-pulse-dot');
+      if (dot) dot.style.display = 'none';
+      if (phaseTextEl) phaseTextEl.textContent = finalTextLabel;
+      if (phaseElapsedEl) {
+        phaseElapsedEl.textContent = `${((Date.now() - phaseStartTime) / 1000).toFixed(1)}s`;
+      }
+    }
+  };
+
+  const resolveToolPreviews = (outcome = 'completed') => {
+    if (!previewsEl) return;
+    if (outcome === 'clear') {
+      previewsEl.innerHTML = '';
+      previewsEl.style.display = 'none';
+      return;
+    }
+    const pills = previewsEl.querySelectorAll('.ox-stream-tool-pill');
+    if (pills.length === 0) {
+      previewsEl.style.display = 'none';
+      return;
+    }
+    pills.forEach((pill) => {
+      const dot = pill.querySelector('.ox-pulse-dot');
+      if (dot) dot.remove();
+      pill.classList.remove('is-completed', 'is-error', 'is-cancelled');
+      if (outcome === 'error') {
+        pill.classList.add('is-error');
+        pill.innerHTML = pill.innerHTML.replace(/^Preparing\b/i, '✗ Error:');
+      } else if (outcome === 'cancelled') {
+        pill.classList.add('is-cancelled');
+        pill.innerHTML = pill.innerHTML.replace(/^Preparing\b/i, '⊘ Cancelled:');
+      } else {
+        pill.classList.add('is-completed');
+        pill.innerHTML = pill.innerHTML.replace(/^Preparing\b/i, '✓ Completed:');
+      }
+      pill.innerHTML = pill.innerHTML.replace(/…$/, '');
+    });
+  };
+
+  const maskMultiFileDumpsForStream = (markdownText) => {
+    if (!suppressCodeDumps) return { html: formatMarkdown(markdownText, { streaming: true }), masked: false };
+    const matches = [...String(markdownText || '').matchAll(/```[a-zA-Z0-9_.-]*\r?\n([\s\S]*?)(?:```|$)/g)];
+    if (matches.length === 0) {
+      return { html: formatMarkdown(markdownText, { streaming: true }), masked: false };
+    }
+    const totalLines = matches.reduce((sum, m) => sum + String(m[1] || '').split(/\r?\n/).length, 0);
+    const hasFileHint = matches.some((m) => /(?:\/\/|#|\/\*|<!--)\s*(?:filepath|filename|file)?\s*[:=]?\s*[a-zA-Z0-9_./\\-]+\.[a-zA-Z0-9]+/i.test(m[1] || ''));
+    if (matches.length < 2 && totalLines < 10 && !hasFileHint) {
+      return { html: formatMarkdown(markdownText, { streaming: true }), masked: false };
+    }
+    // Strip raw code fences and render concise prose + routing pill
+    const strippedProse = String(markdownText || '')
+      .replace(/```[a-zA-Z0-9_.-]*\r?\n[\s\S]*?(?:```|$)/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    const proseHtml = strippedProse ? formatMarkdown(strippedProse, { streaming: true }) : '';
+    const pillHtml = `<div class="ox-stream-tool-pill ox-routing-vfs-pill"><span class="ox-pulse-dot"></span>Drafting code changes — routing to VFS file writer…</div>`;
+    return { html: `${proseHtml}${pillHtml}`, masked: true };
+  };
+
   return {
     card,
+    setSuppressCodeDumps(flag) {
+      suppressCodeDumps = Boolean(flag);
+    },
+    setPhase(label) {
+      if (phaseTextEl && label) phaseTextEl.textContent = label;
+    },
+    stopPhaseTicker,
+    resolveToolPreviews,
+    clearToolPreviews() {
+      resolveToolPreviews('clear');
+    },
     getActivityList() {
       toolCount++;
       if (activityTray) activityTray.style.display = 'block';
@@ -1553,43 +1699,40 @@ export function beginStreamingCard() {
       raf = requestAnimationFrame(() => {
         raf = null;
 
-        let displayThink = '';
-        let displayAnswer = acc;
+        const { thinking: displayThink, display: displayAnswer } = extractThinking(acc);
 
         if (acc.includes('<think>')) {
           if (!thinkStartTime) {
             thinkStartTime = Date.now();
             thinkSection.style.display = 'block';
+            if (phaseTextEl) phaseTextEl.textContent = 'Thinking through architecture & edge cases…';
             thinkTimer = setInterval(() => {
               if (!thinkCompleted && thinkStartTime) {
                 const s = ((Date.now() - thinkStartTime) / 1000).toFixed(1);
-                if (thinkLabel) thinkLabel.textContent = `Thinking… ${s}s`;
+                if (thinkLabel) thinkLabel.textContent = `Thinking process… ${s}s`;
               }
             }, 100);
           }
 
-          const thinkEndIdx = acc.indexOf('</think>');
-          if (thinkEndIdx !== -1) {
-            displayThink = acc.slice(acc.indexOf('<think>') + 7, thinkEndIdx).trim();
-            displayAnswer = acc.slice(thinkEndIdx + 8).trimStart();
+          if (!acc.slice(acc.lastIndexOf('<think>')).includes('</think>')) {
+            if (thinkBody) thinkBody.textContent = displayThink || '';
+          } else {
+            if (thinkBody) thinkBody.textContent = displayThink || '';
             if (!thinkCompleted) {
               thinkCompleted = true;
               if (thinkTimer) clearInterval(thinkTimer);
               const elapsed = ((Date.now() - thinkStartTime) / 1000).toFixed(1);
               if (thinkLabel) thinkLabel.textContent = `Thought for ${elapsed}s`;
               if (thinkSpinner) thinkSpinner.style.display = 'none';
+              thinkSection.dataset.populated = 'true';
               thinkSection.removeAttribute('open'); // auto-collapse
             }
-          } else {
-            displayThink = acc.slice(acc.indexOf('<think>') + 7);
-            displayAnswer = '';
           }
-
-          if (thinkBody) thinkBody.textContent = displayThink;
         }
 
         if (bodyEl) {
-          bodyEl.innerHTML = formatMarkdown(displayAnswer);
+          const rendered = maskMultiFileDumpsForStream(displayAnswer);
+          bodyEl.innerHTML = rendered.html;
           enhanceRenderedBody(bodyEl);
           const isNearBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 160;
           if (isNearBottom) {
@@ -1607,10 +1750,13 @@ export function beginStreamingCard() {
     },
     setStatus(text) {
       if (statusEl) statusEl.textContent = text ? `· ${text}` : '';
+      if (phaseTextEl && text) phaseTextEl.textContent = text;
     },
     fail(message) {
       if (raf) cancelAnimationFrame(raf);
       if (thinkTimer) clearInterval(thinkTimer);
+      stopPhaseTicker('Error', true);
+      resolveToolPreviews('error');
       if (bodyEl) bodyEl.innerHTML = formatMarkdown(acc || message);
       if (statusEl) statusEl.textContent = '';
       if (activityStatus) activityStatus.innerHTML = `<span style="color: var(--accent-red);">✗ Error</span>`;
@@ -1618,32 +1764,28 @@ export function beginStreamingCard() {
     finalize(fullText, calibration = null, modifiedFilesMap = null) {
       if (raf) cancelAnimationFrame(raf);
       if (thinkTimer) clearInterval(thinkTimer);
+      const isCancelled = fullText === '*(stopped)*';
+      stopPhaseTicker(isCancelled ? 'Stopped' : 'Completed', false);
+      resolveToolPreviews(isCancelled ? 'cancelled' : 'clear');
       if (statusEl) statusEl.textContent = '';
-      if (activityStatus) activityStatus.innerHTML = `<span style="color: var(--accent-green);">✓ Complete</span>`;
+      if (activityStatus) activityStatus.innerHTML = isCancelled
+        ? `<span style="color: var(--accent-orange);">⊘ Cancelled</span>`
+        : `<span style="color: var(--accent-green);">✓ Complete</span>`;
       card.classList.remove('streaming');
 
       const raw = fullText || acc;
-      let finalThink = '';
-      let finalAnswer = raw;
+      const extracted = extractThinking(raw);
+      const finalThink = extracted.thinking || '';
+      const finalAnswer = extracted.display || '';
 
-      if (raw.includes('<think>')) {
-        const tStart = raw.indexOf('<think>');
-        const tEnd = raw.indexOf('</think>');
-        if (tEnd !== -1) {
-          finalThink = raw.slice(tStart + 7, tEnd).trim();
-          finalAnswer = raw.slice(tEnd + 8).trimStart();
-        } else {
-          finalThink = raw.slice(tStart + 7).trim();
-          finalAnswer = '';
-        }
-        if (thinkSection) {
-          thinkSection.style.display = 'block';
-          thinkSection.removeAttribute('open');
-          if (thinkBody) thinkBody.textContent = finalThink;
-          if (thinkSpinner) thinkSpinner.style.display = 'none';
-          const totalSec = thinkStartTime ? ((Date.now() - thinkStartTime) / 1000).toFixed(1) : '1.2';
-          if (thinkLabel) thinkLabel.textContent = `Thought for ${totalSec}s`;
-        }
+      if (finalThink && thinkSection) {
+        thinkSection.style.display = 'block';
+        thinkSection.dataset.populated = 'true';
+        thinkSection.removeAttribute('open');
+        if (thinkBody) thinkBody.textContent = finalThink;
+        if (thinkSpinner) thinkSpinner.style.display = 'none';
+        const totalSec = thinkStartTime ? ((Date.now() - thinkStartTime) / 1000).toFixed(1) : '1.0';
+        if (thinkLabel) thinkLabel.textContent = `Thought for ${totalSec}s`;
       }
 
       const effectiveCalibration = calibration || getActiveEvidenceLedger()?.computeCalibration(finalAnswer, '');
