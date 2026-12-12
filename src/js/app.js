@@ -236,6 +236,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 3. Initialize UI Subsystems
   await initAgent();
+  // Ensure UI pill & statusbar stay synced if loadGlobalAgentConfig reconciled installed models
+  if (state.ai?.model) {
+    setActiveModel(state.ai.provider, state.ai.model);
+  }
   const splash = document.getElementById('splash-screen');
   if (splash) {
     setTimeout(() => {
