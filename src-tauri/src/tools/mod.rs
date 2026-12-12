@@ -340,6 +340,34 @@ impl ToolRegistry {
         serde_json::Value::Array(base)
     }
 
+    /// Returns a focused, high-signal tool schema set filtered per turn intent when
+    /// `allowed_tools` is supplied, or the provider-appropriate baseline otherwise.
+    pub fn list_schemas_filtered(
+        &self,
+        provider: &str,
+        model: &str,
+        allowed_tools: Option<&[String]>,
+    ) -> serde_json::Value {
+        if let Some(allow) = allowed_tools {
+            if !allow.is_empty() {
+                let mut all = match self.list_schemas() {
+                    serde_json::Value::Array(arr) => arr,
+                    _ => Vec::new(),
+                };
+                all.retain(|item| {
+                    let name = item
+                        .get("function")
+                        .and_then(|f| f.get("name"))
+                        .and_then(|n| n.as_str())
+                        .unwrap_or("");
+                    allow.iter().any(|a| a == name)
+                });
+                return serde_json::Value::Array(all);
+            }
+        }
+        self.list_schemas_for_provider(provider, model)
+    }
+
     /// Returns a focused, high-signal tool schema set for local/Ollama models so
     /// 7B-14B models don't suffer tool-selection degradation from 48+ schemas.
     pub fn list_schemas_for_provider(&self, provider: &str, _model: &str) -> serde_json::Value {
@@ -357,6 +385,7 @@ impl ToolRegistry {
             "create_directory",
             "search_files",
             "find_symbol",
+            "query_code_graph",
             "get_project_structure",
             "run_command",
             "git_status",
@@ -365,6 +394,8 @@ impl ToolRegistry {
             "web_search",
             "fetch_page",
             "save_project_memory",
+            "recall_ram_context",
+            "update_task_plan",
         ];
         let mut base = match get_available_tool_schemas() {
             serde_json::Value::Array(arr) => arr

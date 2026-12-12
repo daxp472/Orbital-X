@@ -73,6 +73,9 @@ pub struct DispatchOptions {
     /// Deep multi-file work mode: the agent should prioritize thorough, multi-file
     /// implementation strategies with extended context and tool use.
     pub ultracode: Option<bool>,
+    /// Optional per-turn allowlist of tool names computed by `filterSchemasForTurn`
+    /// to eliminate static tool-schema bloat on focused / read-only turns.
+    pub allowed_tools: Option<Vec<String>>,
 }
 
 /// Generation performance metrics captured from the provider response.
@@ -604,7 +607,7 @@ impl ProviderService {
 
     /// Automatically detects the best small draft model from installed Ollama models.
     pub fn find_optimal_draft_model(available_models: &[String]) -> Option<String> {
-        let draft_keywords = ["0.5b", "1.5b", "1b", "2b", "3b"];
+        let draft_keywords = ["0.5b", "0.6b", "1.5b", "1.7b", "1b", "2b", "3b", "4b", ":mini", "-mini"];
         let matches_draft_size = |model: &str, kw: &str| -> bool {
             let lower = model.to_lowercase();
             if let Some(idx) = lower.find(kw) {
@@ -628,7 +631,16 @@ impl ProviderService {
                 }
             }
         }
-        // Priority 2: any model with small parameter size
+        // Priority 2: modern fast small families (qwen3, llama3.2, phi, deepseek)
+        for kw in &draft_keywords {
+            for m in available_models {
+                let lower = m.to_lowercase();
+                if matches_draft_size(&lower, kw) && (lower.contains("qwen3") || lower.contains("llama3.2") || lower.contains("phi")) {
+                    return Some(m.clone());
+                }
+            }
+        }
+        // Priority 3: any model with small parameter size
         for kw in &draft_keywords {
             for m in available_models {
                 let lower = m.to_lowercase();
