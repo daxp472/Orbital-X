@@ -593,12 +593,17 @@ fn check_ram_cache(state: &State<'_, AppState>) -> DoctorCheck {
     match (ram, stats) {
         (Some(r), Some(st)) => {
             if st.enabled {
+                let used_label = if st.used_bytes < 1024 * 1024 {
+                    format!("{:.1} KB", (st.used_bytes as f64) / 1024.0)
+                } else {
+                    format!("{:.1} MB", st.used_mb)
+                };
                 DoctorCheck::ok(
                     "ram_context_pool",
                     "memory",
                     &format!(
-                        "Active ({} GB alloc: {:.1} MB / {} MB used, {} chunks, {} hits · {:.1} GB system RAM)",
-                        st.alloc_gb, st.used_mb, st.budget_mb, st.chunk_count, st.recall_hits, r.total_ram_gb
+                        "Active ({} GB alloc: {} / {} MB used, {} chunks, {} hits, {} tok saved · {:.1} GB system RAM)",
+                        st.alloc_gb, used_label, st.budget_mb, st.chunk_count, st.recall_hits, st.tokens_saved_from_vram, r.total_ram_gb
                     ),
                 )
             } else if r.total_ram_gb >= 20.0 {
