@@ -39,6 +39,7 @@ pub struct RamCacheStats {
     pub chunk_count: usize,
     pub recall_hits: u64,
     pub evictions: u64,
+    pub tokens_saved_from_vram: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,6 +70,7 @@ pub struct RamContextStore {
     used_bytes: usize,
     recall_hits: u64,
     evictions: u64,
+    tokens_saved_from_vram: u64,
     chunks: HashMap<String, RamContextChunk>,
 }
 
@@ -87,6 +89,7 @@ impl RamContextStore {
             used_bytes: 0,
             recall_hits: 0,
             evictions: 0,
+            tokens_saved_from_vram: 0,
             chunks: HashMap::new(),
         }
     }
@@ -213,7 +216,12 @@ impl RamContextStore {
         self.chunks.clear();
         self.chunks.shrink_to_fit();
         self.used_bytes = 0;
+        self.tokens_saved_from_vram = 0;
         (count, freed)
+    }
+
+    pub fn record_vram_tokens_saved(&mut self, tokens: u64) {
+        self.tokens_saved_from_vram = self.tokens_saved_from_vram.saturating_add(tokens);
     }
 
     pub fn stats(&self) -> RamCacheStats {
@@ -227,6 +235,7 @@ impl RamContextStore {
             chunk_count: self.chunks.len(),
             recall_hits: self.recall_hits,
             evictions: self.evictions,
+            tokens_saved_from_vram: self.tokens_saved_from_vram,
         }
     }
 
@@ -314,6 +323,16 @@ impl RamContextStore {
         session_id: Option<&str>,
         limit: usize,
     ) -> Vec<RamRecallHit> {
+        self.recall_with_exclusions(query_or_path, session_id, limit, &[])
+    }
+
+    pub fn recall_with_exclusions(
+        &mut self,
+        query_or_path: &str,
+        session_id: Option<&str>,
+        limit: usize,
+        exclude_ids: &[String],
+    ) -> Vec<RamRecallHit> {
         if !self.enabled || self.chunks.is_empty() {
             return Vec::new();
         }
@@ -327,11 +346,30 @@ impl RamContextStore {
             .filter(|t| t.len() >= 2)
             .map(|t| t.to_string())
             .collect();
+        let excluded: HashSet<String> = exclude_ids
+            .iter()
+            .map(|e| e.trim().replace('\\', "/").to_ascii_lowercase())
+            .filter(|e| !e.is_empty())
+            .collect();
 
         let ts = now_ms();
         let mut scored: Vec<(u32, String)> = Vec::new();
 
         for (key, chunk) in &self.chunks {
+            if !excluded.is_empty() {
+                let cid_norm = chunk.chunk_id.trim().to_ascii_lowercase();
+                let fp_ex = chunk
+                    .file_path
+                    .as_deref()
+                    .map(|p| p.trim().replace('\\', "/").to_ascii_lowercase())
+                    .unwrap_or_default();
+                if excluded.contains(&cid_norm)
+                    || (!fp_ex.is_empty() && excluded.contains(&fp_ex))
+                {
+                    continue;
+                }
+            }
+
             let mut score: u32 = 0;
             if let Some(sid) = session_id {
                 if !sid.is_empty() && chunk.session_id == sid {
@@ -340,10 +378,23 @@ impl RamContextStore {
             }
             if let Some(ref fp) = chunk.file_path {
                 let fp_lower = fp.replace('\\', "/").to_ascii_lowercase();
-                if fp_lower == q_norm_path {
+                let base = fp_lower.rsplit('/').next().unwrap_or(&fp_lower);
+                if fp_lower == q_norm_path || base == q_norm_path {
                     score += 60;
-                } else if fp_lower.ends_with(&q_norm_path) || q_norm_path.ends_with(&fp_lower) || fp_lower.contains(&q_norm_path) {
+                } else if fp_lower.ends_with(&q_norm_path)
+                    || q_norm_path.ends_with(&fp_lower)
+                    || fp_lower.contains(&q_norm_path)
+                {
                     score += 35;
+                } else {
+                    for tok in &q_tokens {
+                        if tok.len() >= 3 && base == tok {
+                            score += 45;
+                            break;
+                        } else if tok.len() >= 3 && fp_lower.contains(tok) {
+                            score += 20;
+                        }
+                    }
                 }
             }
             for kw in &chunk.keywords {
@@ -359,6 +410,14 @@ impl RamContextStore {
                 for tok in &q_tokens {
                     if summary_lower.contains(tok) {
                         score += 6;
+                    }
+                }
+            }
+            if score < 14 {
+                let head_lower: String = chunk.content.chars().take(600).collect::<String>().to_ascii_lowercase();
+                for tok in &q_tokens {
+                    if tok.len() >= 4 && head_lower.contains(tok) {
+                        score += 5;
                     }
                 }
             }
@@ -435,5 +494,12 @@ mod tests {
         let hits = store.recall("hero.js", Some("s1"), 4);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].chunk_id, "c_high");
+
+        // Token-based natural language query matches path & respects exclusions
+        let nlp_hits = store.recall_with_exclusions("fix styling in app.js", Some("s1"), 4, &["c_high".into()]);
+        assert_eq!(nlp_hits.len(), 1);
+        assert_eq!(nlp_hits[0].chunk_id, "c_mid");
+        let suppressed = store.recall_with_exclusions("hero.js", Some("s1"), 4, &["src/hero.js".into()]);
+        assert!(suppressed.is_empty());
     }
 }
