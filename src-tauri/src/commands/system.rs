@@ -887,10 +887,22 @@ pub fn recall_ram_context_chunks(
     query_or_path: String,
     session_id: Option<String>,
     limit: Option<usize>,
+    exclude_chunk_ids: Option<Vec<String>>,
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::context_cache::RamRecallHit>, String> {
     let mut guard = state.context_cache.write().map_err(|e| e.to_string())?;
-    Ok(guard.recall(&query_or_path, session_id.as_deref(), limit.unwrap_or(4)))
+    let excludes = exclude_chunk_ids.unwrap_or_default();
+    Ok(guard.recall_with_exclusions(&query_or_path, session_id.as_deref(), limit.unwrap_or(4), &excludes))
+}
+
+#[tauri::command]
+pub fn record_vm_vram_saved(
+    tokens_saved: u64,
+    state: State<'_, AppState>,
+) -> Result<crate::context_cache::RamCacheStats, String> {
+    let mut guard = state.context_cache.write().map_err(|e| e.to_string())?;
+    guard.record_vram_tokens_saved(tokens_saved);
+    Ok(guard.stats())
 }
 
 // ============================================================================

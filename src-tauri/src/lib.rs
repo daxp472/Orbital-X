@@ -317,6 +317,7 @@ pub fn run() {
             commands::system::get_ram_context_stats,
             commands::system::store_ram_context_chunk,
             commands::system::recall_ram_context_chunks,
+            commands::system::record_vm_vram_saved,
             commands::agent::list_installed_extensions,
             commands::agent::install_extension_from_manifest,
             commands::agent::install_extension_from_folder,
