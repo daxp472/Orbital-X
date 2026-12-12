@@ -1,4 +1,4 @@
-import { state, persistState } from '../state/store.js';
+import { state, persistState, isOllamaModelInstalled } from '../state/store.js';
 import { invoke } from '../services/tauri.js';
 import { showToast } from '../services/notifications.js';
 import { openDiffModal } from '../editor/monaco.js';
@@ -236,15 +236,23 @@ export function renderLiveTodoChecklist(containerEl, plan, escapeHtml) {
 
 
 export function pickRoutedModel(prompt) {
-  // If Auto / Speculative streaming is enabled in Ollama, dynamically route between draft and verifier
+  const installed = Array.isArray(state.ai?._installedOllamaModels) ? state.ai._installedOllamaModels : null;
+  const isValidOllamaCandidate = (m) => Boolean(m) && (!installed || installed.length === 0 || isOllamaModelInstalled(m, installed));
+
+  // If Auto / Speculative streaming is enabled in Ollama, dynamically route between valid installed draft & verifier
   if (state.ai.speculative?.enabled && state.ai.provider === 'ollama') {
     const p = (prompt || '').toLowerCase();
     const isHeavy = ['write', 'fix', 'implement', 'refactor', 'test', 'architecture', 'build', 'create', 'audit', 'patch', 'review'].some(w => p.includes(w));
-    if (isHeavy && state.ai.speculative.verifierModel) {
-      return state.ai.speculative.verifierModel;
-    } else if (!isHeavy && state.ai.speculative.draftModel) {
+    if (isHeavy) {
+      if (isValidOllamaCandidate(state.ai.speculative.verifierModel)) {
+        return state.ai.speculative.verifierModel;
+      }
+      return null; // Fall back to active state.ai.model — never dispatch an uninstalled verifierModel
+    }
+    if (isValidOllamaCandidate(state.ai.speculative.draftModel)) {
       return state.ai.speculative.draftModel;
     }
+    return null;
   }
 
   const routing = state.ai.smartRouting;
@@ -259,7 +267,7 @@ export function pickRoutedModel(prompt) {
   else if (codeWords.some(w => p.includes(w))) target = routing.codeModel;
   else if (quickWords.some(w => p.includes(w))) target = routing.fastModel;
   else target = routing.codeModel;
-  if (target && target !== state.ai.model) return target;
+  if (target && target !== state.ai.model && isValidOllamaCandidate(target)) return target;
   return null;
 }
 

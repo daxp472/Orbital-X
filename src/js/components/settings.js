@@ -834,11 +834,11 @@ export function openSettings(targetPaneId) {
   // Local inference engine settings
   const s = state.ai.settings || {};
   const numCtxInput = document.getElementById('cfg-num-ctx');
-  if (numCtxInput) numCtxInput.value = s.numCtx || 8192;
+  if (numCtxInput) numCtxInput.value = s.numCtx || 32768;
   // Model-aware hint: show the cached real limit for the default local model
   const numCtxHint = document.getElementById('numctx-hint');
   if (numCtxHint) {
-    const val = Number(s.numCtx || 8192).toLocaleString();
+    const val = Number(s.numCtx || 32768).toLocaleString();
     numCtxHint.textContent = `Strict user allocation: ${val} tokens are assigned directly to the model as primary context without scaling or downscaling for device RAM/VRAM.`;
   }
   const keepAliveSel = document.getElementById('cfg-keep-alive');
@@ -851,6 +851,7 @@ export function openSettings(targetPaneId) {
   if (maxIterInput) maxIterInput.value = s.maxIterations || 30;
 
   refreshRamCacheSettingsUI();
+  window.dispatchEvent(new CustomEvent('orbital:settings-models-refresh'));
 
   populateThemeDropdown();
   selectSecurityCard(state.agentMode);
@@ -905,7 +906,10 @@ function saveAndClose() {
   // Local inference engine settings
   if (!state.ai.settings) state.ai.settings = {};
   const numCtxVal = parseInt(document.getElementById('cfg-num-ctx')?.value, 10);
-  if (Number.isFinite(numCtxVal) && numCtxVal >= 1024) state.ai.settings.numCtx = numCtxVal;
+  if (Number.isFinite(numCtxVal) && numCtxVal >= 1024) {
+    state.ai.settings.numCtx = numCtxVal;
+    localStorage.setItem('orbital_num_ctx_user_set', 'true');
+  }
   const keepAliveVal = document.getElementById('cfg-keep-alive')?.value;
   if (keepAliveVal) state.ai.settings.keepAlive = keepAliveVal;
   const tempVal = parseFloat(document.getElementById('cfg-temperature')?.value);
@@ -935,6 +939,7 @@ function saveAndClose() {
     invoke('configure_ram_context_cache', { enabled, allocGb }).catch(() => {});
     import('../agent/state-machine.js').then(m => m.saveGlobalAgentConfig?.({ ram_cache_enabled: enabled, ram_cache_gb: allocGb })).catch(() => {});
   }
+  import('../agent/stream-renderer.js').then(m => m.updateContextMeter?.(null, null, null)).catch(() => {});
 
   const mode = document.getElementById('cfg-default-mode')?.value || state.agentMode;
   import('./agent.js').then(m => m.switchMode(mode));
@@ -948,6 +953,7 @@ function saveAndClose() {
   import('../state/store.js').then(({ setActiveModel }) => {
     setActiveModel(state.ai.provider, activeModel);
   });
+  import('../agent/state-machine.js').then(m => m.saveGlobalAgentConfig?.({ model: activeModel })).catch(() => {});
 
   const selectedTheme = document.getElementById('cfg-theme-select')?.value || state.theme;
   applyTheme(selectedTheme);
@@ -2254,26 +2260,28 @@ function setupAgentEngineSettings() {
     `;
     modelsPane.appendChild(block);
 
-    // Multi-Model Speculative Streaming Settings
-    if (!document.getElementById('cfg-speculative-enabled')) {
-      const specBlock = document.createElement('div');
+    // Multi-Model Speculative Streamline Settings (Dual-Lane Auto-Detection & Composer Sync)
+    let specBlock = document.getElementById('cfg-speculative-block');
+    if (!specBlock) {
+      specBlock = document.createElement('div');
+      specBlock.id = 'cfg-speculative-block';
       specBlock.style.cssText = 'background: var(--bg-surface); padding: 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); margin-top: 12px;';
       specBlock.innerHTML = `
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
           <strong style="display: flex; align-items: center; gap: 6px;">
-            <span>🚀</span> Multi-Model Speculative Streaming
+            <span>🚀</span> Multi-Model Speculative Streamline
           </strong>
-          <span style="font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(0, 229, 255, 0.1); color: var(--accent-cyan, #00e5ff); font-weight: 600;">OLLAMA DUAL ENGINE</span>
+          <span style="font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(79, 124, 255, 0.14); color: var(--accent-cyan, #4F7CFF); font-weight: 600;">DUAL-LANE ENGINE</span>
         </div>
         <div class="settings-section-desc" style="margin-bottom: 10px;">
-          Stream completions instantly into Monaco from an ultra-fast draft model (e.g. 1.5B/3B), while your core coding model (e.g. 7B/14B) validates and patches logic in the background.
+          Cooperative dual-model orchestration over shared System RAM: Lane 1 (Architect/Verifier) plans &amp; verifies while Lane 2 (Fast Speculative Executor) applies scoped diffs concurrently with zero file collisions.
         </div>
 
         <!-- On/Off Switch -->
         <div class="settings-setting-row" style="margin-bottom: 8px;">
           <div class="settings-setting-info">
-            <span class="settings-setting-label">Enable Speculative Streaming</span>
-            <span class="settings-setting-caption">Run dual local models concurrently for lightning-fast completions.</span>
+            <span class="settings-setting-label">Enable Speculative Streamline</span>
+            <span class="settings-setting-caption">Syncs directly with the chat composer Auto pill and C:\\OrbitalX\\config.json.</span>
           </div>
           <div><label class="settings-toggle-switch"><input type="checkbox" id="cfg-speculative-enabled"><span class="settings-toggle-slider"></span></label></div>
         </div>
@@ -2281,23 +2289,23 @@ function setupAgentEngineSettings() {
         <!-- Auto-Set Option -->
         <div class="settings-setting-row" style="margin-bottom: 10px; background: rgba(255, 255, 255, 0.02); padding: 8px 10px; border-radius: 6px;">
           <div class="settings-setting-info">
-            <span class="settings-setting-label">Automatic Draft Model Selection</span>
-            <span class="settings-setting-caption">Automatically inspects installed models and binds the fastest small draft model (0.5b/1.5b/3b).</span>
+            <span class="settings-setting-label">Auto-Detect Optimal Model Pair</span>
+            <span class="settings-setting-caption">Detects installed Ollama models + configured cloud models and binds optimal Lane 1 &amp; Lane 2 pairings.</span>
           </div>
           <div style="display: flex; align-items: center; gap: 8px;">
             <label class="settings-toggle-switch"><input type="checkbox" id="cfg-speculative-autoset"><span class="settings-toggle-slider"></span></label>
-            <button class="btn btn-secondary btn-sm" id="btn-speculative-autoset-now" style="font-size: 10px; padding: 3px 8px;">Auto-Set Now</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-speculative-autoset-now" style="font-size: 10px; padding: 3px 8px;">Auto-Detect Now</button>
           </div>
         </div>
 
-        <!-- Dropdowns for Draft & Verifier -->
+        <!-- Dropdowns for Draft (Lane 2) & Verifier (Lane 1) -->
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px;">
           <div class="form-group" style="margin-bottom: 0;">
-            <label class="form-label">Fast Draft Model (Instant Completion)</label>
+            <label class="form-label">Lane 2: Fast Speculative / Executor</label>
             <select class="select-input" id="cfg-speculative-draft"></select>
           </div>
           <div class="form-group" style="margin-bottom: 0;">
-            <label class="form-label">Verifier Model (Background Validation)</label>
+            <label class="form-label">Lane 1: Primary Architect / Verifier</label>
             <select class="select-input" id="cfg-speculative-verifier"></select>
           </div>
         </div>
@@ -2307,73 +2315,69 @@ function setupAgentEngineSettings() {
           margin-top: 10px;
           padding: 8px 12px;
           border-radius: 6px;
-          background: rgba(0, 229, 255, 0.05);
-          border: 1px solid rgba(0, 229, 255, 0.18);
+          background: rgba(79, 124, 255, 0.06);
+          border: 1px solid rgba(79, 124, 255, 0.22);
           font-size: 11px;
           line-height: 1.4;
           color: var(--text-primary);
         ">
-          Select or auto-set a draft model to see recommended hardware and use-case details.
+          Detecting installed local &amp; cloud models...
         </div>
       `;
       modelsPane.appendChild(specBlock);
+    }
 
-      const specEn = specBlock.querySelector('#cfg-speculative-enabled');
-      const specAuto = specBlock.querySelector('#cfg-speculative-autoset');
-      const btnAutoNow = specBlock.querySelector('#btn-speculative-autoset-now');
-      const selDraft = specBlock.querySelector('#cfg-speculative-draft');
-      const selVerifier = specBlock.querySelector('#cfg-speculative-verifier');
-      const descCard = specBlock.querySelector('#cfg-speculative-desc');
+    const specEn = specBlock.querySelector('#cfg-speculative-enabled');
+    const specAuto = specBlock.querySelector('#cfg-speculative-autoset');
+    const btnAutoNow = specBlock.querySelector('#btn-speculative-autoset-now');
+    const selDraft = specBlock.querySelector('#cfg-speculative-draft');
+    const selVerifier = specBlock.querySelector('#cfg-speculative-verifier');
+    const descCard = specBlock.querySelector('#cfg-speculative-desc');
 
-      function updateModelDescription(modelName) {
-        if (!modelName) {
-          descCard.textContent = 'Select or auto-set a draft model to view recommended hardware workload.';
+    function updateModelDescription(draftName, verifierName) {
+      if (!draftName && !verifierName) {
+        descCard.textContent = 'No local or cloud models detected yet. Start Ollama or configure a cloud API key, then click Auto-Detect Now.';
+        return;
+      }
+      const lower = (draftName || '').toLowerCase();
+      let speedNote = `Paired Lane 2 (${draftName || 'auto'})`;
+      if (lower.includes('0.5b') || lower.includes('0.6b') || lower.includes('1.5b') || lower.includes('1.7b') || lower.includes('1b') || lower.includes('haiku') || lower.includes('flash') || lower.includes('mini')) {
+        speedNote = `<strong style="color: #4F7CFF;">⚡ Ultra-Fast Lane 2:</strong> ${draftName} executes surgical edits &amp; ghost-text (&lt;1.5 GB VRAM)`;
+      } else if (lower.includes('3b') || lower.includes('2b') || lower.includes('4b')) {
+        speedNote = `<strong style="color: #4F7CFF;">🚀 Fast Executor Lane 2:</strong> ${draftName} applies multi-file patches rapidly (~2.0 GB VRAM)`;
+      } else {
+        speedNote = `<strong style="color: var(--text-primary);">⚡ Executor Lane 2:</strong> ${draftName || 'auto'}`;
+      }
+      descCard.innerHTML = `${speedNote} · <strong style="color: #a78bfa;">🧠 Architect/Verifier Lane 1:</strong> ${verifierName || state.ai?.model || 'auto'} (shared 1–4 GB RAM pool).`;
+    }
+
+    const syncAndPersistSpeculative = async () => {
+      try {
+        const { syncSpeculativeConfig } = await import('./model-picker.js');
+        syncSpeculativeConfig({
+          enabled: specEn.checked,
+          autoSet: specAuto.checked,
+          draftModel: selDraft.value,
+          verifierModel: selVerifier.value,
+        });
+      } catch (_) {}
+      persistState();
+      updateModelDescription(selDraft.value, selVerifier.value);
+    };
+
+    const hydrateSpeculativeDropdowns = async (forceAutoPair = false) => {
+      try {
+        const { detectSpeculativeModelPair } = await import('./model-picker.js');
+        const pair = await detectSpeculativeModelPair();
+        const models = pair.allModels;
+        if (models.length === 0) {
+          selDraft.innerHTML = '<option value="">(No models detected — start Ollama or add API key)</option>';
+          selVerifier.innerHTML = '<option value="">(No models detected — start Ollama or add API key)</option>';
+          updateModelDescription('', '');
           return;
         }
-        const lower = modelName.toLowerCase();
-        if (lower.includes('0.5b') || lower.includes('1.5b') || lower.includes('1b')) {
-          descCard.innerHTML = `<strong style="color: #00e5ff;">⚡ Ultra-Fast Draft:</strong> ${modelName} is ideal for sub-10ms ghost-text completions with minimal VRAM consumption (&lt;1.2 GB).`;
-        } else if (lower.includes('3b') || lower.includes('2b')) {
-          descCard.innerHTML = `<strong style="color: #00e5ff;">🚀 Fast Balanced Draft:</strong> ${modelName} provides strong syntax completion with snappy latency and light VRAM footprint (~2.0 GB).`;
-        } else if (lower.includes('7b') || lower.includes('8b')) {
-          descCard.innerHTML = `<strong style="color: #a78bfa;">🧠 Core Verifier / Deep Logic:</strong> ${modelName} is best suited for verification or primary coding to guarantee correctness (~4.5 GB VRAM).`;
-        } else if (lower.includes('14b') || lower.includes('32b')) {
-          descCard.innerHTML = `<strong style="color: #f59e0b;">🏛️ Heavy Reasoning:</strong> ${modelName} handles complex multi-file logic and architectural refactoring (~8-18 GB VRAM).`;
-        } else {
-          descCard.innerHTML = `<strong style="color: var(--text-primary);">💡 Local Speculative Model:</strong> ${modelName} configured. Ensure sufficient system VRAM to run alongside your primary model.`;
-        }
-      }
-
-      function saveSpeculativeState() {
-        if (!state.ai.speculative) state.ai.speculative = {};
-        state.ai.speculative.enabled = specEn.checked;
-        state.ai.speculative.autoSet = specAuto.checked;
-        state.ai.speculative.draftModel = selDraft.value;
-        state.ai.speculative.verifierModel = selVerifier.value;
-        persistState();
-        updateModelDescription(selDraft.value);
-      }
-
-      async function runAutoSet(raw) {
-        try {
-          const list = (Array.isArray(raw?.models) ? raw.models : (Array.isArray(raw) ? raw : []))
-            .map(m => (typeof m === 'string' ? m : (m?.name || m?.model || ''))).filter(Boolean);
-          const detected = await invoke('auto_detect_draft_model', { availableModels: list });
-          if (detected) {
-            selDraft.value = detected;
-            saveSpeculativeState();
-          }
-        } catch (e) {}
-      }
-
-      invoke('get_ollama_models', { endpoint: state.ai.endpoint }).then(rawModels => {
-        let list = rawModels;
-        if (typeof list === 'string') {
-          try { list = JSON.parse(list); } catch (_) { list = []; }
-        }
-        const rawList = Array.isArray(list?.models) ? list.models : (Array.isArray(list) ? list : []);
-        list = rawList.map(m => (typeof m === 'string' ? m : (m?.name || m?.model || ''))).filter(Boolean);
-        const opts = list.map(m => `<option value="${m}">${m}</option>`).join('');
+        const localTag = (m) => pair.ollamaModels.includes(m) ? `${m} (Ollama)` : `${m} (Cloud)`;
+        const opts = models.map(m => `<option value="${m}">${localTag(m)}</option>`).join('');
         selDraft.innerHTML = opts;
         selVerifier.innerHTML = opts;
 
@@ -2381,43 +2385,68 @@ function setupAgentEngineSettings() {
         specEn.checked = !!spec.enabled;
         specAuto.checked = spec.autoSet !== false;
 
-        if (spec.verifierModel && list.includes(spec.verifierModel)) {
-          selVerifier.value = spec.verifierModel;
-        } else if (list.includes(state.ai.model)) {
-          selVerifier.value = state.ai.model;
-        }
+        const chooseVerifier = (forceAutoPair || !spec.verifierModel || !models.includes(spec.verifierModel))
+          ? pair.recommendedVerifier
+          : spec.verifierModel;
+        const chooseDraft = (forceAutoPair || !spec.draftModel || !models.includes(spec.draftModel))
+          ? pair.recommendedDraft
+          : spec.draftModel;
 
-        if (spec.draftModel && list.includes(spec.draftModel)) {
-          selDraft.value = spec.draftModel;
-          updateModelDescription(selDraft.value);
-        } else if (spec.autoSet !== false && list.length > 0) {
-          runAutoSet(list);
-        } else if (list.length > 0) {
-          selDraft.value = list[0];
-          updateModelDescription(list[0]);
-        }
-      }).catch(() => {
-        selDraft.innerHTML = selVerifier.innerHTML = '<option value="">(Ollama not reachable)</option>';
-      });
+        if (chooseVerifier && models.includes(chooseVerifier)) selVerifier.value = chooseVerifier;
+        if (chooseDraft && models.includes(chooseDraft)) selDraft.value = chooseDraft;
+        updateModelDescription(selDraft.value, selVerifier.value);
 
-      specEn.addEventListener('change', () => {
+        if (forceAutoPair || !spec.draftModel || !spec.verifierModel) {
+          await syncAndPersistSpeculative();
+        }
+      } catch (_) {
+        selDraft.innerHTML = selVerifier.innerHTML = '<option value="">(Detection failed)</option>';
+      }
+    };
+
+    if (!specBlock.dataset.listenersBound) {
+      specBlock.dataset.listenersBound = 'true';
+      specEn.addEventListener('change', async () => {
         if (specEn.checked && specAuto.checked) {
-          invoke('get_ollama_models', { endpoint: state.ai.endpoint }).then(runAutoSet).catch(() => {});
+          await hydrateSpeculativeDropdowns(true);
         }
-        saveSpeculativeState();
+        await syncAndPersistSpeculative();
       });
-      specAuto.addEventListener('change', () => {
+      specAuto.addEventListener('change', async () => {
         if (specAuto.checked) {
-          invoke('get_ollama_models', { endpoint: state.ai.endpoint }).then(runAutoSet).catch(() => {});
+          await hydrateSpeculativeDropdowns(true);
         }
-        saveSpeculativeState();
+        await syncAndPersistSpeculative();
       });
-      btnAutoNow.addEventListener('click', () => {
-        invoke('get_ollama_models', { endpoint: state.ai.endpoint }).then(runAutoSet).catch(() => {});
+      btnAutoNow.addEventListener('click', () => hydrateSpeculativeDropdowns(true));
+      selDraft.addEventListener('change', syncAndPersistSpeculative);
+      selVerifier.addEventListener('change', () => {
+        if (selVerifier.value && selVerifier.value !== state.ai?.model) {
+          localStorage.setItem('orbital_verifier_explicit', 'true');
+        } else {
+          localStorage.removeItem('orbital_verifier_explicit');
+        }
+        syncAndPersistSpeculative();
       });
-      selDraft.addEventListener('change', saveSpeculativeState);
-      selVerifier.addEventListener('change', saveSpeculativeState);
+      window.addEventListener('orbital:speculative-updated', () => {
+        const spec = state.ai.speculative || {};
+        if (specEn) specEn.checked = !!spec.enabled;
+        if (specAuto) specAuto.checked = spec.autoSet !== false;
+        if (spec.draftModel && [...selDraft.options].some(o => o.value === spec.draftModel)) {
+          selDraft.value = spec.draftModel;
+        }
+        if (spec.verifierModel && [...selVerifier.options].some(o => o.value === spec.verifierModel)) {
+          selVerifier.value = spec.verifierModel;
+        }
+        updateModelDescription(selDraft.value, selVerifier.value);
+      });
+      window.addEventListener('orbital:settings-models-refresh', () => {
+        hydrateSpeculativeDropdowns(Boolean(state.ai?.speculative?.autoSet !== false && (!state.ai?.speculative?.draftModel || !state.ai?.speculative?.verifierModel)));
+      });
     }
+
+    // Refresh detection immediately every time Settings -> Models opens
+    hydrateSpeculativeDropdowns(Boolean(state.ai?.speculative?.autoSet !== false && (!state.ai?.speculative?.draftModel || !state.ai?.speculative?.verifierModel)));
 
     const selEn = block.querySelector('#cfg-routing-enabled');
     const selCode = block.querySelector('#cfg-routing-code');
@@ -2431,12 +2460,21 @@ function setupAgentEngineSettings() {
       }
       const rawList = Array.isArray(list?.models) ? list.models : (Array.isArray(list) ? list : []);
       list = rawList.map(m => (typeof m === 'string' ? m : (m?.name || m?.model || ''))).filter(Boolean);
+      if (list.length > 0) state.ai._installedOllamaModels = [...list];
       const opts = list.map(m => `<option value="${m}">${m}</option>`).join('');
       selCode.innerHTML = opts; selExplain.innerHTML = opts; selFast.innerHTML = opts;
       const r = state.ai.smartRouting || {};
-      if (r.codeModel) selCode.value = r.codeModel;
-      if (r.explainModel) selExplain.value = r.explainModel;
-      if (r.fastModel) selFast.value = r.fastModel;
+      const validOrFallback = (candidate) => (candidate && list.includes(candidate)) ? candidate : (list.includes(state.ai.model) ? state.ai.model : (list[0] || ''));
+      const cleanCode = validOrFallback(r.codeModel);
+      const cleanExplain = validOrFallback(r.explainModel);
+      const cleanFast = validOrFallback(r.fastModel);
+      if (cleanCode) selCode.value = cleanCode;
+      if (cleanExplain) selExplain.value = cleanExplain;
+      if (cleanFast) selFast.value = cleanFast;
+      if (r.codeModel !== cleanCode || r.explainModel !== cleanExplain || r.fastModel !== cleanFast) {
+        state.ai.smartRouting = { ...r, codeModel: cleanCode, explainModel: cleanExplain, fastModel: cleanFast };
+        persistState();
+      }
     }).catch(() => {
       selCode.innerHTML = selExplain.innerHTML = selFast.innerHTML =
         '<option value="">(Ollama not reachable — start it to configure routing)</option>';
@@ -2687,7 +2725,7 @@ function setupDeveloperOptions() {
           provider: appState.ai?.provider,
           model: appState.ai?.model,
           endpoint: appState.ai?.endpoint,
-          speculativeStreaming: appState.ai?.speculativeStreaming,
+          speculative: appState.ai?.speculative,
         },
         timestamp: new Date().toISOString(),
       };
@@ -2775,6 +2813,7 @@ function loadDevOptionsIntoUI() {
     advancedSlashToggle.checked = localStorage.getItem('orbital_advanced_slash_commands') === 'true';
   }
   refreshRamCacheSettingsUI();
+  window.dispatchEvent(new CustomEvent('orbital:settings-models-refresh'));
 }
 
 let ramCacheListenersBound = false;
@@ -2809,13 +2848,22 @@ async function refreshRamCacheSettingsUI() {
         if (perfSelect) perfSelect.value = gbStr;
         if (devToggle) devToggle.checked = enabled;
         if (devSelect) devSelect.value = gbStr;
+        const usedBytes = Number(st.usedBytes || 0);
+        const usedLabel = usedBytes < 1024 * 1024
+          ? `${(usedBytes / 1024).toFixed(1)} KB`
+          : (usedBytes >= 1024 * 1024 * 1024
+            ? `${(usedBytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+            : `${Number(st.usedMb || 0).toFixed(1)} MB`);
+        const ramTok = Math.round(usedBytes / 3.6);
+        const hits = Number(st.recallHits || 0);
+        const savedTok = Number(st.tokensSavedFromVram || 0);
         const pct = st.budgetMb > 0 ? Math.min(100, Math.round((st.usedMb / st.budgetMb) * 100)) : 0;
         const txt = enabled
-          ? `${st.usedMb.toFixed(1)} MB / ${Number(st.budgetMb).toLocaleString()} MB used (${st.chunkCount} chunks)`
-          : `Disabled · 0.0 MB allocated`;
+          ? `${usedLabel} / ${Number(st.budgetMb).toLocaleString()} MB • ~${ramTok.toLocaleString()} tok (${st.chunkCount} chunks, ${hits} hits · ${savedTok.toLocaleString()} saved)`
+          : `Disabled · 0.0 KB allocated`;
         if (meterText) meterText.textContent = txt;
         if (devMeterText) devMeterText.textContent = txt;
-        if (meterBar) meterBar.style.width = `${enabled ? pct : 0}%`;
+        if (meterBar) meterBar.style.width = `${enabled ? (usedBytes > 0 ? Math.max(2, pct) : 0) : 0}%`;
       }
     } catch (_) {}
   };
@@ -2873,6 +2921,7 @@ async function refreshRamCacheSettingsUI() {
     document.getElementById('btn-dev-ram-stash')?.addEventListener('click', handleStash);
     document.getElementById('btn-ram-clear')?.addEventListener('click', handleClear);
     document.getElementById('btn-dev-ram-clear')?.addEventListener('click', handleClear);
+    window.addEventListener('orbital:ram-cache-updated', updateMeter);
   }
 
   await updateMeter();
