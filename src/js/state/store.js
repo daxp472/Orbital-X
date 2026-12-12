@@ -48,7 +48,7 @@ export const state = {
     },
     // Inference settings applied to every dispatch (see providers.rs DispatchOptions)
     settings: {
-      numCtx: 8192,        // local model context window
+      numCtx: 32768,       // local model context window (default 32k)
       keepAlive: '30m',    // '5m' | '30m' | '2h' | 'forever'
       temperature: 0.7,
       numPredict: 2048,    // max generated tokens per turn
@@ -173,6 +173,9 @@ export function loadPersistedState() {
     if (savedAiSettings) {
       try {
         const parsed = JSON.parse(savedAiSettings);
+        if (parsed && Number(parsed.numCtx) === 8192 && localStorage.getItem('orbital_num_ctx_user_set') !== 'true') {
+          parsed.numCtx = 32768;
+        }
         state.ai.settings = { ...state.ai.settings, ...parsed };
       } catch (e) { /* keep defaults */ }
     }
@@ -302,7 +305,20 @@ export function persistState() {
   }
 }
 
+export function isOllamaModelInstalled(modelName, installedList = state.ai?._installedOllamaModels) {
+  const target = String(modelName || '').trim();
+  if (!target) return false;
+  if (!Array.isArray(installedList) || installedList.length === 0) return true;
+  const lower = target.toLowerCase();
+  return installedList.some((m) => {
+    const raw = typeof m === 'string' ? m : (m?.name || m?.model || '');
+    const ml = String(raw || '').trim().toLowerCase();
+    return ml === lower || (!lower.includes(':') && ml === `${lower}:latest`);
+  });
+}
+
 export function setActiveModel(provider, model) {
+  state.ai._prevModel = state.ai.model;
   state.ai.provider = provider;
   state.ai.model = model;
   if (state.ai.defaultModels[provider]) {
