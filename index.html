@@ -2330,11 +2330,58 @@
             <div class="settings-setting-row" style="margin-bottom: 0;">
               <div class="settings-setting-info">
                 <span class="settings-setting-label">Enable Advanced &amp; Developer Slash Commands</span>
-                <span class="settings-setting-caption">Unlocks /doctor, /ultracode, /status, /context, /permissions, /lsp, /hooks, /memory, /instructions, /plugins, /export and direct /&lt;skill-id&gt; commands.</span>
+                <span class="settings-setting-caption">Unlocks /doctor, /ultracode, /agents, /status, /context, /permissions, /lsp, /hooks, /memory, /instructions, /plugins, /export and direct /&lt;skill-id&gt; commands.</span>
               </div>
               <div>
                 <label class="settings-toggle-switch">
                   <input type="checkbox" id="cfg-advanced-slash-commands">
+                  <span class="settings-toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Section 8: Parallel Multi-Agent Subagents -->
+          <div class="dev-card" id="dev-parallel-agents-card">
+            <div class="settings-setting-row" style="margin-bottom: 12px;">
+              <div class="settings-setting-info">
+                <span class="settings-setting-label">Enable Parallel Multi-Agent Subagents</span>
+                <span class="settings-setting-caption">Fan out isolated parallel subagents across subsystems (codebase audits, architecture mapping, scoped file writes) in Agent Pro &amp; Dev modes. Automatically disabled in Ask mode.</span>
+              </div>
+              <div>
+                <label class="settings-toggle-switch">
+                  <input type="checkbox" id="cfg-dev-parallel-agents-enabled" checked aria-label="Enable Parallel Multi-Agent Subagents">
+                  <span class="settings-toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="cfg-dev-parallel-max" style="font-size: 11px;">Max Concurrent Subagents</label>
+                <select class="select-input" id="cfg-dev-parallel-max" style="font-size: 11px; width: 100%;">
+                  <option value="2">2 Concurrent Workers</option>
+                  <option value="3" selected>3 Concurrent Workers (Default)</option>
+                  <option value="4">4 Concurrent Workers</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="cfg-dev-parallel-routing" style="font-size: 11px;">Subagent Model Routing</label>
+                <select class="select-input" id="cfg-dev-parallel-routing" style="font-size: 11px; width: 100%;">
+                  <option value="auto" selected>Auto (Fastest Installed / Speculative Lane)</option>
+                  <option value="primary">Same as Primary Model</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="settings-setting-row" style="margin-bottom: 0; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.06);">
+              <div class="settings-setting-info">
+                <span class="settings-setting-label">Isolate Subagent Context from Main VRAM</span>
+                <span class="settings-setting-caption">Subagents execute in isolated ephemeral context windows, page discoveries into the Rust RAM pool, and return only a compact synthesis to the orchestrator.</span>
+              </div>
+              <div>
+                <label class="settings-toggle-switch">
+                  <input type="checkbox" id="cfg-dev-parallel-isolation" checked aria-label="Isolate Subagent Context from Main VRAM">
                   <span class="settings-toggle-slider"></span>
                 </label>
               </div>

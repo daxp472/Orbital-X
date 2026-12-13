@@ -955,6 +955,28 @@ function saveAndClose() {
   });
   import('../agent/state-machine.js').then(m => m.saveGlobalAgentConfig?.({ model: activeModel })).catch(() => {});
 
+  // Persist Parallel Multi-Agent Subagents developer configuration
+  const parEnabledEl = document.getElementById('cfg-dev-parallel-agents-enabled');
+  const parMaxEl = document.getElementById('cfg-dev-parallel-max');
+  const parRoutingEl = document.getElementById('cfg-dev-parallel-routing');
+  const parIsolationEl = document.getElementById('cfg-dev-parallel-isolation');
+  if (parEnabledEl || parMaxEl || parRoutingEl || parIsolationEl) {
+    const nextPar = {
+      enabled: parEnabledEl ? Boolean(parEnabledEl.checked) : (state.ai.parallelAgents?.enabled !== false),
+      maxConcurrency: [2, 3, 4].includes(Number(parMaxEl?.value)) ? Number(parMaxEl.value) : 3,
+      modelRouting: parRoutingEl?.value === 'primary' ? 'primary' : 'auto',
+      contextIsolation: parIsolationEl ? Boolean(parIsolationEl.checked) : (state.ai.parallelAgents?.contextIsolation !== false),
+    };
+    state.ai.parallelAgents = nextPar;
+    localStorage.setItem('orbital_parallel_agents', JSON.stringify(nextPar));
+    import('../agent/state-machine.js').then(m => m.saveGlobalAgentConfig?.({
+      parallel_agents_enabled: nextPar.enabled,
+      parallel_max_concurrency: nextPar.maxConcurrency,
+      parallel_model_routing: nextPar.modelRouting,
+      parallel_context_isolation: nextPar.contextIsolation,
+    })).catch(() => {});
+  }
+
   const selectedTheme = document.getElementById('cfg-theme-select')?.value || state.theme;
   applyTheme(selectedTheme);
 
@@ -2786,6 +2808,42 @@ function setupDeveloperOptions() {
         showToast(e.target.checked ? '✓ Advanced & Developer slash commands enabled' : 'Advanced slash commands disabled', 'info', 2000);
       });
     }
+
+    // 14. Parallel Multi-Agent Subagents Settings
+    const parEnabledEl = document.getElementById('cfg-dev-parallel-agents-enabled');
+    const parMaxEl = document.getElementById('cfg-dev-parallel-max');
+    const parRoutingEl = document.getElementById('cfg-dev-parallel-routing');
+    const parIsolationEl = document.getElementById('cfg-dev-parallel-isolation');
+    const applyParallelAgentSettings = (toastMsg = null) => {
+      const nextPar = {
+        enabled: parEnabledEl ? Boolean(parEnabledEl.checked) : true,
+        maxConcurrency: [2, 3, 4].includes(Number(parMaxEl?.value)) ? Number(parMaxEl.value) : 3,
+        modelRouting: parRoutingEl?.value === 'primary' ? 'primary' : 'auto',
+        contextIsolation: parIsolationEl ? Boolean(parIsolationEl.checked) : true,
+      };
+      appState.ai = appState.ai || {};
+      appState.ai.parallelAgents = nextPar;
+      localStorage.setItem('orbital_parallel_agents', JSON.stringify(nextPar));
+      import('../agent/state-machine.js').then(m => m.saveGlobalAgentConfig?.({
+        parallel_agents_enabled: nextPar.enabled,
+        parallel_max_concurrency: nextPar.maxConcurrency,
+        parallel_model_routing: nextPar.modelRouting,
+        parallel_context_isolation: nextPar.contextIsolation,
+      })).catch(() => {});
+      if (toastMsg) showToast(toastMsg, 'info', 2200);
+    };
+    parEnabledEl?.addEventListener('change', () => applyParallelAgentSettings(
+      parEnabledEl.checked ? '✓ Parallel Multi-Agent Subagents enabled' : 'Parallel Multi-Agent Subagents disabled'
+    ));
+    parMaxEl?.addEventListener('change', () => applyParallelAgentSettings(
+      `✓ Max concurrent subagents set to ${parMaxEl.value}`
+    ));
+    parRoutingEl?.addEventListener('change', () => applyParallelAgentSettings(
+      parRoutingEl.value === 'primary' ? '✓ Subagents will use Primary Model' : '✓ Subagents set to Auto (Fastest Installed)'
+    ));
+    parIsolationEl?.addEventListener('change', () => applyParallelAgentSettings(
+      parIsolationEl.checked ? '✓ Subagent VRAM context isolation enabled' : 'Subagent VRAM isolation disabled'
+    ));
   });
 }
 
@@ -2812,6 +2870,15 @@ function loadDevOptionsIntoUI() {
   if (advancedSlashToggle) {
     advancedSlashToggle.checked = localStorage.getItem('orbital_advanced_slash_commands') === 'true';
   }
+  const par = state.ai?.parallelAgents || { enabled: true, maxConcurrency: 3, modelRouting: 'auto', contextIsolation: true };
+  const parEnabledEl = document.getElementById('cfg-dev-parallel-agents-enabled');
+  const parMaxEl = document.getElementById('cfg-dev-parallel-max');
+  const parRoutingEl = document.getElementById('cfg-dev-parallel-routing');
+  const parIsolationEl = document.getElementById('cfg-dev-parallel-isolation');
+  if (parEnabledEl) parEnabledEl.checked = par.enabled !== false;
+  if (parMaxEl) parMaxEl.value = String([2, 3, 4].includes(Number(par.maxConcurrency)) ? Number(par.maxConcurrency) : 3);
+  if (parRoutingEl) parRoutingEl.value = par.modelRouting === 'primary' ? 'primary' : 'auto';
+  if (parIsolationEl) parIsolationEl.checked = par.contextIsolation !== false;
   refreshRamCacheSettingsUI();
   window.dispatchEvent(new CustomEvent('orbital:settings-models-refresh'));
 }
