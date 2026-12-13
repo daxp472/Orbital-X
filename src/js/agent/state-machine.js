@@ -72,6 +72,7 @@ import {
   appendSessionSummaryCard,
   appendAgentChangedFilesSummaryCard,
   upsertTaskPlanCard,
+  createParallelSubagentCluster,
 } from './stream-renderer.js';
 
 import {
@@ -341,6 +342,36 @@ let agentFlags = {
   ultracode: undefined,    // boolean — deep multi-file loop
 };
 
+// Parallel Multi-Agent Subagent pool state & cancellation registries
+const activeSubagentOpIds = new Set();
+const activeSubagentAbortControllers = new Set();
+const subagentTelemetry = {
+  activeCount: 0,
+  completedCount: 0,
+  totalRuns: 0,
+  savedVramTokens: 0,
+};
+
+export function getSubagentTelemetry() {
+  return {
+    activeCount: subagentTelemetry.activeCount,
+    completedCount: subagentTelemetry.completedCount,
+    totalRuns: subagentTelemetry.totalRuns,
+    savedVramTokens: subagentTelemetry.savedVramTokens,
+  };
+}
+
+export async function cancelAllActiveSubagents() {
+  for (const ac of activeSubagentAbortControllers) {
+    try { ac.abort(); } catch (_) {}
+  }
+  const ids = Array.from(activeSubagentOpIds);
+  activeSubagentOpIds.clear();
+  await Promise.all(
+    ids.map((opId) => invoke('cancel_agent_operation', { opId }).catch(() => {}))
+  );
+}
+
 export function getAgentFlags() {
   return { ...agentFlags };
 }
@@ -356,6 +387,10 @@ export async function saveGlobalAgentConfig(extra = {}) {
       advanced_slash_commands: localStorage.getItem('orbital_advanced_slash_commands') === 'true',
       ram_cache_enabled: extra.ram_cache_enabled ?? (localStorage.getItem('orbital_ram_cache_enabled') === 'true'),
       ram_cache_gb: Number(extra.ram_cache_gb ?? (localStorage.getItem('orbital_ram_cache_gb') || 1)),
+      parallel_agents_enabled: extra.parallel_agents_enabled ?? (state.ai?.parallelAgents?.enabled !== false),
+      parallel_max_concurrency: Number(extra.parallel_max_concurrency ?? state.ai?.parallelAgents?.maxConcurrency ?? 3),
+      parallel_model_routing: String(extra.parallel_model_routing ?? state.ai?.parallelAgents?.modelRouting ?? 'auto'),
+      parallel_context_isolation: extra.parallel_context_isolation ?? (state.ai?.parallelAgents?.contextIsolation !== false),
       speculative: extra.speculative ?? {
         enabled: Boolean(state.ai?.speculative?.enabled),
         auto_set: state.ai?.speculative?.autoSet !== false,
@@ -492,6 +527,24 @@ export async function loadGlobalAgentConfig() {
         localStorage.setItem('orbital_ram_cache_gb', String(cfg.ram_cache_gb));
         if (state.ai?.settings) state.ai.settings.ramCacheGb = Number(cfg.ram_cache_gb);
       }
+      if (state.ai) {
+        state.ai.parallelAgents = state.ai.parallelAgents || { enabled: true, maxConcurrency: 3, modelRouting: 'auto', contextIsolation: true };
+        if (typeof cfg.parallel_agents_enabled === 'boolean') {
+          state.ai.parallelAgents.enabled = cfg.parallel_agents_enabled;
+        }
+        if ([2, 3, 4].includes(Number(cfg.parallel_max_concurrency))) {
+          state.ai.parallelAgents.maxConcurrency = Number(cfg.parallel_max_concurrency);
+        }
+        if (cfg.parallel_model_routing === 'auto' || cfg.parallel_model_routing === 'primary') {
+          state.ai.parallelAgents.modelRouting = cfg.parallel_model_routing;
+        }
+        if (typeof cfg.parallel_context_isolation === 'boolean') {
+          state.ai.parallelAgents.contextIsolation = cfg.parallel_context_isolation;
+        }
+        try {
+          localStorage.setItem('orbital_parallel_agents', JSON.stringify(state.ai.parallelAgents));
+        } catch (_) {}
+      }
       if (cfg.speculative && typeof cfg.speculative === 'object' && state.ai) {
         state.ai.speculative = {
           enabled: Boolean(cfg.speculative.enabled),
@@ -567,8 +620,9 @@ export function setAgentFlags(flags = {}) {
 }
 
 export function stopAgentTurn() {
+  cancelAllActiveSubagents().catch(() => {});
   if (activeTurnId) {
-    invoke('cancel_agent_turn', { turnId: activeTurnId }).catch(() => {});
+    invoke('cancel_agent_operation', { opId: activeTurnId }).catch(() => {});
   }
   isLoopRunning = false;
   if (activeTurnCard) {
@@ -805,6 +859,7 @@ export function initAgent() {
   if (stopBtn) {
     stopBtn.addEventListener('click', async () => {
       isLoopRunning = false;
+      cancelAllActiveSubagents().catch(() => {});
       setAgentBusy(false);
       removeLiveActivityBar();
       if (activeTurnId) {
@@ -838,6 +893,7 @@ export function initAgent() {
   if (stickyCancelBtn) {
     stickyCancelBtn.addEventListener('click', async () => {
       isLoopRunning = false;
+      cancelAllActiveSubagents().catch(() => {});
       setAgentBusy(false);
       removeLiveActivityBar();
       hideStickyTaskProgress();
@@ -1015,6 +1071,7 @@ export async function switchMode(newMode) {
 export async function interruptAndSendImmediate(promptText) {
   showToast('⚡ Steering agent with immediate directive…', 'info', 2200);
   isLoopRunning = false;
+  cancelAllActiveSubagents().catch(() => {});
   if (activeTurnId) {
     try {
       await invoke('cancel_agent_operation', { opId: activeTurnId });
@@ -1334,7 +1391,7 @@ export async function handleSend() {
 // ==========================================================================
 
 
-export async function dispatchAgentTurn(messages, { onToken, onStatus, onToolArgDelta, modelOverride, allowedTools } = {}) {
+export async function dispatchAgentTurn(messages, { onToken, onStatus, onToolArgDelta, modelOverride, allowedTools, turnId: customTurnId, isSubagent = false, signal = null } = {}) {
   const provider = state.ai.provider;
   const model = modelOverride || state.ai.model || state.ai.defaultModels[provider];
   const apiKey = state.ai.keys[provider] || '';
@@ -1375,8 +1432,25 @@ export async function dispatchAgentTurn(messages, { onToken, onStatus, onToolArg
     allowedTools: Array.isArray(allowedTools) && allowedTools.length > 0 ? allowedTools : undefined,
   };
 
-  const turnId = 'turn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-  activeTurnId = turnId;
+  const isSubagentTurn = Boolean(isSubagent);
+  const turnId = customTurnId || (`${isSubagentTurn ? 'sub_' : 'turn_'}` + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
+  if (isSubagentTurn) {
+    activeSubagentOpIds.add(turnId);
+  } else {
+    activeTurnId = turnId;
+  }
+
+  const onAbort = () => {
+    invoke('cancel_agent_operation', { opId: turnId }).catch(() => {});
+  };
+  if (signal) {
+    if (signal.aborted) {
+      if (isSubagentTurn) activeSubagentOpIds.delete(turnId);
+      else if (activeTurnId === turnId) activeTurnId = null;
+      return { content: '', tool_calls: [], cancelled: true };
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
 
   // Backend requires a channel argument on every dispatch (Tauri channels
   // cannot be optional); non-Ollama providers simply never emit events.
@@ -1402,7 +1476,12 @@ export async function dispatchAgentTurn(messages, { onToken, onStatus, onToolArg
       onEvent: channel,
     });
   } finally {
-    if (activeTurnId === turnId) activeTurnId = null;
+    if (signal) signal.removeEventListener('abort', onAbort);
+    if (isSubagentTurn) {
+      activeSubagentOpIds.delete(turnId);
+    } else if (activeTurnId === turnId) {
+      activeTurnId = null;
+    }
   }
 }
 
@@ -1532,12 +1611,17 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     state.ai?.settings?.ramCacheEnabled ??
     (localStorage.getItem('orbital_ram_cache_enabled') === 'true')
   );
+  const parallelEnabledFlag = state.agentMode !== 'ask' && (state.ai?.parallelAgents?.enabled !== false);
   const schemaPlan = filterSchemasForTurn({
     mode: state.agentMode,
     brainstorm: isBrainstorm,
     promptText: initialUserPrompt,
     mcpServers: cachedMcp,
     ramEnabled: ramEnabledFlag,
+    parallelAgentsEnabled: parallelEnabledFlag,
+    provider: state.ai?.provider || 'ollama',
+    model: state.ai?.model || '',
+    explicitSkillIds,
   });
 
   const mcpCapabilitiesBlock = buildMcpCapabilitiesBlock(cachedMcp, initialUserPrompt);
@@ -1567,6 +1651,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     modeInstructions,
     feedbackDirectives: getFeedbackDirectivesForPrompt(),
     schemaTokens: schemaPlan.estimatedSchemaTokens,
+    parallelAgentsEnabled: parallelEnabledFlag,
   });
 
   // High-capacity pipeline: append per-turn flag directives to system prompt
@@ -1590,8 +1675,10 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   let lastObservedPromptTokens = 0;
   let lastCompactedMsgCount = 0;
   let proseDumpNudgeCount = 0;
+  let proseBridgeContinueCount = 0;
   let pendingVerificationLsp = false;
   let activeSpeculativeLane = null;
+  runtimeState.qualityGateRetries = new Map();
 
   // Structured Rich Timeline metadata captured per assistant turn for durable session persistence
   const turnTimelineEvents = [];
@@ -1965,12 +2052,13 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         promptText: initialUserPrompt,
       });
 
-      if (state.agentMode !== 'ask' && turnIntent === 'mutation' && !hasAlreadyWrittenFiles && !isAskingUser) {
+      if (state.agentMode !== 'ask' && turnIntent === 'mutation' && !isAskingUser) {
         const extractedBlocks = extractProseFileBlocks(finalText, {
           initialUserPrompt,
           activeTask,
           stateEditor: state.editor,
         });
+        const truncatedPath = detectTruncatedProseFile(finalText);
 
         if (extractedBlocks.length > 0) {
           activeTurnCard?.setSuppressCodeDumps?.(true);
@@ -1981,7 +2069,57 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
             activeExecutionMemory,
           });
           if (bridgedFiles.length > 0) {
-            accumulatedNarrative = `Executed \`write_file\` via VFS auto-bridge for ${bridgedFiles.map(f => `\`${f}\``).join(', ')}.`;
+            const bridgedListHtml = bridgedFiles
+              .map((item) => {
+                const fPath = typeof item === 'string' ? item : item.path;
+                const lineCount = typeof item === 'object' && item.lines ? `${item.lines} lines` : '';
+                return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-family:var(--font-mono,monospace);font-size:11px;padding:3px 0;color:var(--text-primary);">
+                  <span>✓ <code>${escapeHtml(fPath)}</code>${lineCount ? ` <small style="color:var(--text-muted);">(${lineCount})</small>` : ''}</span>
+                  <button type="button" class="btn btn-secondary btn-sm ox-bridged-open-btn" data-file-path="${escapeHtml(fPath)}" style="font-size:10px;padding:1px 7px;">Open</button>
+                </div>`;
+              })
+              .join('');
+            const bridgedNames = bridgedFiles.map(item => (typeof item === 'string' ? item : item.path));
+            appendTimelineCard(
+              'assistant',
+              `<div class="ox-tokens-card" style="margin:6px 0;">
+                <div class="ox-card-hdr"><span>Auto-Bridged Files via VFS (${bridgedNames.length})</span><span class="ox-doc-badge ok">STAGED</span></div>
+                <div style="display:flex;flex-direction:column;gap:2px;margin-top:4px;">${bridgedListHtml}</div>
+              </div>`,
+              Date.now(),
+              { rawHtml: true }
+            );
+            const tlCard = document.getElementById('agent-timeline')?.lastElementChild;
+            tlCard?.querySelectorAll('.ox-bridged-open-btn').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                const p = btn.dataset.filePath;
+                if (p) openFileInTab?.(p).catch?.(() => {});
+              });
+            });
+
+            // Replace the giant raw code-dump assistant message in loop history so local models never copy-paste it
+            const lastMsg = state.conversation[state.conversation.length - 1];
+            const compactSummary = `[Successfully wrote ${bridgedNames.length} files to VFS: ${bridgedNames.join(', ')}]`;
+            if (lastMsg && lastMsg.role === 'assistant') {
+              lastMsg.content = compactSummary;
+            } else {
+              state.conversation.push({ role: 'assistant', content: compactSummary });
+            }
+
+            const shouldContinue = (resp.finish_reason === 'length' || resp.finish_reason === 'max_tokens' || truncatedPath || proseBridgeContinueCount < 3)
+              && proseBridgeContinueCount < 3;
+            if (shouldContinue) {
+              proseBridgeContinueCount++;
+              const truncHint = truncatedPath ? ` Start by completing the truncated file \`${truncatedPath}\`.` : '';
+              state.conversation.push({
+                role: 'user',
+                content: `Those ${bridgedNames.length} files (${bridgedNames.join(', ')}) are ALREADY saved in VFS. Do NOT rewrite or repeat them. Write ONLY the remaining missing files (models, utils, config, server.js, auth/validation, or tests) one file at a time using write_file.${truncHint}`,
+                _ephemeral: true,
+                timestamp: Date.now(),
+              });
+              continue;
+            }
+            accumulatedNarrative = `Successfully wrote ${bridgedNames.length} file(s) to VFS: ${bridgedNames.map(f => `\`${f}\``).join(', ')}.`;
             const turnCalibration = evidenceLedger.computeCalibration(accumulatedNarrative, initialUserPrompt);
             if (activeTurnCard && !turnHasFinalized) {
               activeTurnCard.finalize(accumulatedNarrative, turnCalibration, turnModifiedFiles);
@@ -1997,7 +2135,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
             }
             break;
           }
-        } else {
+        } else if (!hasAlreadyWrittenFiles) {
           // Only trigger a nudge retry when fenced code blocks have NO identifiable target filenames
           const codeBlockMatches = [...finalText.matchAll(/```[a-zA-Z0-9_\-]*\s*(?:\r?\n)?([\s\S]*?)(?:```|$)/g)]
             .map(m => (m[1] || '').trim())
@@ -2158,12 +2296,18 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       } else if (['write_file', 'patch_file', 'vfs_shadow_write'].includes(toolCall.name)) {
         activeTurnCard?.setPhase?.(tcFile ? `Writing ${tcFile} into VFS…` : 'Writing changes into VFS…');
         if (isDualSpeculativeActive) pendingVerificationLsp = true;
+      } else if (toolCall.name === 'spawn_parallel_subagents') {
+        const subCount = Array.isArray(tcArgs?.tasks) ? tcArgs.tasks.length : 0;
+        activeTurnCard?.setPhase?.(subCount > 0 ? `Running ${subCount} parallel subagents…` : 'Orchestrating parallel subagents…');
       } else if (['lsp_get_diagnostics', 'validate_changes', 'run_diagnostics', 'run_command'].includes(toolCall.name)) {
         activeTurnCard?.setPhase?.('Verifying LSP types & build health…');
       }
 
       const toolStartMs = performance.now();
-      const toolResult = await processToolCallWithPolicy(toolCall);
+      const toolResult = await processToolCallWithPolicy(toolCall, {
+        turnCard: activeTurnCard?.card || null,
+        turnTimelineEvents,
+      });
       const toolDurationMs = Math.max(1, Math.round(performance.now() - toolStartMs));
       sessionStats.toolCounts[toolCall.name] = (sessionStats.toolCounts[toolCall.name] || 0) + 1;
       sessionToolTally[toolCall.name] = (sessionToolTally[toolCall.name] || 0) + 1;
@@ -2205,21 +2349,25 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       const lspCheck = typeof toolResult?._lspNewErrorsCount === 'number'
         ? (toolResult._lspNewErrorsCount > 0 ? `${toolResult._lspNewErrorsCount} new error${toolResult._lspNewErrorsCount > 1 ? 's' : ''}` : '0 errors')
         : null;
-      turnTimelineEvents.push({
-        type: 'tool',
-        id: toolCall.id || ('tool_' + Date.now()),
-        name: toolCall.name,
-        summaryHeader,
-        target: String(toolTarget).slice(0, 140),
-        lineRange,
-        lspCheck,
-        argsSummary: JSON.stringify(parsedToolArgs).slice(0, 600),
-        status: toolStatus,
-        durationMs: toolDurationMs,
-        exitCode: toolResult?.exit_code ?? null,
-        outputSummary: String(rawOutStr || '').slice(0, 2560),
-        timestamp: Date.now(),
-      });
+      if (toolCall.name === 'spawn_parallel_subagents' && toolResult?.clusterSnapshot) {
+        turnTimelineEvents.push(toolResult.clusterSnapshot);
+      } else {
+        turnTimelineEvents.push({
+          type: 'tool',
+          id: toolCall.id || ('tool_' + Date.now()),
+          name: toolCall.name,
+          summaryHeader,
+          target: String(toolTarget).slice(0, 140),
+          lineRange,
+          lspCheck,
+          argsSummary: JSON.stringify(parsedToolArgs).slice(0, 600),
+          status: toolStatus,
+          durationMs: toolDurationMs,
+          exitCode: toolResult?.exit_code ?? null,
+          outputSummary: String(rawOutStr || '').slice(0, 2560),
+          timestamp: Date.now(),
+        });
+      }
       if (toolResult?.lsp_post_edit_alert) {
         turnTimelineEvents.push({
           type: 'error',
@@ -2241,6 +2389,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         const planTitle = toolResult?.title || parsedToolArgs?.title;
         const planTasks = toolResult?.tasks || parsedToolArgs?.tasks;
         turnTaskPlanSnapshot = { title: planTitle, tasks: planTasks };
+        syncActiveTaskPlan({ title: planTitle, tasks: planTasks, _autoSynthesized: false });
         upsertTaskPlanCard({
           title: planTitle,
           tasks: planTasks,
@@ -2431,7 +2580,10 @@ export function clearReadFilesInSession() {
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('orbital:session-reset', () => clearReadFilesInSession());
+  window.addEventListener('orbital:session-reset', () => {
+    clearReadFilesInSession();
+    if (state.ai) state.ai.activeTaskPlan = null;
+  });
   window.addEventListener('orbital:mark-file-read', (e) => {
     if (e?.detail?.path) markFileReadInSession(e.detail.path);
   });
@@ -2642,19 +2794,24 @@ export function extractProseFileBlocks(markdownText, { initialUserPrompt = '', a
   for (const block of rawBlocks) {
     let targetPath = null;
 
-    // 1. Inside top 3 lines of fence (e.g. `// filepath: src/app.js`, `# backend/server.py`)
+    // 1. Inside top 3 lines of fence (supports spaces in folders like `// test 1/backend/app.js`, `# test 1/app.py`, `/* path/file.css */`, `-- sql/schema.sql`)
     const topLines = block.code.split('\n').slice(0, 3).join('\n');
-    const commentMatch = topLines.match(/(?:^|\n)\s*(?:\/\/|#|<!--|\/\*)\s*(?:filename|filepath|file)?\s*[:=]?\s*([a-zA-Z0-9_\-./\\]+\.(?:[a-zA-Z0-9]{2,}|[chdCH]))/i);
+    const commentMatch = topLines.match(/(?:^|\n)\s*(?:\/\/|#|<!--|\/\*|--)\s*(?:filename|filepath|file)?\s*[:=]?\s*([a-zA-Z0-9][a-zA-Z0-9_\-. /\\]*\.(?:[a-zA-Z0-9]{2,}|[chdCH]))\s*(?:\*\/|-->)?(?:\s*$|\r?\n)/i);
     if (commentMatch) {
       targetPath = commentMatch[1];
     }
 
-    // 2. Markdown heading, bold filename, or inline code immediately preceding the fence
+    // 2. Markdown heading, bold filename (`**File: src/api/user.ts**`), or inline code immediately preceding the fence
     if (!targetPath) {
-      const textBefore = text.substring(Math.max(0, block.index - 260), block.index);
+      const tailLines = text
+        .substring(Math.max(0, block.index - 300), block.index)
+        .trimEnd()
+        .split(/\r?\n/)
+        .slice(-3)
+        .join('\n');
       const beforeMatch =
-        textBefore.match(/(?:###+|##|\*\*|`|file|filepath|path|create|write|edit|update|into|for)\s*[:`"']*\s*([a-zA-Z0-9_\-./\\]+\.(?:[a-zA-Z0-9]{2,}|[chdCH]))[`"'\*]*(?:\s*:|\s*\n|\s*$)/i) ||
-        textBefore.match(/(?:^|\n)\s*(?:#{1,4}\s*|\*\*|`)([a-zA-Z0-9_\-./\\]+\.(?:[a-zA-Z0-9]{2,}|[chdCH]))[`\*]*\s*:?\s*$/m);
+        tailLines.match(/(?:^|\n)\s*(?:#{1,4}\s*|\*\*|`)?(?:file(?:path)?|path)?\s*[:`"']*\s*([a-zA-Z0-9][a-zA-Z0-9_\-. /\\]*\.(?:[a-zA-Z0-9]{2,}|[chdCH]))[`"'\*:\s]*$/i) ||
+        tailLines.match(/(?:create|write|edit|update|into|for)\s+[`"']?([a-zA-Z0-9][a-zA-Z0-9_\-. /\\]*\.(?:[a-zA-Z0-9]{2,}|[chdCH]))[`"'\*:\s]*$/i);
       if (beforeMatch) {
         targetPath = beforeMatch[1];
       }
@@ -2664,7 +2821,7 @@ export function extractProseFileBlocks(markdownText, { initialUserPrompt = '', a
     if (!targetPath && rawBlocks.length === 1) {
       if (initialUserPrompt) {
         const promptFileMatch =
-          initialUserPrompt.match(/\b(?:into|in|to|file|create|write|make|add|update)\s+[`"']?([a-zA-Z0-9_\-./\\]+\.(?:[a-zA-Z0-9]{2,}|[chdCH]))[`"']?/i) ||
+          initialUserPrompt.match(/\b(?:into|in|to|file|create|write|make|add|update)\s+[`"']?([a-zA-Z0-9][a-zA-Z0-9_\-. /\\]*\.(?:[a-zA-Z0-9]{2,}|[chdCH]))[`"']?/i) ||
           initialUserPrompt.match(/\b([a-zA-Z0-9_\-./\\]+\.(?:[a-zA-Z0-9]{2,}|[chdCH]))\b/);
         if (promptFileMatch) targetPath = promptFileMatch[1];
       }
@@ -2678,7 +2835,12 @@ export function extractProseFileBlocks(markdownText, { initialUserPrompt = '', a
     }
 
     if (!targetPath) continue;
-    const cleanPath = targetPath.replace(/^[/"'\\\s]+|[/"'\\\s]+$/g, '');
+    const cleanPath = targetPath
+      .replace(/\*\/$|-->/g, '')
+      .replace(/^[/"'\\\s`]+|[/"'\\\s`:]+$/g, '')
+      .replace(/\\/g, '/')
+      .replace(/\s{2,}/g, ' ');
+    if (!cleanPath || cleanPath.length > 160 || cleanPath.includes('..') || /^https?:/i.test(cleanPath)) continue;
     const dot = cleanPath.lastIndexOf('.');
     const ext = dot !== -1 ? cleanPath.slice(dot + 1).toLowerCase() : '';
     if (ext === 'j' || (ext.length === 1 && !['c', 'h', 'd', 'r'].includes(ext))) continue;
@@ -2692,11 +2854,40 @@ export function extractProseFileBlocks(markdownText, { initialUserPrompt = '', a
 }
 
 /**
+ * Detects a trailing unclosed fenced code block (e.g., when finish_reason === 'length')
+ * and extracts its target file path so continuation prompts know which file to finish next.
+ */
+export function detectTruncatedProseFile(markdownText) {
+  const text = String(markdownText || '');
+  const codeBlockRegex = /```([a-zA-Z0-9_.-]+)?\s*(?:\r?\n)([\s\S]+?)```/g;
+  let lastClosedEnd = 0;
+  while (codeBlockRegex.exec(text) !== null) {
+    lastClosedEnd = codeBlockRegex.lastIndex;
+  }
+  const tail = text.slice(lastClosedEnd);
+  const openIdx = tail.indexOf('```');
+  if (openIdx === -1) return null;
+
+  const afterOpen = tail.slice(openIdx);
+  const firstComment = afterOpen.match(/```[a-zA-Z0-9_.-]*\s*\r?\n\s*(?:\/\/|#|<!--|\/\*|--)\s*(?:filename|filepath|file)?\s*[:=]?\s*([a-zA-Z0-9][a-zA-Z0-9_\-. /\\]*\.(?:[a-zA-Z0-9]{2,}|[chdCH]))/i);
+  if (firstComment) return firstComment[1].trim().replace(/\\/g, '/');
+
+  const preTail = tail.slice(0, openIdx).trimEnd().split(/\r?\n/).slice(-3).join('\n');
+  const headingMatch = preTail.match(/(?:^|\n)\s*(?:#{1,4}\s*|\*\*|`)?(?:file(?:path)?|path)?\s*[:`"']*\s*([a-zA-Z0-9][a-zA-Z0-9_\-. /\\]*\.(?:[a-zA-Z0-9]{2,}|[chdCH]))[`"'\*:\s]*$/i);
+  return headingMatch ? headingMatch[1].trim().replace(/\\/g, '/') : null;
+}
+
+/**
  * Routes extracted prose code blocks through real `processToolCallWithPolicy` (`write_file`)
  * so Read-Before-Write, placeholder elision guards, VFS staging, and Accept/Reject diffs apply uniformly.
  */
 export async function extractAndExecuteProseFileBlocks(blocks, { turnTimelineEvents = [], evidenceLedger = null, activeExecutionMemory = null } = {}) {
   const bridged = [];
+  for (const blk of blocks) {
+    if (blk?.path && blk?.code) {
+      autoAdvanceSynthesizedTask(blk.path, 'pending');
+    }
+  }
   for (let i = 0; i < blocks.length; i++) {
     const blk = blocks[i];
     if (!blk?.path || !blk?.code) continue;
@@ -2733,7 +2924,7 @@ export async function extractAndExecuteProseFileBlocks(blocks, { turnTimelineEve
 
     if (!res?.error) {
       sessionToolTally['write_file'] = (sessionToolTally['write_file'] || 0) + 1;
-      bridged.push(blk.path);
+      bridged.push({ path: blk.path, lines: blk.code.split('\n').length });
       activeExecutionMemory?.completedActions?.push?.(`Wrote ${blk.path} via prose-to-tool VFS bridge.`);
       turnTimelineEvents.push({
         type: 'tool',
@@ -2773,7 +2964,7 @@ async function withFileWriteLock(filePath, fn) {
   }
 }
 
-export async function processToolCallWithPolicy(toolCall) {
+export async function processToolCallWithPolicy(toolCall, toolContext = null) {
   const lockable = ['write_file', 'patch_file', 'delete_file', 'rename_file', 'vfs_shadow_write'].includes(toolCall?.name);
   let rawArgs = toolCall?.arguments;
   if (typeof rawArgs === 'string') {
@@ -2784,12 +2975,12 @@ export async function processToolCallWithPolicy(toolCall) {
     ? (rawArgs.path || rawArgs.file_path || rawArgs.filePath || '')
     : '';
   if (lockPath) {
-    return withFileWriteLock(lockPath, () => processToolCallWithPolicyInner(toolCall));
+    return withFileWriteLock(lockPath, () => processToolCallWithPolicyInner(toolCall, toolContext));
   }
-  return processToolCallWithPolicyInner(toolCall);
+  return processToolCallWithPolicyInner(toolCall, toolContext);
 }
 
-async function processToolCallWithPolicyInner(toolCall) {
+async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
   const { name } = toolCall;
   // Multi-stage JSON repair for stringified tool arguments
   let args = toolCall.arguments;
@@ -2809,7 +3000,12 @@ async function processToolCallWithPolicyInner(toolCall) {
     return { error: String(args.__malformed_args_error) };
   }
 
-  const target = args.path || args.file_path || args.command || args.query || (args.paths ? `${args.paths.length} files` : "");
+  const hasParallelWriteScope = name === 'spawn_parallel_subagents'
+    && Array.isArray(args.tasks)
+    && args.tasks.some((t) => String(t?.role || '').toLowerCase().includes('writer'));
+  const target = name === 'spawn_parallel_subagents'
+    ? `${hasParallelWriteScope ? '[WRITE_SCOPE] ' : ''}${String(args.goal || `${Array.isArray(args.tasks) ? args.tasks.length : 0} subagents`)}`
+    : (args.path || args.file_path || args.command || args.query || (args.paths ? `${args.paths.length} files` : ""));
 
   // Pre-tool Grounding & Safety Check (Scientific Evidence Validation)
   const preCheck = getActiveEvidenceLedger().evaluatePreToolSafety(name, args);
@@ -2839,7 +3035,7 @@ async function processToolCallWithPolicyInner(toolCall) {
     'run_command', 'bash', 'execute', 'shell', 'edit_file', 'create_directory',
     'delete_directory', 'delete_folder', 'rename_file', 'batch_delete_files',
     'vfs_shadow_write', 'vfs_commit', 'vfs_rollback'];
-  if (isBrainstorm && MUTATING_TOOLS_DENYLIST.includes(name)) {
+  if (isBrainstorm && (MUTATING_TOOLS_DENYLIST.includes(name) || hasParallelWriteScope)) {
     updateToolBoxStatus(toolBoxId, 'Blocked (Brainstorm Mode)', 'denied');
     appendTimelineCard('assistant', `[brainstorm mode] File mutations disabled — plan only. Use read-only tools and present your plan.`);
     return { error: `[brainstorm mode] File mutations disabled — plan only. Use read-only tools and present your plan.` };
@@ -2862,6 +3058,15 @@ async function processToolCallWithPolicyInner(toolCall) {
           error: `BLOCKED (Read-Before-Write Policy): "${args.path}" already exists and has not been read in this session. Call read_file on "${args.path}" first so you preserve existing imports, framework versions, and business logic before modifying it.`,
         };
       }
+    }
+  }
+
+  // Implementation Depth Gate: catch hardcoded secrets, stub TODOs, or missing validation/pagination on source files (max 1 retry per file)
+  if (name === 'write_file' && args?.path && typeof args?.content === 'string') {
+    const gateErr = validateCodeDepthBeforeWrite(args.path, args.content);
+    if (gateErr) {
+      updateToolBoxStatus(toolBoxId, 'Quality Gate Retry', 'denied');
+      return { error: gateErr };
     }
   }
 
@@ -3064,13 +3269,23 @@ async function processToolCallWithPolicyInner(toolCall) {
     modularReconCluster = null;
   }
 
+  if (['write_file', 'patch_file', 'vfs_shadow_write'].includes(name) && args?.path) {
+    autoAdvanceSynthesizedTask(args.path, 'in_progress');
+  }
+
   updateToolBoxStatus(toolBoxId, 'Executing...', 'running');
   try {
-    const output = await invoke('execute_tool', {
-      name,
-      arguments: args,
-      mode: state.agentMode,
-    });
+    const output = name === 'spawn_parallel_subagents'
+      ? await runParallelSubagents(args, toolContext || { turnCard: runtimeState.activeTurnCard?.card || null })
+      : await invoke('execute_tool', {
+          name,
+          arguments: args,
+          mode: state.agentMode,
+        });
+
+    if (['write_file', 'patch_file', 'vfs_shadow_write'].includes(name) && args?.path && !output?.error) {
+      autoAdvanceSynthesizedTask(args.path, 'completed');
+    }
 
     if (liveBashCard) {
       if (bashCallId) activeBashCards.delete(bashCallId);
@@ -3242,6 +3457,7 @@ async function processToolCallWithPolicyInner(toolCall) {
     if (name === 'update_task_status' && state.orchestrator.activePlan) {
       updateTaskState(state.orchestrator.activePlan, args.task_id, args.status, args.evidence, args.notes);
       updatePlanTaskInDOM(state.orchestrator.activePlan, args.task_id, args.status, args.evidence);
+      syncActiveTaskPlan(state.orchestrator.activePlan);
     }
 
     if (name === 'validate_changes') {
@@ -3623,6 +3839,717 @@ export function initAgentPanelTabs() {
   });
 }
 
+
+// ==========================================================================
+// Parallel Multi-Agent Subagent Orchestration Pool
+// ==========================================================================
+
+const SUBAGENT_READONLY_TOOLS = [
+  'list_files',
+  'read_file',
+  'read_file_lines',
+  'search_files',
+  'find_symbol',
+  'query_code_graph',
+  'get_project_structure',
+  'recall_ram_context',
+  'run_diagnostics',
+  'lsp_get_diagnostics',
+  'git_status',
+  'git_diff',
+];
+
+const SUBAGENT_WRITER_TOOLS = [
+  ...SUBAGENT_READONLY_TOOLS,
+  'write_file',
+  'patch_file',
+  'create_directory',
+];
+
+export async function resolveSubagentModel(role = 'Explorer') {
+  const provider = state.ai?.provider || 'ollama';
+  const primary = state.ai?.model || state.ai?.defaultModels?.[provider] || '';
+  if (provider !== 'ollama') return primary;
+
+  const routing = state.ai?.parallelAgents?.modelRouting || 'auto';
+  let installed = Array.isArray(state.ai?._installedOllamaModels) ? state.ai._installedOllamaModels : [];
+  if (installed.length === 0) {
+    installed = await reconcileInstalledModelsWithOllama().catch(() => []);
+  }
+  const safePrimary = (installed.length === 0 || isOllamaModelInstalled(primary, installed))
+    ? primary
+    : (installed[0] || primary);
+
+  if (routing === 'primary') return safePrimary;
+
+  const rLower = String(role || '').toLowerCase();
+  const isReasoningRole = rLower.includes('architect') || rLower.includes('security');
+  if (isReasoningRole) {
+    const ver = state.ai?.speculative?.verifierModel;
+    if (ver && (installed.length === 0 || isOllamaModelInstalled(ver, installed))) {
+      return ver;
+    }
+    return safePrimary;
+  }
+
+  const draft = state.ai?.speculative?.draftModel;
+  if (draft && (installed.length === 0 || isOllamaModelInstalled(draft, installed))) {
+    return draft;
+  }
+  if (installed.length > 0) {
+    try {
+      const detected = await invoke('auto_detect_draft_model', { availableModels: installed });
+      if (detected && isOllamaModelInstalled(detected, installed)) return detected;
+    } catch (_) {}
+  }
+  return safePrimary;
+}
+
+function formatSubagentActivity(toolName, args = {}) {
+  const rawTarget = args?.path || args?.file_path || args?.pattern || args?.query || args?.symbol || '';
+  const shortTarget = rawTarget ? String(rawTarget).split(/[\\/]/).slice(-2).join('/') : '';
+  if (toolName === 'read_file' || toolName === 'read_file_lines') return `Reading ${shortTarget || 'file'}…`;
+  if (toolName === 'query_code_graph' || toolName === 'find_symbol') return shortTarget ? `Querying ${shortTarget}…` : 'Querying code graph…';
+  if (toolName === 'search_files') return shortTarget ? `Searching "${shortTarget.slice(0, 32)}"…` : 'Searching codebase…';
+  if (toolName === 'list_files' || toolName === 'get_project_structure') return `Mapping ${shortTarget || 'workspace'}…`;
+  if (toolName === 'recall_ram_context') return 'Paging RAM context…';
+  if (toolName === 'lsp_get_diagnostics' || toolName === 'run_diagnostics') return 'Checking diagnostics…';
+  if (toolName === 'write_file' || toolName === 'patch_file') return `Editing ${shortTarget || 'file'}…`;
+  if (toolName === 'create_directory') return `Creating ${shortTarget || 'folder'}…`;
+  return `Running ${toolName}…`;
+}
+
+function isWithinSubagentScope(targetPath, declaredScopes = []) {
+  if (!Array.isArray(declaredScopes) || declaredScopes.length === 0) return true;
+  const normTarget = normalizeSessionPath(targetPath);
+  if (!normTarget) return false;
+  return declaredScopes.some((s) => {
+    const ns = normalizeSessionPath(s).replace(/\/+$/, '');
+    return normTarget === ns || normTarget.startsWith(`${ns}/`);
+  });
+}
+
+async function executeSubagentToolCall({ toolCall, isWriter, declaredScopes, filesSet }) {
+  const name = toolCall?.name || '';
+  let args = toolCall?.arguments || {};
+  if (typeof args === 'string') {
+    const rep = repairMalformedToolArgs(args);
+    if (!rep.ok) return { error: rep.error };
+    args = rep.value;
+  }
+  if (!args || typeof args !== 'object') args = {};
+
+  const allowedSet = isWriter ? SUBAGENT_WRITER_TOOLS : SUBAGENT_READONLY_TOOLS;
+  if (!allowedSet.includes(name)) {
+    return {
+      error: isWriter
+        ? `Tool '${name}' is not permitted inside Scoped Writer subagents.`
+        : `Read-only subagent cannot call '${name}'. Inspect codebase using read-only tools only.`,
+    };
+  }
+
+  const mutating = ['write_file', 'patch_file', 'create_directory'].includes(name);
+  if (mutating) {
+    if (!isWriter) {
+      return { error: `Read-only subagent blocked from mutating '${args?.path || name}'.` };
+    }
+    if (!args?.path) {
+      return { error: `${name} requires a workspace-relative 'path'.` };
+    }
+    if (declaredScopes.length > 0 && !isWithinSubagentScope(args.path, declaredScopes)) {
+      return { error: `Scope Violation: '${args.path}' is outside this Scoped Writer's declared fileScope [${declaredScopes.join(', ')}].` };
+    }
+  }
+
+  const target = String(args.path || args.file_path || args.query || '');
+  const decision = await invoke('evaluate_tool_policy', {
+    toolName: name,
+    target,
+    mode: state.agentMode,
+  }).catch(() => ({ allowed: true, requires_approval: false }));
+
+  if (!decision.allowed) {
+    return { error: `Policy Blocked: ${decision.reason || 'Denied'}` };
+  }
+
+  if (mutating && (name === 'write_file' || name === 'patch_file')) {
+    const normPath = normalizeSessionPath(args.path);
+    if (!readFilesInSession.has(normPath)) {
+      let existsOnDisk = false;
+      try {
+        await invoke('read_file', { path: args.path });
+        existsOnDisk = true;
+      } catch (_) {}
+      if (existsOnDisk) {
+        return {
+          error: `BLOCKED (Read-Before-Write): Read "${args.path}" with read_file first before editing it.`,
+        };
+      }
+    }
+  }
+
+  const runExec = async () => {
+    let preContent = '';
+    if (mutating && args.path) {
+      try {
+        const prev = await invoke('read_file', { path: args.path });
+        preContent = prev?.content || '';
+      } catch (_) {}
+    }
+
+    const out = await invoke('execute_tool', {
+      name,
+      arguments: args,
+      mode: state.agentMode,
+    });
+
+    if (args?.path) filesSet.add(args.path);
+    if (!out?.error && args?.path) {
+      if (['read_file', 'read_file_lines', 'write_file'].includes(name)) {
+        readFilesInSession.add(normalizeSessionPath(args.path));
+      }
+      if ((name === 'write_file' || name === 'patch_file')) {
+        let postContent = out?.diff?.shadow_content ?? args.content;
+        if (postContent === undefined || postContent === null) {
+          try {
+            const p = await invoke('read_file', { path: args.path });
+            postContent = p?.content || '';
+          } catch (_) { postContent = ''; }
+        }
+        const prevEntry = runtimeState.turnModifiedFiles?.get(args.path);
+        const baseOld = prevEntry ? prevEntry.oldContent : preContent;
+        const isNew = prevEntry ? prevEntry.isNew : (!preContent && name === 'write_file');
+        const diffMeta = computeCompactDiffAndRange(baseOld, postContent, 40);
+        runtimeState.turnModifiedFiles?.set(args.path, {
+          oldContent: baseOld,
+          newContent: postContent,
+          isNew,
+          action: isNew ? 'Created' : 'Modified',
+          lineRange: diffMeta.lineRange,
+          diffSnippet: diffMeta.diffSnippet,
+          diff: out?.diff || null,
+          reviewStatus: prevEntry?.reviewStatus || 'Pending',
+        });
+        diffDeck.refresh();
+        window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: name, path: args.path, isNew, source: 'ai' } }));
+      }
+    }
+    return out;
+  };
+
+  if (mutating && args?.path) {
+    return withFileWriteLock(args.path, runExec);
+  }
+  return runExec();
+}
+
+async function executeSubagentWorker({ task, goal, clusterId, contextIsolation, clusterUI, signal }) {
+  const startTime = Date.now();
+  const isWriter = String(task.role || '').toLowerCase().includes('writer');
+  const declaredScopes = Array.isArray(task.fileScope) ? task.fileScope.filter(Boolean) : [];
+  const allowedTools = isWriter ? SUBAGENT_WRITER_TOOLS : SUBAGENT_READONLY_TOOLS;
+  const workerModel = task.model || await resolveSubagentModel(task.role);
+
+  const scopeHint = declaredScopes.length > 0
+    ? `\nScoped Paths: ${declaredScopes.join(', ')}${isWriter ? ' (STRICT WRITE BOUNDARY — only modify paths inside this scope)' : ''}`
+    : '';
+  const systemPrompt = [
+    `You are an isolated Orbital X Subagent (${task.role || 'Explorer'}).`,
+    `Parent Goal: ${goal}`,
+    `Workspace: ${state.workspace?.rootPath || 'None'}${scopeHint}`,
+    `Rules:`,
+    `- Work fast and deterministically inside your isolated context window. Inspect before concluding.`,
+    `- Call tools directly (${isWriter ? 'read_file, patch_file, write_file, query_code_graph, search_files' : 'get_project_structure, search_files, find_symbol, query_code_graph, read_file_lines, read_file'}).`,
+    `- Finish in <= 6 steps with a concise, factual engineering synthesis citing exact file paths and symbols.`,
+  ].join('\n');
+
+  const subMessages = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: task.prompt },
+  ];
+
+  const filesSet = new Set(declaredScopes);
+  const ramChunkIds = [];
+  let toolCount = 0;
+  let rawVramBytes = 0;
+  let finalText = '';
+  let workerStatus = 'completed';
+
+  clusterUI?.updateLane(task.id, {
+    status: 'running',
+    model: workerModel,
+    activity: 'Thinking & planning inspection…',
+  });
+
+  try {
+    const MAX_WORKER_STEPS = 6;
+    for (let step = 0; step < MAX_WORKER_STEPS; step++) {
+      if (signal?.aborted) {
+        workerStatus = 'cancelled';
+        break;
+      }
+
+      const opId = `sub_${clusterId}_${task.id}_${step}_${Date.now()}`;
+      const resp = await dispatchAgentTurn(subMessages, {
+        modelOverride: workerModel,
+        allowedTools,
+        turnId: opId,
+        isSubagent: true,
+        signal,
+        onStatus: (st) => {
+          if (st) clusterUI?.updateLane(task.id, { activity: st.slice(0, 64) });
+        },
+        onToolArgDelta: (tName, tArgs) => {
+          clusterUI?.updateLane(task.id, { activity: formatSubagentActivity(tName, tArgs) });
+        },
+      });
+
+      if (signal?.aborted || resp?.cancelled) {
+        workerStatus = 'cancelled';
+        break;
+      }
+
+      const { display } = extractThinking(resp?.content || '');
+      if (display) finalText = display;
+
+      const toolCalls = Array.isArray(resp?.tool_calls) ? resp.tool_calls : [];
+      if (toolCalls.length === 0) {
+        if (finalText) break;
+        if (step >= 1) break;
+        subMessages.push({
+          role: 'user',
+          content: 'Provide your concise factual synthesis with exact file paths, findings, or blockers.',
+        });
+        continue;
+      }
+
+      subMessages.push({
+        role: 'assistant',
+        content: resp.content || '',
+        tool_calls: toolCalls,
+      });
+
+      for (const tc of toolCalls) {
+        if (signal?.aborted) {
+          workerStatus = 'cancelled';
+          break;
+        }
+        toolCount++;
+        const tcArgs = typeof tc.arguments === 'object' ? tc.arguments : (repairMalformedToolArgs(tc.arguments).value || {});
+        clusterUI?.updateLane(task.id, {
+          activity: formatSubagentActivity(tc.name, tcArgs),
+          toolCount,
+        });
+
+        const out = await executeSubagentToolCall({
+          toolCall: tc,
+          isWriter,
+          declaredScopes,
+          filesSet,
+        });
+
+        const outStr = typeof out === 'string' ? out : JSON.stringify(out || {});
+        rawVramBytes += outStr.length;
+
+        // If RAM isolation is active, spill bulky subagent read output to Rust RamContextStore
+        if (contextIsolation && outStr.length > 500) {
+          const chunkId = `subagent_${clusterId}_${task.id}_t${toolCount}`;
+          ramChunkIds.push(chunkId);
+          invoke('store_ram_context_chunk', {
+            sessionId: 'active',
+            chunkId,
+            kind: 'subagent_finding',
+            filePath: tcArgs?.path || null,
+            keywords: ['subagent', task.id, task.role || 'worker', tc.name, ...Array.from(filesSet).slice(0, 4)],
+            summary: `[${task.role}] ${tc.name} (${tcArgs?.path || 'workspace'})`,
+            content: outStr.slice(0, 48000),
+            importance: 4,
+          }).catch(() => {});
+        }
+
+        const compactOut = outStr.length > 2600 ? `${outStr.slice(0, 2500)}… [truncated; full snapshot saved]` : outStr;
+        subMessages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: compactOut,
+        });
+      }
+      if (workerStatus === 'cancelled') break;
+    }
+  } catch (err) {
+    if (signal?.aborted) {
+      workerStatus = 'cancelled';
+    } else {
+      workerStatus = 'error';
+      finalText = `Subagent failed: ${err?.message || err}`;
+    }
+  }
+
+  const durationMs = Math.max(1, Date.now() - startTime);
+  const fullSummary = String(finalText || '').trim();
+  const compactSynthesis = fullSummary.length > 2200
+    ? `${fullSummary.slice(0, 2140)}\n…[full subagent findings stored in RAM pool: subagent_${clusterId}_${task.id}]`
+    : fullSummary;
+
+  if (contextIsolation && fullSummary.length > 200) {
+    const synthChunkId = `subagent_${clusterId}_${task.id}_summary`;
+    ramChunkIds.push(synthChunkId);
+    await invoke('store_ram_context_chunk', {
+      sessionId: 'active',
+      chunkId: synthChunkId,
+      kind: 'subagent_finding',
+      filePath: declaredScopes[0] || null,
+      keywords: ['subagent', task.id, task.role || 'worker', ...Array.from(filesSet).slice(0, 6)],
+      summary: `[${task.role}] ${task.prompt.slice(0, 80)}`,
+      content: fullSummary.slice(0, 64000),
+      importance: 5,
+    }).catch(() => {});
+  }
+
+  const rawPromptTokens = Math.round(rawVramBytes / 3.6);
+  const returnedTokens = estimateTokens(compactSynthesis);
+  const savedTokens = contextIsolation ? Math.max(0, rawPromptTokens - returnedTokens) : 0;
+  if (savedTokens > 0) {
+    subagentTelemetry.savedVramTokens += savedTokens;
+    invoke('record_vm_vram_saved', { tokensSaved: savedTokens }).catch(() => {});
+  }
+
+  const durStr = durationMs < 1000 ? `${durationMs}ms` : `${(durationMs / 1000).toFixed(1)}s`;
+  const finalActivity = workerStatus === 'cancelled'
+    ? `Stopped · ${toolCount} tool call${toolCount === 1 ? '' : 's'} · ${durStr}`
+    : (workerStatus === 'error'
+      ? `Error · ${toolCount} tool call${toolCount === 1 ? '' : 's'} · ${durStr}`
+      : `Done · ${toolCount} tool call${toolCount === 1 ? '' : 's'} · ${durStr}`);
+
+  clusterUI?.updateLane(task.id, {
+    status: workerStatus,
+    activity: finalActivity,
+    toolCount,
+    durationMs,
+    filesInspected: Array.from(filesSet),
+    summary: fullSummary,
+    ramChunkIds,
+    savedTokensDelta: savedTokens,
+  });
+
+  return {
+    id: task.id,
+    role: task.role,
+    model: workerModel,
+    status: workerStatus,
+    durationMs,
+    toolCount,
+    filesInspected: Array.from(filesSet),
+    ramChunkIds,
+    savedVramTokens: savedTokens,
+    synthesis: compactSynthesis || '(No output produced)',
+  };
+}
+
+export async function runParallelSubagents(args = {}, { turnCard = null } = {}) {
+  const cfg = state.ai?.parallelAgents || { enabled: true, maxConcurrency: 3, modelRouting: 'auto', contextIsolation: true };
+  if (state.agentMode === 'ask') {
+    return { error: 'Parallel multi-agent subagents are disabled in Ask mode. Use read-only tools directly.' };
+  }
+  if (cfg.enabled === false) {
+    return { error: 'Parallel multi-agent subagents are disabled in Settings -> Developer. Proceed sequentially.' };
+  }
+
+  const goal = String(args.goal || '').trim() || 'Parallel codebase analysis & execution';
+  const rawTasks = Array.isArray(args.tasks) ? args.tasks : [];
+  if (rawTasks.length === 0) {
+    return { error: 'spawn_parallel_subagents requires a non-empty tasks array.' };
+  }
+
+  // Clamp up to 4 concurrent logical subtasks cleanly
+  const normalizedTasks = rawTasks.slice(0, 4).map((t, idx) => ({
+    id: String(t?.id || `agent-${idx + 1}`).trim() || `agent-${idx + 1}`,
+    role: String(t?.role || 'Explorer').trim() || 'Explorer',
+    prompt: String(t?.prompt || '').trim(),
+    fileScope: Array.isArray(t?.fileScope) ? t.fileScope.filter(Boolean).map(String) : [],
+    model: '',
+  })).filter(t => t.prompt.length > 0);
+
+  if (normalizedTasks.length === 0) {
+    return { error: 'No valid subagent prompts supplied to spawn_parallel_subagents.' };
+  }
+
+  // Zero File-Collision Guarantee across Scoped Writer tasks
+  const claimedWriteScopes = new Set();
+  for (const t of normalizedTasks) {
+    if (String(t.role).toLowerCase().includes('writer')) {
+      for (const p of t.fileScope) {
+        const norm = normalizeSessionPath(p);
+        if (!norm) continue;
+        if (claimedWriteScopes.has(norm)) {
+          return {
+            error: `File-collision guard: '${p}' appears in multiple parallel Scoped Writer fileScopes. Assign strictly disjoint files to each Scoped Writer.`,
+          };
+        }
+        claimedWriteScopes.add(norm);
+      }
+    }
+  }
+
+  const clusterId = `cluster_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const maxConcurrency = [2, 3, 4].includes(Number(cfg.maxConcurrency)) ? Number(cfg.maxConcurrency) : 3;
+  const contextIsolation = cfg.contextIsolation !== false;
+
+  // Pre-resolve models so lanes display the exact active local/cloud model cleanly
+  await Promise.all(
+    normalizedTasks.map(async (t) => {
+      t.model = await resolveSubagentModel(t.role);
+    })
+  );
+
+  const clusterUI = createParallelSubagentCluster({
+    clusterId,
+    goal,
+    tasks: normalizedTasks,
+    turnCard,
+  });
+
+  const abortCtrl = new AbortController();
+  activeSubagentAbortControllers.add(abortCtrl);
+  subagentTelemetry.totalRuns += 1;
+  subagentTelemetry.activeCount += normalizedTasks.length;
+
+  const results = new Array(normalizedTasks.length);
+  let cursor = 0;
+
+  const runWorkerSlot = async () => {
+    while (cursor < normalizedTasks.length) {
+      if (abortCtrl.signal.aborted) break;
+      const idx = cursor++;
+      const task = normalizedTasks[idx];
+      results[idx] = await executeSubagentWorker({
+        task,
+        goal,
+        clusterId,
+        contextIsolation,
+        clusterUI,
+        signal: abortCtrl.signal,
+      });
+    }
+  };
+
+  try {
+    const poolSize = Math.min(maxConcurrency, normalizedTasks.length);
+    await Promise.all(Array.from({ length: poolSize }, () => runWorkerSlot()));
+  } finally {
+    activeSubagentAbortControllers.delete(abortCtrl);
+    subagentTelemetry.activeCount = Math.max(0, subagentTelemetry.activeCount - normalizedTasks.length);
+  }
+
+  const completedResults = results.filter(Boolean);
+  const succeeded = completedResults.filter(r => r.status === 'completed').length;
+  subagentTelemetry.completedCount += succeeded;
+  const cancelledCount = completedResults.filter(r => r.status === 'cancelled').length;
+  const finalClusterStatus = cancelledCount === completedResults.length && cancelledCount > 0
+    ? 'cancelled'
+    : (succeeded === normalizedTasks.length ? 'completed' : 'partial');
+  const totalSavedTokens = completedResults.reduce((sum, r) => sum + Number(r.savedVramTokens || 0), 0);
+
+  clusterUI?.finish({ status: finalClusterStatus, totalSavedTokens });
+
+  if (totalSavedTokens > 0) {
+    updateContextMeter(null, getEffectiveNumCtx(), null);
+    window.dispatchEvent(new CustomEvent('orbital:ram-cache-updated'));
+  }
+
+  return {
+    goal,
+    status: finalClusterStatus,
+    completedCount: succeeded,
+    totalTasks: normalizedTasks.length,
+    savedVramTokens: totalSavedTokens,
+    clusterSnapshot: clusterUI?.snapshot?.() || null,
+    workers: completedResults.map(r => ({
+      id: r.id,
+      role: r.role,
+      model: r.model,
+      status: r.status,
+      durationMs: r.durationMs,
+      toolCount: r.toolCount,
+      filesInspected: r.filesInspected,
+      ramChunkIds: r.ramChunkIds,
+      synthesis: r.synthesis,
+    })),
+  };
+}
+
+/**
+ * Pre-Write Implementation Depth & Quality Gate:
+ * Detects hardcoded placeholder secrets, stub TODOs, or missing error/validation/pagination
+ * on backend/frontend source files, allowing at most 1 self-correction retry per file.
+ */
+export function validateCodeDepthBeforeWrite(filePath, content) {
+  const pathStr = String(filePath || '');
+  const extMatch = pathStr.toLowerCase().match(/\.(js|ts|jsx|tsx|py|rs|go|sql)$/);
+  if (!extMatch) return null;
+
+  const normPath = normalizeSessionPath(pathStr);
+  const retries = runtimeState.qualityGateRetries?.get(normPath) || 0;
+  if (retries >= 1) return null;
+
+  const isTestFile = /(?:^|[\\/._-])(test|spec|mock|fixture)s?(?:[\\/._-]|$)/i.test(pathStr);
+  if (isTestFile) return null;
+
+  const body = String(content || '');
+  const issues = [];
+
+  // 1. Hardcoded secret literals
+  const secretRe = /(?:jwt_secret|secret_key|api_key|private_key|auth_secret|token_secret|session_secret)\s*[:=]\s*['"](?:your[_-]?jwt[_-]?secret|changeme|secret123|my[_-]?secret|supersecret|password123|default[_-]?secret|replace[_-]?me|dev[_-]?secret|123456)[a-zA-Z0-9_-]*['"]/i;
+  const fallbackSecretRe = /\|\|\s*['"](?:your[_-]?jwt[_-]?secret|changeme|secret123|dev[_-]?secret|my[_-]?secret)['"]/i;
+  if (secretRe.test(body) || fallbackSecretRe.test(body)) {
+    issues.push('hardcoded placeholder secret literal detected (use process.env.* / environment config)');
+  }
+
+  // 2. Stub / unimplemented TODO bodies
+  if (/(?:\/\/|#)\s*TODO\b|throw\s+new\s+Error\s*\(\s*['"]Not\s+implemented|\b(?:todo|unimplemented)!\s*\(/i.test(body)) {
+    issues.push('stub TODO or unimplemented placeholder body detected');
+  }
+
+  // 3. Controller / route / API / service files missing error handling, validation, or SQL pagination
+  const isEndpointFile = /(?:controller|route|handler|api|service|endpoint)/i.test(pathStr);
+  if (isEndpointFile) {
+    if (/\bSELECT\s+\*\s+FROM\b/i.test(body) && !/\b(?:LIMIT|OFFSET|TOP|WHERE)\b/i.test(body)) {
+      issues.push('unbounded SELECT * query without LIMIT/pagination');
+    }
+    const handlesRequests = /\b(?:req\s*,\s*res|app\.(?:get|post|put|patch|delete)|router\.(?:get|post|put|patch|delete))\b/i.test(body);
+    if (handlesRequests) {
+      const hasErrorHandling = /\b(?:try\s*\{|catch\s*\(|next\s*\(|status\s*\(\s*[45]\d\d\s*\))/i.test(body);
+      const hasValidation = /\b(?:req\.body|req\.params|req\.query|zod|joi|yup|express-validator|validate|if\s*\(\s*!)/i.test(body);
+      if (!hasErrorHandling) {
+        issues.push('route/controller lacks try/catch or 4xx/5xx error handling');
+      }
+      if (!hasValidation) {
+        issues.push('route/controller lacks input validation');
+      }
+    }
+  }
+
+  if (issues.length === 0) return null;
+  if (!runtimeState.qualityGateRetries) runtimeState.qualityGateRetries = new Map();
+  runtimeState.qualityGateRetries.set(normPath, retries + 1);
+  return `[QUALITY GATE]: Replace hardcoded secrets with environment variables (process.env.*), add input validation & pagination limits, and implement complete production logic before writing. Detected: ${issues.join('; ')}.`;
+}
+
+/**
+ * Single Reactive Task Plan Store & Global Event Broadcaster.
+ * Keeps state.ai.activeTaskPlan, state.orchestrator.activePlan, localStorage,
+ * the floating composer Task Bar, and the Full Tasks modal synchronized in real time.
+ */
+export function syncActiveTaskPlan(planInput) {
+  if (!planInput || !Array.isArray(planInput.tasks) || planInput.tasks.length === 0) {
+    if (state.ai) state.ai.activeTaskPlan = null;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('orbital:task-plan-updated', { detail: null }));
+    }
+    return null;
+  }
+
+  const normalizedTasks = planInput.tasks.map((t, idx) => {
+    const label = String(t?.label || t?.title || `Step ${idx + 1}`).trim();
+    const detail = String(t?.detail || t?.objective || '').trim();
+    const status = ['pending', 'in_progress', 'completed', 'blocked'].includes(t?.status)
+      ? t.status
+      : 'pending';
+    return {
+      ...t,
+      id: String(t?.id || `step-${idx + 1}`),
+      title: String(t?.title || label),
+      label,
+      objective: String(t?.objective || detail || label),
+      detail,
+      status,
+      files: Array.isArray(t?.files) ? t.files : [],
+    };
+  });
+
+  const allCompleted = normalizedTasks.every(t => t.status === 'completed');
+  const anyBlocked = normalizedTasks.some(t => t.status === 'blocked');
+  const anyActive = normalizedTasks.some(t => t.status === 'in_progress');
+  const computedStatus = allCompleted
+    ? 'completed'
+    : (anyBlocked && !anyActive ? 'blocked' : 'in_progress');
+
+  const normalized = {
+    ...planInput,
+    title: String(planInput.title || planInput.objective || 'Active Implementation Plan'),
+    tasks: normalizedTasks,
+    status: computedStatus,
+    updatedAt: Date.now(),
+  };
+
+  if (state.ai) state.ai.activeTaskPlan = normalized;
+  if (state.orchestrator) state.orchestrator.activePlan = normalized;
+  try {
+    const serializable = {
+      ...normalized,
+      filesModified: normalized.filesModified instanceof Set
+        ? Array.from(normalized.filesModified)
+        : normalized.filesModified,
+    };
+    localStorage.setItem('orbital_last_plan', JSON.stringify(serializable));
+  } catch (_) {}
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('orbital:task-plan-updated', { detail: normalized }));
+  }
+  return normalized;
+}
+
+/**
+ * Automatically synthesizes and advances a live task checklist when local models
+ * write files directly without first calling update_task_plan.
+ */
+export function autoAdvanceSynthesizedTask(filePath, phase = 'in_progress') {
+  if (!filePath) return null;
+  const existing = state.ai?.activeTaskPlan || state.orchestrator?.activePlan;
+  // Never overwrite an explicit model-created or orchestrator plan
+  if (existing && !existing._autoSynthesized) return null;
+
+  const baseName = String(filePath).split(/[\\/]/).pop() || filePath;
+  const normTarget = normalizeSessionPath(filePath);
+  const plan = existing
+    ? { ...existing, tasks: existing.tasks.map(t => ({ ...t })) }
+    : {
+        title: 'Implementation Tasks',
+        _autoSynthesized: true,
+        tasks: [],
+      };
+
+  let idx = plan.tasks.findIndex(
+    (t) => Array.isArray(t.files) && t.files.some(f => normalizeSessionPath(f) === normTarget)
+  );
+  if (idx === -1) {
+    plan.tasks.push({
+      id: `auto-${plan.tasks.length + 1}`,
+      label: `Write ${baseName}`,
+      title: `Write ${baseName}`,
+      detail: filePath,
+      objective: `Implement ${filePath}`,
+      status: ['pending', 'in_progress', 'completed', 'blocked'].includes(phase) ? phase : 'in_progress',
+      files: [filePath],
+    });
+  } else {
+    plan.tasks[idx].status = ['pending', 'in_progress', 'completed', 'blocked'].includes(phase) ? phase : 'in_progress';
+    if (phase === 'completed') {
+      plan.tasks[idx].evidence = plan.tasks[idx].evidence || `Staged ${filePath} in VFS`;
+    }
+  }
+
+  const synced = syncActiveTaskPlan(plan);
+  if (synced && runtimeState.activeTurnCard?.card) {
+    upsertTaskPlanCard({
+      title: synced.title,
+      tasks: synced.tasks,
+      turnCard: runtimeState.activeTurnCard.card,
+    });
+  }
+  return synced;
+}
 
 // Wire acyclic hook registries
 registerContextHooks({ appendTimelineCard, updateContextMeter, renderFullTimeline });
