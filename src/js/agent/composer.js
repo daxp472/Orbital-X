@@ -6,7 +6,7 @@ import { getDragSession } from '../components/file-tree.js';
 import { getInstalledSkills } from '../components/skills.js';
 import { runtimeState, estimateTokens, getEffectiveNumCtx, clearAgentContext, compactAgentContext, buildContextWindow, getCompressionStats, getLastPromptBreakdown, estimateCostCents, refreshCheckpointsView, exportChatToMarkdown } from './context-engine.js';
 import { escapeHtml, getModeDisplayName, MODE_DESCRIPTIONS, updateStatusBarAgentStatus, updateTokenEstimate, formatRamUsageHuman, appendTimelineCard, appendSessionSummaryCard } from './stream-renderer.js';
-import { setAgentFlags, getAgentFlags } from './state-machine.js';
+import { setAgentFlags, getAgentFlags, getSubagentTelemetry, saveGlobalAgentConfig } from './state-machine.js';
 
 const agentMessageQueue = runtimeState.queuedMessages;
 const promptHistory = runtimeState.promptHistory;
@@ -698,6 +698,7 @@ export const SLASH_COMMANDS = [
   // DEVELOPER (Tier 2 — gated by Settings toggle)
   { cmd: '/doctor', desc: 'Run Orbital Doctor health & diagnostics check', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
   { cmd: '/ultracode', desc: 'Toggle ultracode deep multi-file execution (150 steps)', tier: 2, devOnly: true, section: 'DEVELOPER' },
+  { cmd: '/agents', desc: 'Inspect parallel subagent pool telemetry & toggle subagents', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
   { cmd: '/status', desc: 'Inspect active model, flags, context limit & queue', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
   { cmd: '/context', desc: 'Inspect active workspace, turns & attachment sizes', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
   { cmd: '/permissions', desc: 'Switch agent operating mode (Pro / Dev / User / Ask)', tier: 2, devOnly: true, section: 'DEVELOPER', instant: true },
@@ -757,6 +758,7 @@ export function expandSlashCommand(raw) {
     // ---- Tier 2 commands (always executable when typed) ----
     case '/doctor': return { text: '', handler: 'doctor' };
     case '/ultracode': return { text: '', handler: 'ultracode' };
+    case '/agents': return { text: '', handler: 'agents', arg };
     case '/status': return { text: '', handler: 'status' };
     case '/context': return { text: '', handler: 'context' };
     case '/permissions': return { text: '', handler: 'permissions', arg };
@@ -810,6 +812,7 @@ function getSlashCommandSvg(cmd, item) {
     case '/brainstorm': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.7.6 1 1.3 1 2.3h6c0-1 .3-1.7 1-2.3A7 7 0 0 0 12 2z"></path></svg>';
     case '/doctor': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>';
     case '/ultracode': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>';
+    case '/agents': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="2.5"></circle><circle cx="5" cy="19" r="2.5"></circle><circle cx="19" cy="19" r="2.5"></circle><path d="M12 7.5v4.5M12 12l-5.5 5M12 12l5.5 5"></path></svg>';
     case '/permissions': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>';
     case '/lsp': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>';
     default: return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
@@ -887,6 +890,61 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
       const next = !(flags.ultracode ?? false);
       setAgentFlags({ ultracode: next });
       showToast(`Ultracode mode: ${next ? 'ON (150 steps)' : 'OFF'}`, 'info', 2200);
+      return;
+    }
+    case 'agents': {
+      const subArg = arg.trim().toLowerCase();
+      state.ai.parallelAgents = state.ai.parallelAgents || { enabled: true, maxConcurrency: 3, modelRouting: 'auto', contextIsolation: true };
+      if (subArg === 'on' || subArg === 'off' || subArg === 'toggle') {
+        const nextVal = subArg === 'toggle' ? !state.ai.parallelAgents.enabled : subArg === 'on';
+        state.ai.parallelAgents.enabled = nextVal;
+        persistState();
+        await saveGlobalAgentConfig({ parallel_agents_enabled: nextVal });
+        showToast(`Parallel subagents: ${nextVal ? 'Enabled' : 'Disabled'}`, 'info', 2200);
+      }
+      const cfg = state.ai.parallelAgents;
+      const stats = getSubagentTelemetry();
+      const modeBlocked = state.agentMode === 'ask';
+      const statusLabel = modeBlocked ? 'PAUSED (ASK MODE)' : (cfg.enabled !== false ? 'ENABLED' : 'DISABLED');
+      const statusCls = modeBlocked ? 'warn' : (cfg.enabled !== false ? 'ok' : 'err');
+      const html = `
+        <div class="ox-tokens-card ox-agents-status-card">
+          <div class="ox-card-hdr">
+            <span>Parallel Multi-Agent Subagents</span>
+            <span class="ox-doc-badge ${statusCls}">${escapeHtml(statusLabel)}</span>
+          </div>
+          <div class="ox-kv-grid">
+            <div><span>Concurrency Cap</span><strong>${Number(cfg.maxConcurrency || 3)} workers</strong></div>
+            <div><span>Model Routing</span><strong>${escapeHtml(cfg.modelRouting === 'primary' ? `Primary (${state.ai?.model || 'default'})` : 'Auto (Fastest Installed)')}</strong></div>
+            <div><span>VRAM Isolation</span><strong>${cfg.contextIsolation !== false ? 'Isolated -> Rust RAM' : 'Shared Window'}</strong></div>
+            <div><span>Active Workers</span><strong>${stats.activeCount} running</strong></div>
+            <div><span>Completed Subagents</span><strong>${stats.completedCount} (${stats.totalRuns} clusters)</strong></div>
+            <div><span>VRAM Saved (RAM Pool)</span><strong>~${Number(stats.savedVramTokens || 0).toLocaleString()} tok</strong></div>
+          </div>
+          <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06);">
+            <span style="font-size:11px;color:var(--text-muted);">${modeBlocked ? 'Disabled in Ask mode. Switch to Agent Pro or Dev to fan out workers.' : 'Toggle multi-agent fan-out without leaving chat.'}</span>
+            <button type="button" class="btn btn-secondary btn-sm ox-agents-quick-toggle" style="font-size:11px;">${cfg.enabled !== false ? 'Disable Subagents' : 'Enable Subagents'}</button>
+          </div>
+        </div>`;
+      appendTimelineCard('assistant', html, Date.now(), { rawHtml: true });
+      const tl = document.getElementById('agent-timeline');
+      const card = tl?.lastElementChild;
+      const toggleBtn = card?.querySelector('.ox-agents-quick-toggle');
+      const badgeEl = card?.querySelector('.ox-doc-badge');
+      toggleBtn?.addEventListener('click', async () => {
+        const nextVal = !(state.ai.parallelAgents?.enabled !== false);
+        state.ai.parallelAgents.enabled = nextVal;
+        persistState();
+        await saveGlobalAgentConfig({ parallel_agents_enabled: nextVal });
+        toggleBtn.textContent = nextVal ? 'Disable Subagents' : 'Enable Subagents';
+        if (badgeEl && state.agentMode !== 'ask') {
+          badgeEl.textContent = nextVal ? 'ENABLED' : 'DISABLED';
+          badgeEl.className = `ox-doc-badge ${nextVal ? 'ok' : 'err'}`;
+        }
+        const settingsToggle = document.getElementById('cfg-dev-parallel-agents-enabled');
+        if (settingsToggle) settingsToggle.checked = nextVal;
+        showToast(nextVal ? '✓ Parallel subagents enabled' : 'Parallel subagents disabled', 'info', 2200);
+      });
       return;
     }
     case 'mcp': {
