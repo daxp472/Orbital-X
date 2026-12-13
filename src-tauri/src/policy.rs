@@ -486,7 +486,8 @@ impl PolicyEngine {
                     | "get_project_structure" | "get_project_map" | "search_context"
                     | "search_project_memory" | "list_memories" | "git_status" | "git_diff"
                     | "query_information_directory" | "set_working_directory" | "get_working_directory"
-                    | "update_task_status"
+                    | "update_task_status" | "update_task_plan" | "recall_ram_context"
+                    | "list_enabled_mcps" | "inspect_mcp_server" | "spawn_parallel_subagents"
                     // External research — read-only, returns clearly-labelled
                     // untrusted reference data
                     | "web_search" | "fetch_page"
@@ -574,6 +575,7 @@ impl PolicyEngine {
                     | "search_project_memory" | "list_memories" | "git_status" | "git_diff" | "git_log"
                     | "query_information_directory" | "set_working_directory" | "get_working_directory"
                     | "get_diagnostics" | "validate_changes" | "update_task_status"
+                    | "update_task_plan" | "recall_ram_context" | "list_enabled_mcps" | "inspect_mcp_server"
                     | "web_search" | "fetch_page"
                     | "list_skills" | "read_skill" => {
                         PolicyDecision {
@@ -581,6 +583,19 @@ impl PolicyEngine {
                             requires_approval: false,
                             risk: ToolRisk::Low,
                             reason: "Read-only inspection permitted in Dev Mode".into(),
+                        }
+                    }
+                    "spawn_parallel_subagents" => {
+                        let has_write_scope = target.contains("[WRITE_SCOPE]");
+                        PolicyDecision {
+                            allowed: true,
+                            requires_approval: has_write_scope,
+                            risk: if has_write_scope { ToolRisk::Medium } else { ToolRisk::Low },
+                            reason: if has_write_scope {
+                                "Parallel scoped writer subagents require approval in Dev Mode".into()
+                            } else {
+                                "Parallel read-only exploration subagents permitted in Dev Mode".into()
+                            },
                         }
                     }
                     // File edits require approval card in Dev Mode
@@ -699,6 +714,7 @@ impl PolicyEngine {
                     | "get_project_structure" | "get_project_map" | "search_context"
                     | "search_project_memory" | "list_memories" | "git_status" | "git_diff"
                     | "query_information_directory" | "set_working_directory" | "get_working_directory"
+                    | "recall_ram_context"
                     | "web_search" | "fetch_page" | "list_skills" | "read_skill" => {
                         PolicyDecision {
                             allowed: true,

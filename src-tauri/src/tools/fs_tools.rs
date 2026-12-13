@@ -21,6 +21,7 @@ pub fn register(reg: &ToolRegistry) {
     reg.register(Arc::new(ReadSkillTool));
     reg.register(Arc::new(ListEnabledMcpsTool));
     reg.register(Arc::new(InspectMcpServerTool));
+    reg.register(Arc::new(SpawnParallelSubagentsTool));
 }
 
 struct WorkspaceInfoTool;
@@ -359,6 +360,33 @@ impl ToolHandler for InspectMcpServerTool {
                 "tools": tools,
                 "resources": found.resources,
                 "prompts": found.prompts,
+            })))
+        })
+    }
+}
+
+struct SpawnParallelSubagentsTool;
+impl ToolHandler for SpawnParallelSubagentsTool {
+    fn name(&self) -> &'static str { "spawn_parallel_subagents" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::ReadOnly }
+    fn execute<'a>(&'a self, _ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let goal = args
+                .get("goal")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| ToolError::InvalidArgs("spawn_parallel_subagents requires a non-empty 'goal' string.".into()))?;
+            let tasks = args
+                .get("tasks")
+                .and_then(|v| v.as_array())
+                .filter(|arr| !arr.is_empty())
+                .ok_or_else(|| ToolError::InvalidArgs("spawn_parallel_subagents requires a non-empty 'tasks' array.".into()))?;
+
+            Ok(ToolOutput::new(serde_json::json!({
+                "validated": true,
+                "goal": goal,
+                "task_count": tasks.len(),
             })))
         })
     }

@@ -969,6 +969,51 @@ pub fn get_available_tool_schemas() -> serde_json::Value {
                     "required": ["server_name"]
                 }
             }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "spawn_parallel_subagents",
+                "description": "Spawn 2 to 4 isolated parallel subagents to explore subsystems, audit frontend/backend/security layers, plan tests, or write strictly partitioned file scopes simultaneously without bloating main context VRAM.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "goal": {
+                            "type": "string",
+                            "description": "High-level reason for spawning parallel workers"
+                        },
+                        "tasks": {
+                            "type": "array",
+                            "description": "2 to 4 focused parallel subagent assignments",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {
+                                        "type": "string",
+                                        "description": "Unique worker id (e.g. 'agent-1')"
+                                    },
+                                    "role": {
+                                        "type": "string",
+                                        "description": "Worker specialization",
+                                        "enum": ["Explorer", "Architect", "Security Auditor", "Test Planner", "Scoped Writer"]
+                                    },
+                                    "prompt": {
+                                        "type": "string",
+                                        "description": "Exact focused subtask instruction for this subagent"
+                                    },
+                                    "fileScope": {
+                                        "type": "array",
+                                        "items": { "type": "string" },
+                                        "description": "Optional isolated workspace-relative file paths owned by this worker"
+                                    }
+                                },
+                                "required": ["id", "role", "prompt"]
+                            }
+                        }
+                    },
+                    "required": ["goal", "tasks"]
+                }
+            }
         }
     ])
 }
