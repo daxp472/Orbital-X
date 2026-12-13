@@ -291,6 +291,16 @@ export function renderRichToolResult(toolCall, result) {
   const esc10 = (txt) => escapeHtml(String(txt || '').split('\n').slice(0, 10).join('\n'));
 
   try {
+    if (name === 'spawn_parallel_subagents') {
+      const done = Number(result.completedCount || 0);
+      const total = Number(result.totalTasks || (result.workers || []).length || 0);
+      const saved = Number(result.savedVramTokens || 0);
+      body.innerHTML = `<div style="font-size:11px;color:var(--text-secondary);display:flex;justify-content:space-between;gap:8px;padding:3px 0;">
+        <span>Parallel Subagents: <strong>${done} / ${total} completed</strong></span>
+        ${saved > 0 ? `<span style="color:#9bb5ff;">~${saved.toLocaleString()} VRAM tok saved</span>` : ''}
+      </div>`;
+      return;
+    }
     if (name && name.startsWith('mcp__')) {
       const textParts = Array.isArray(result.content)
         ? result.content.map((c) => c?.text || (c?.resource?.text) || JSON.stringify(c)).filter(Boolean).join('\n')
@@ -1052,8 +1062,12 @@ export function showStickyTaskProgress(taskIdx, totalTasks, taskTitle, opText = 
   const title = document.getElementById('task-sticky-title');
   const op = document.getElementById('task-sticky-op');
   const fill = document.getElementById('task-sticky-progress-fill');
+  const dot = stickyBar.querySelector('.task-sticky-dot');
 
-  if (badge) badge.textContent = `Task ${taskIdx}/${totalTasks}`;
+  const safeTotal = Math.max(1, Number(totalTasks) || 1);
+  const safeDone = Math.max(0, Math.min(safeTotal, Number(taskIdx) || 0));
+
+  if (badge) badge.textContent = `${safeDone} / ${safeTotal}`;
   if (title) {
     title.textContent = taskTitle || 'Executing task...';
     title.title = taskTitle || '';
@@ -1063,9 +1077,37 @@ export function showStickyTaskProgress(taskIdx, totalTasks, taskTitle, opText = 
     op.title = opText;
   }
   if (fill) {
-    const pct = Math.max(5, Math.min(100, Math.round((taskIdx / totalTasks) * 100)));
+    const pct = safeDone === 0 ? 5 : Math.max(5, Math.min(100, Math.round((safeDone / safeTotal) * 100)));
     fill.style.width = `${pct}%`;
   }
+  if (dot) {
+    const isDone = safeDone >= safeTotal && String(opText).toLowerCase().includes('completed');
+    dot.style.background = isDone ? '#22c55e' : (String(opText).toLowerCase().includes('blocked') ? '#f59e0b' : 'var(--accent-cyan, #4F7CFF)');
+  }
+}
+
+export function updateComposerStickyTaskBar(plan) {
+  if (!plan || !Array.isArray(plan.tasks) || plan.tasks.length === 0) {
+    hideStickyTaskProgress();
+    return;
+  }
+  const tasks = plan.tasks;
+  const completedCount = tasks.filter(t => t.status === 'completed').length;
+  const blockedCount = tasks.filter(t => t.status === 'blocked').length;
+  const activeTask = tasks.find(t => t.status === 'in_progress')
+    || tasks.find(t => t.status === 'pending')
+    || tasks[tasks.length - 1];
+  const label = activeTask?.title || activeTask?.label || plan.title || 'Executing tasks...';
+  const statusPill = completedCount === tasks.length
+    ? 'Completed'
+    : (blockedCount > 0 && !tasks.some(t => t.status === 'in_progress') ? 'Blocked' : 'In Progress');
+  showStickyTaskProgress(completedCount, tasks.length, label, statusPill);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('orbital:task-plan-updated', (e) => {
+    updateComposerStickyTaskBar(e?.detail || null);
+  });
 }
 
 export function hideStickyTaskProgress() {

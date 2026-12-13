@@ -18,11 +18,20 @@ import { state } from '../state/store.js';
 
 let modalEl = null;
 let escListener = null;
+let currentFilter = 'all';
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('orbital:task-plan-updated', (e) => {
+    if (modalEl) {
+      renderModalContent(e?.detail || state.ai?.activeTaskPlan || state.orchestrator?.activePlan || getLastPlanFromStorage());
+    }
+  });
+}
 
 export function openTaskListModal() {
   closeTaskListModal();
 
-  const plan = state.orchestrator?.activePlan || getLastPlanFromStorage();
+  const plan = state.ai?.activeTaskPlan || state.orchestrator?.activePlan || getLastPlanFromStorage();
 
   modalEl = document.createElement('div');
   modalEl.id = 'orbital-task-list-modal';
@@ -223,51 +232,58 @@ function renderModalContent(plan) {
   });
 
   // Filter tabs click
-  modalEl.querySelectorAll('.task-tab-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      modalEl.querySelectorAll('.task-tab-btn').forEach(b => {
-        b.style.background = 'transparent';
-        b.style.borderColor = 'transparent';
-        b.style.color = 'var(--text-muted)';
-      });
-      btn.style.background = 'rgba(255, 255, 255, 0.08)';
-      btn.style.borderColor = 'var(--border-subtle)';
-      btn.style.color = '#fff';
-
-      const filter = btn.dataset.filter;
-      modalEl.querySelectorAll('.task-item-card').forEach(card => {
-        if (filter === 'all') {
-          card.style.display = 'block';
-        } else if (filter === 'done') {
-          card.style.display = card.dataset.status === 'completed' ? 'block' : 'none';
-        } else if (filter === 'current') {
-          card.style.display = card.dataset.status === 'in_progress' ? 'block' : 'none';
-        } else if (filter === 'next') {
-          card.style.display = (card.dataset.status === 'pending' || card.dataset.status === 'blocked') ? 'block' : 'none';
-        }
-      });
+  const applyFilter = (filter) => {
+    currentFilter = filter || 'all';
+    modalEl.querySelectorAll('.task-tab-btn').forEach(b => {
+      const active = b.dataset.filter === currentFilter;
+      b.style.background = active ? 'rgba(255, 255, 255, 0.08)' : 'transparent';
+      b.style.borderColor = active ? 'var(--border-subtle)' : 'transparent';
+      b.style.color = active ? '#fff' : 'var(--text-muted)';
     });
+    modalEl.querySelectorAll('.task-item-card').forEach(card => {
+      if (currentFilter === 'all') {
+        card.style.display = 'block';
+      } else if (currentFilter === 'done') {
+        card.style.display = card.dataset.status === 'completed' ? 'block' : 'none';
+      } else if (currentFilter === 'current') {
+        card.style.display = card.dataset.status === 'in_progress' ? 'block' : 'none';
+      } else if (currentFilter === 'next') {
+        card.style.display = (card.dataset.status === 'pending' || card.dataset.status === 'blocked') ? 'block' : 'none';
+      }
+    });
+  };
+  applyFilter(currentFilter);
+
+  modalEl.querySelectorAll('.task-tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => applyFilter(btn.dataset.filter));
   });
 }
 
 function renderTaskCard(task, index) {
   const isDone = task.status === 'completed';
   const isCurrent = task.status === 'in_progress';
+  const isBlocked = task.status === 'blocked';
+  const taskTitle = task.title || task.label || `Task ${index}`;
+  const taskObjective = task.objective || task.detail || taskTitle;
 
   let statusBadge = '';
   let borderStyle = '1px solid var(--border-subtle, rgba(255, 255, 255, 0.08))';
   let bgStyle = 'rgba(255, 255, 255, 0.02)';
 
   if (isDone) {
-    statusBadge = '<span style="color: #22c55e; font-weight: 700; font-size: 11px; display: flex; align-items: center; gap: 4px;">✓ DONE</span>';
+    statusBadge = '<span style="color: #22c55e; font-weight: 700; font-size: 11px; display: flex; align-items: center; gap: 4px;">✓ Completed</span>';
     borderStyle = '1px solid rgba(34, 197, 94, 0.25)';
     bgStyle = 'rgba(34, 197, 94, 0.03)';
   } else if (isCurrent) {
-    statusBadge = '<span style="color: var(--accent-cyan, #00e5ff); font-weight: 700; font-size: 11px; display: flex; align-items: center; gap: 4px;">⚡ IN PROGRESS</span>';
-    borderStyle = '1px solid rgba(0, 229, 255, 0.45)';
-    bgStyle = 'rgba(0, 229, 255, 0.05)';
+    statusBadge = '<span style="color: var(--accent-cyan, #4F7CFF); font-weight: 700; font-size: 11px; display: flex; align-items: center; gap: 4px;">⚡ In Progress</span>';
+    borderStyle = '1px solid rgba(79, 124, 255, 0.45)';
+    bgStyle = 'rgba(79, 124, 255, 0.06)';
+  } else if (isBlocked) {
+    statusBadge = '<span style="color: #f59e0b; font-weight: 700; font-size: 11px;">⚠ Blocked</span>';
+    borderStyle = '1px solid rgba(245, 158, 11, 0.35)';
+    bgStyle = 'rgba(245, 158, 11, 0.04)';
   } else {
-    statusBadge = '<span style="color: var(--text-muted, #8b949e); font-size: 11px;">⏳ WHAT\'S NEXT</span>';
+    statusBadge = '<span style="color: var(--text-muted, #8b949e); font-size: 11px;">⏳ Pending</span>';
   }
 
   const filesHtml = (task.files && task.files.length > 0)
@@ -280,9 +296,9 @@ function renderTaskCard(task, index) {
     ? `<div style="margin-top: 8px; padding: 6px 10px; border-radius: 6px; background: rgba(34, 197, 94, 0.08); border-left: 3px solid #22c55e; font-size: 11px; color: #86efac;">
         <strong>Verification Evidence:</strong> ${escapeHtml(task.evidence)}
        </div>`
-    : (task.criteria
+    : (task.criteria || task.detail
         ? `<div style="margin-top: 6px; font-size: 11px; color: var(--text-secondary, #8b949e);">
-            <strong>Acceptance Criteria:</strong> ${escapeHtml(task.criteria)}
+            ${escapeHtml(task.criteria || task.detail)}
            </div>`
         : '');
 
@@ -297,12 +313,12 @@ function renderTaskCard(task, index) {
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
         <div style="font-size: 11px; font-weight: 700; color: var(--text-muted, #8b949e); display: flex; align-items: center; gap: 6px;">
           <span style="width: 18px; height: 18px; border-radius: 50%; background: rgba(255, 255, 255, 0.08); display: inline-flex; align-items: center; justify-content: center; font-size: 10px;">${index}</span>
-          ${escapeHtml(task.title || `Task ${index}`)}
+          ${escapeHtml(taskTitle)}
         </div>
         ${statusBadge}
       </div>
       <div style="font-size: 12px; line-height: 1.45; color: var(--text-primary, #e6edf3);">
-        ${escapeHtml(task.objective || task.title)}
+        ${escapeHtml(taskObjective)}
       </div>
       ${filesHtml}
       ${evidenceHtml}

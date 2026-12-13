@@ -323,11 +323,20 @@ export function saveActiveSession() {
     .filter(m => !m._ephemeral)
     .map(m => {
       const capItems = (arr) => Array.isArray(arr)
-        ? arr.map(ev =>
-            ev && typeof ev.outputSummary === 'string' && ev.outputSummary.length > 2560
+        ? arr.map(ev => {
+            if (!ev) return ev;
+            if (ev.type === 'subagent_cluster' && Array.isArray(ev.lanes)) {
+              return {
+                ...ev,
+                lanes: ev.lanes.map(l => (l && typeof l.summary === 'string' && l.summary.length > 2560
+                  ? { ...l, summary: l.summary.slice(0, 2560) }
+                  : l)),
+              };
+            }
+            return typeof ev.outputSummary === 'string' && ev.outputSummary.length > 2560
               ? { ...ev, outputSummary: ev.outputSummary.slice(0, 2560) }
-              : ev
-          )
+              : ev;
+          })
         : undefined;
       if (!Array.isArray(m.timelineItems) && !Array.isArray(m.timelineEvents)) return m;
       const out = { ...m };
@@ -336,6 +345,7 @@ export function saveActiveSession() {
       return out;
     });
   current.mode = state.agentMode;
+  current.activeTaskPlan = state.ai?.activeTaskPlan || state.orchestrator?.activePlan || current.activeTaskPlan || null;
   current.updatedAt = new Date().toISOString();
   normalizeFlags(current);
 
@@ -402,8 +412,11 @@ export function switchSession(sessionId) {
 
   activeSessionId = target.id;
   state.conversation = target.messages || [];
+  if (state.ai) state.ai.activeTaskPlan = target.activeTaskPlan || null;
+  if (state.orchestrator) state.orchestrator.activePlan = target.activeTaskPlan || null;
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('orbital:session-reset'));
+    window.dispatchEvent(new CustomEvent('orbital:task-plan-updated', { detail: target.activeTaskPlan || null }));
   }
   saveSessionsToStorage();
 
