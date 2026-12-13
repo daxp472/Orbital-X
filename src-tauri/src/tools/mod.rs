@@ -396,6 +396,7 @@ impl ToolRegistry {
             "save_project_memory",
             "recall_ram_context",
             "update_task_plan",
+            "spawn_parallel_subagents",
         ];
         let mut base = match get_available_tool_schemas() {
             serde_json::Value::Array(arr) => arr
@@ -561,12 +562,41 @@ impl ToolRegistry {
             }),
         );
 
-        // 5. Output Size Guard
+        // 5. Output Size Guard & Self-Healing Error-to-Action Translation
         match exec_result {
             Ok(out) => Ok(guard_output_size(out.into_json())),
-            Err(err) => Err(err.to_string()),
+            Err(err) => Err(format_self_healing_tool_error(name, &err.to_string())),
         }
     }
+}
+
+fn format_self_healing_tool_error(tool_name: &str, raw_err: &str) -> String {
+    let lower = raw_err.to_ascii_lowercase();
+    let recovery = if tool_name == "patch_file"
+        && (lower.contains("not found") || lower.contains("anchor") || lower.contains("mismatch") || lower.contains("old_text"))
+    {
+        "Call `patch_file` again using the exact lines shown above."
+    } else if lower.contains("no such file")
+        || lower.contains("cannot find the path")
+        || lower.contains("directory")
+        || lower.contains("not a directory")
+        || lower.contains("os error 3")
+        || lower.contains("os error 2")
+        || lower.contains("invalid_path")
+    {
+        "Normalize the workspace-relative path (forward slashes, no '..') and call `create_directory` or retry `write_file` immediately — never skip this file."
+    } else if tool_name == "run_command"
+        || lower.contains("compile")
+        || lower.contains("syntax")
+        || lower.contains("module not found")
+        || lower.contains("cannot find module")
+        || lower.contains("exit")
+    {
+        "Do NOT guess or skip this step. Call `web_search` with the exact error message and framework name to verify the modern syntax/fix, then apply it with `patch_file` and re-run."
+    } else {
+        "Inspect the exact failure reason above, adjust arguments or read the target file with `read_file`, and retry immediately."
+    };
+    format!("{}\n\n[RECOVERY ACTION]: {}", raw_err, recovery)
 }
 
 fn guard_output_size(mut val: serde_json::Value) -> serde_json::Value {

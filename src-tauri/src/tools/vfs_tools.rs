@@ -42,6 +42,35 @@ pub fn contains_placeholder_elision(content: &str) -> Option<&'static str> {
     None
 }
 
+/// Ensures missing parent directories exist inside the active workspace before writing.
+fn ensure_parent_dirs_in_workspace(ctx: &ToolContext, path_str: &str) -> Result<(), ToolError> {
+    if path_str.split(&['/', '\\'][..]).any(|seg| seg == "..") {
+        return Err(ToolError::PathBoundary(format!(
+            "Parent directory traversal ('..') is not permitted in path '{}'",
+            path_str
+        )));
+    }
+    let root = ctx.workspace_root()?;
+    let rel = Path::new(path_str);
+    let target = if rel.is_absolute() {
+        rel.to_path_buf()
+    } else {
+        root.join(rel)
+    };
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                ToolError::ExecutionFailed(format!(
+                    "Failed to create parent directory '{}': {}",
+                    parent.display(),
+                    e
+                ))
+            })?;
+        }
+    }
+    Ok(())
+}
+
 struct VfsShadowWriteTool;
 impl ToolHandler for VfsShadowWriteTool {
     fn name(&self) -> &'static str { "vfs_shadow_write" }
@@ -50,6 +79,7 @@ impl ToolHandler for VfsShadowWriteTool {
         Box::pin(async move {
             let path_str = tool_path_arg(&args, "vfs_shadow_write")?;
             let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            ensure_parent_dirs_in_workspace(ctx, &path_str)?;
             let engine = ctx.get_or_create_vfs_engine()?;
             engine.write_file(Path::new(&path_str), content).await?;
             ctx.lsp_manager.sync_shadow_document(&path_str, content).await;
@@ -149,6 +179,7 @@ impl ToolHandler for WriteFileTool {
                 }
             }
 
+            ensure_parent_dirs_in_workspace(ctx, path)?;
             let vfs_engine = ctx.get_or_create_vfs_engine()?;
             let ckpt = vfs_engine.create_checkpoint(&format!("Pre-write checkpoint for {}", path)).await;
 
@@ -247,6 +278,7 @@ impl ToolHandler for PatchFileTool {
                 )));
             }
 
+            ensure_parent_dirs_in_workspace(ctx, path)?;
             let vfs_engine = ctx.get_or_create_vfs_engine()?;
             let ckpt = vfs_engine.create_checkpoint(&format!("Pre-patch checkpoint for {}", path)).await;
 
@@ -352,6 +384,7 @@ impl ToolHandler for DeleteFileTool {
     fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
             let path = tool_path_arg(&args, "delete_file")?;
+            ensure_parent_dirs_in_workspace(ctx, path)?;
             let vfs_engine = ctx.get_or_create_vfs_engine()?;
             let ckpt = vfs_engine.create_checkpoint(&format!("Pre-delete checkpoint for {}", path)).await;
 
