@@ -184,11 +184,19 @@ export function filterSchemasForTurn({
   promptText = '',
   mcpServers = [],
   ramEnabled = false,
+  parallelAgentsEnabled = true,
+  isSubagent = false,
+  provider = state.ai?.provider || 'ollama',
+  model = state.ai?.model || '',
+  explicitSkillIds = [],
+  hasRecentCommandError = false,
 } = {}) {
   const prompt = String(promptText || '');
   const isReadOnlyMode = mode === 'ask' || brainstorm === true;
   const wantsWeb = /@(web)\b|\b(search the web|web search|fetch url|look up online|latest docs|browse url)\b|https?:\/\//i.test(prompt);
   const wantsGit = /\b(git|commit|diff|branch|stash|blame|cherry-pick)\b/i.test(prompt);
+  const wantsSkills = (Array.isArray(explicitSkillIds) && explicitSkillIds.length > 0) || /(?:^|\s)\/skill\b/i.test(prompt);
+  const wantsParallel = /\b(parallel|subagent|sub-agent|audit\s+(?:all|multiple|frontend.*backend))\b/i.test(prompt);
 
   const connectedMcp = Array.isArray(mcpServers)
     ? mcpServers.filter((s) => !s.disabled && s.status === 'connected' && (s.tools?.length || s.resources?.length))
@@ -196,43 +204,68 @@ export function filterSchemasForTurn({
   const lowerPrompt = prompt.toLowerCase();
   const wantsMcp = connectedMcp.length > 0 && (
     /@mcp/i.test(prompt) ||
+    /(?:^|\s)\/mcp\b/i.test(prompt) ||
     /\b(mcp|external integration|database|postgres|supabase|notion|linear|slack|github|figma|browser|puppeteer)\b/i.test(prompt) ||
     connectedMcp.some((s) => lowerPrompt.includes(String(s.name || '').toLowerCase()))
   );
 
-  const allow = isReadOnlyMode
-    ? [
-        'list_files',
-        'read_file',
-        'read_file_lines',
-        'search_files',
-        'find_symbol',
-        'query_code_graph',
-        'get_project_structure',
-      ]
-    : [
-        'list_files',
-        'read_file',
-        'read_file_lines',
-        'write_file',
-        'patch_file',
-        'delete_file',
-        'create_directory',
-        'search_files',
-        'find_symbol',
-        'query_code_graph',
-        'get_project_structure',
-        'run_command',
-        'update_task_plan',
-      ];
+  // Small local Ollama models (<= 14B) emit native JSON tool_calls much more reliably
+  // when given the Core 6 Tool Set unless /mcp, /skill, or parallel subagents are explicitly invoked.
+  const isLargeModel = /\b(?:27|30|32|34|70|72|120|405)b\b/i.test(String(model || ''));
+  const isSmallLocalOllama = String(provider || '').toLowerCase() === 'ollama' && !isLargeModel;
 
-  if (ramEnabled || isReadOnlyMode) {
+  let allow;
+  if (isReadOnlyMode) {
+    allow = [
+      'list_files',
+      'read_file',
+      'read_file_lines',
+      'search_files',
+      'find_symbol',
+      'query_code_graph',
+      'get_project_structure',
+    ];
+  } else if (isSmallLocalOllama && !isSubagent) {
+    allow = [
+      'write_file',
+      'patch_file',
+      'read_file',
+      'list_files',
+      'search_files',
+      'run_command',
+    ];
+    if (wantsSkills) allow.push('read_skill');
+    if (wantsParallel && parallelAgentsEnabled) allow.push('spawn_parallel_subagents');
+    if (wantsWeb || hasRecentCommandError) allow.push('web_search');
+  } else {
+    allow = [
+      'list_files',
+      'read_file',
+      'read_file_lines',
+      'write_file',
+      'patch_file',
+      'delete_file',
+      'create_directory',
+      'search_files',
+      'find_symbol',
+      'query_code_graph',
+      'get_project_structure',
+      'run_command',
+      'update_task_plan',
+      'web_search',
+    ];
+  }
+
+  if (!isSmallLocalOllama && (ramEnabled || isReadOnlyMode)) {
     allow.push('recall_ram_context');
+  }
+  if (!isSmallLocalOllama && !isReadOnlyMode && !isSubagent && parallelAgentsEnabled) {
+    allow.push('spawn_parallel_subagents');
   }
   if (wantsWeb) {
     allow.push('web_search', 'fetch_page');
   }
-  if (!isReadOnlyMode && wantsGit) {
+  if (!isSmallLocalOllama && !isReadOnlyMode && wantsGit) {
     allow.push('git_status', 'git_diff');
   }
   if (wantsMcp) {
@@ -285,7 +318,11 @@ export function assembleStructuredPrompt({
   feedbackDirectives = '',
   verifiedKnowledgeBlock = '',
   schemaTokens = 0,
+  parallelAgentsEnabled = true,
 }) {
+  const parallelSubagentRule = parallelAgentsEnabled
+    ? '\n- Parallel Subagents: When exploring a broad codebase, auditing multiple subsystems (Frontend + Backend + Security + DB), or touching 3+ independent modules, fan out 2–4 isolated workers with `spawn_parallel_subagents` instead of slow sequential reads.'
+    : '';
   const promptText = `You are Orbital X, a fast Rust/Tauri AI coding IDE by Dax Patel & the Orbital X Team.
 Mode: ${String(mode).toUpperCase()} | Workspace: ${workspaceRoot || 'None'}.${activeEditorContext}
 
@@ -305,7 +342,7 @@ Rules:
 - Explore \`package.json\`/\`Cargo.toml\` and read targets before editing; preserve real logic, use \`patch_file\` for edits and \`write_file\` for new files.
 - Verify multi-file edits (\`>=2\`) with build/type/test/LSP checks before concluding, and self-heal errors.
 - Respect \`Ask\`/\`Brainstorm\` discussion intents by explaining cleanly without forcing mutations.
-- Plan 3+ step/layer tasks with \`update_task_plan\`. Explore AST-first: \`get_project_structure\` -> \`find_symbol\`/\`query_code_graph\`/\`search_files\` -> \`read_file_lines\` (>250L).
+- Plan 3+ step/layer tasks with \`update_task_plan\`. Explore AST-first: \`get_project_structure\` -> \`find_symbol\`/\`query_code_graph\`/\`search_files\` -> \`read_file_lines\` (>250L).${parallelSubagentRule}
 - Progressive Discovery: call \`read_skill\` before matching tasks; call \`inspect_mcp_server\` when MCPs apply; ground unconfirmed paths/APIs with \`search_files\`/\`read_file\`/\`recall_ram_context\`.${verifiedKnowledgeBlock}${mcpCapabilitiesBlock ? mcpCapabilitiesBlock : '\n- Built-in Tools Only: never call `mcp__*`.'}${skillsDigest}${promptPackText}${personaBlock}${activeSkillDirectives}${liveTodoBlock}${memoryContext}${completedActionsBlock}${userDecisionsBlock}${continuityBlock}${taskPromptSection}`;
 
   const activeSkillsTokens = estimateTokens(`${skillsDigest}${activeSkillDirectives}`);
@@ -797,6 +834,75 @@ export async function pageOutHeavyBlocksToRam({
     tokensSaved += saved;
   }
 
+  // Pass 2: If VRAM is still above 55%, page older user/assistant conversation history turns into Rust RAM
+  // while preserving index 0 (initial user goal) and the most recent 2 full turns verbatim in VRAM.
+  if ((currentTokens / numCtx) >= 0.55) {
+    let recentUserCount = 0;
+    let recentHistoryCutoff = 1;
+    for (let i = activeMsgs.length - 1; i >= 1; i--) {
+      if (activeMsgs[i]?.role === 'user') {
+        recentUserCount++;
+        if (recentUserCount >= 2) {
+          recentHistoryCutoff = i;
+          break;
+        }
+      }
+    }
+
+    let historyTurnNum = 0;
+    for (let i = 1; i < recentHistoryCutoff; i++) {
+      const m = activeMsgs[i];
+      if (!m) continue;
+      if (m.role === 'user') historyTurnNum++;
+      if ((currentTokens / numCtx) < 0.55) break;
+      if ((m.role !== 'user' && m.role !== 'assistant') || m._vmPagedToRam || typeof m.content !== 'string') continue;
+      if (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) continue;
+      if (m.content.length <= 280 || m.content.startsWith('[VM Paged')) continue;
+
+      const rawBody = m.content;
+      const rawTok = estimateTokens(rawBody);
+      const detectedFiles = [...new Set((rawBody.match(/[a-zA-Z0-9_\-. /\\]+\.(?:js|ts|jsx|tsx|py|rs|go|sql|css|html|json|md)/g) || []).map(p => p.trim()))].slice(0, 6);
+      const topicTokens = [...new Set(
+        (rawBody.match(/[a-zA-Z][a-zA-Z0-9_-]{3,}/g) || [])
+          .filter(w => !['that', 'this', 'with', 'from', 'have', 'will', 'your', 'about', 'there', 'which', 'would', 'should', 'could'].includes(w.toLowerCase()))
+      )].slice(0, 10);
+      const topicSummary = rawBody.replace(/\s+/g, ' ').trim().slice(0, 78);
+      const chunkId = `hist_${i}_${m.role}_${rawTok}`;
+
+      let stored = false;
+      try {
+        stored = await invoke('store_ram_context_chunk', {
+          sessionId,
+          chunkId,
+          kind: 'conversation_history',
+          filePath: detectedFiles[0] || null,
+          keywords: ['conversation_history', m.role, ...detectedFiles, ...topicTokens],
+          summary: `Turn #${historyTurnNum || i} (${m.role}): ${topicSummary}`,
+          content: rawBody,
+          importance: m.role === 'user' ? 5 : 4,
+        });
+      } catch (_) {
+        stored = false;
+      }
+
+      if (!stored) continue;
+
+      const pointer = `[VM Paged History Turn #${historyTurnNum || i} • #chunk_${chunkId} — Topic: ${topicSummary} — Auto-recalls via RAM pager]`;
+      const ptrTok = estimateTokens(pointer);
+      const saved = Math.max(0, rawTok - ptrTok);
+
+      m.content = pointer;
+      m._vmPagedToRam = true;
+      m._vmChunkId = chunkId;
+      m._vmFilePath = detectedFiles[0] || null;
+      m._vmOriginalTokens = rawTok;
+
+      currentTokens = Math.max(0, currentTokens - saved);
+      pagedCount++;
+      tokensSaved += saved;
+    }
+  }
+
   if (pagedCount > 0) {
     await invoke('record_vm_vram_saved', { tokensSaved }).catch(() => {});
     updateContextMeter(currentTokens, numCtx, null);
@@ -1144,9 +1250,49 @@ export function compactToolResult(str) {
     `\n…[output truncated — ${omitted.toLocaleString()} more characters omitted to conserve context]`;
 }
 
+export function formatSelfHealingToolError(name, args, result) {
+  const rawErr = typeof result?.error === 'string'
+    ? result.error
+    : (result?.stderr || (result?.exit_code !== undefined ? `Command exited with code ${result.exit_code}` : 'Tool execution failed'));
+  const lower = String(rawErr).toLowerCase();
+  const targetPath = args?.path || args?.file_path || '';
+  const normHint = targetPath ? ` (normalized path: "${String(targetPath).replace(/\\/g, '/').replace(/^\.\//, '')}")` : '';
+
+  if (lower.includes('[recovery action]')) {
+    return rawErr;
+  }
+
+  let recovery = 'Inspect the exact error above, adjust your arguments or inspect the target file with `read_file`, and retry immediately.';
+  if (name === 'patch_file' && (lower.includes('not found') || lower.includes('anchor') || lower.includes('mismatch') || lower.includes('old_text'))) {
+    recovery = 'Call `patch_file` again using the exact lines shown above.';
+  } else if (
+    lower.includes('no such file') ||
+    lower.includes('cannot find the path') ||
+    lower.includes('directory') ||
+    lower.includes('os error 2') ||
+    lower.includes('os error 3') ||
+    lower.includes('enoent')
+  ) {
+    recovery = `Verify the workspace-relative path${normHint} and call \`create_directory\` or retry \`write_file\` immediately — never skip the file.`;
+  } else if (
+    name === 'run_command' ||
+    (result?.exit_code !== undefined && result.exit_code !== 0) ||
+    lower.includes('cannot find module') ||
+    lower.includes('module not found') ||
+    lower.includes('syntaxerror') ||
+    lower.includes('typeerror') ||
+    lower.includes('compile')
+  ) {
+    recovery = 'Do NOT guess or skip this step. Call `web_search` with the exact error message and framework name to verify the modern syntax/fix, then apply it with `patch_file` and re-run.';
+  }
+  return `${rawErr}\n\n[RECOVERY ACTION]: ${recovery}`;
+}
+
 export function toolResultForContext(name, args, result) {
-  if (result && typeof result === 'object' && result.error !== undefined) {
-    return compactToolResult(JSON.stringify(result).slice(0, 3500));
+  if (result && typeof result === 'object' && (result.error !== undefined || (name === 'run_command' && result.exit_code !== undefined && result.exit_code !== 0))) {
+    const healed = formatSelfHealingToolError(name, args, result);
+    const payload = typeof result === 'object' ? { ...result, error: healed } : { error: healed };
+    return compactToolResult(JSON.stringify(payload).slice(0, 3800));
   }
   // Pillar 3: If tool result contains diagnostic verification or healing prompt, ensure it's explicitly returned to the LLM
   if (result?.verification?.healing_required || result?.healing_prompt || result?.loop_detected) {
@@ -1158,6 +1304,26 @@ export function toolResultForContext(name, args, result) {
       loop_detected: result.loop_detected,
       loop_breaker_directive: result.loop_breaker_directive || result.healing_prompt?.strict_instructions,
       diagnostics: (result.diagnostics || []).slice(0, 5),
+    });
+  }
+  if (name === 'spawn_parallel_subagents' && result && typeof result === 'object') {
+    const workers = Array.isArray(result.workers)
+      ? result.workers.map((w) => ({
+          id: w.id,
+          role: w.role,
+          status: w.status,
+          filesInspected: (w.filesInspected || []).slice(0, 12),
+          ramChunkIds: w.ramChunkIds || [],
+          synthesis: String(w.synthesis || '').slice(0, 2000),
+        }))
+      : [];
+    return JSON.stringify({
+      goal: result.goal,
+      status: result.status,
+      completedCount: result.completedCount,
+      totalTasks: result.totalTasks,
+      savedVramTokens: result.savedVramTokens || 0,
+      workers,
     });
   }
   if ((name === 'write_file' || name === 'patch_file' || name === 'vfs_shadow_write') && args && args.path) {
