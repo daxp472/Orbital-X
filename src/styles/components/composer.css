@@ -2682,4 +2682,354 @@ input:checked + .settings-toggle-slider:before {
   padding: 5px 8px;
 }
 
+/* ==========================================================================
+   Parallel Multi-Agent Subagents Cluster Card (Apple HIG + Claude Code)
+   ========================================================================== */
+.ox-subagent-cluster {
+  margin: 10px 0 12px;
+  border-radius: 10px;
+  background: var(--bg-elevated, #161A23);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+  transition: border-color 180ms ease;
+}
+
+.ox-subagent-cluster.is-running {
+  border-color: rgba(79, 124, 255, 0.28);
+}
+
+.ox-sa-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  background: rgba(255, 255, 255, 0.02);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.ox-sa-hdr-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ox-sa-cluster-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(79, 124, 255, 0.12);
+  color: #7ea3ff;
+  flex-shrink: 0;
+}
+
+.ox-subagent-cluster.is-completed .ox-sa-cluster-icon {
+  background: rgba(34, 197, 94, 0.12);
+  color: #4ade80;
+}
+
+.ox-sa-hdr-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.ox-sa-hdr-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary, #e6edf7);
+  letter-spacing: -0.01em;
+}
+
+.ox-sa-hdr-goal {
+  font-size: 11px;
+  color: var(--text-secondary, #9fb0c7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ox-sa-hdr-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ox-sa-vram-pill {
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(79, 124, 255, 0.12);
+  color: #9bb5ff;
+  border: 1px solid rgba(79, 124, 255, 0.22);
+}
+
+.ox-sa-elapsed {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary, #9fb0c7);
+  min-width: 34px;
+  text-align: right;
+}
+
+.ox-sa-cluster-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary, #9fb0c7);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.ox-sa-cluster-toggle:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary, #e6edf7);
+}
+
+.ox-sa-lanes {
+  display: flex;
+  flex-direction: column;
+}
+
+.ox-sa-lane {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.ox-sa-lane:last-child {
+  border-bottom: none;
+}
+
+.ox-sa-lane-hdr {
+  width: 100%;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 12px;
+  background: transparent;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  transition: background-color 140ms ease;
+}
+
+.ox-sa-lane-hdr:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.ox-sa-lane-hdr:focus-visible,
+.ox-sa-cluster-toggle:focus-visible {
+  outline: 2px solid #4F7CFF;
+  outline-offset: -2px;
+}
+
+.ox-sa-dot {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ox-sa-dot.is-running span {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #4F7CFF;
+  box-shadow: 0 0 0 3px rgba(79, 124, 255, 0.22);
+  animation: ox-sa-pulse 1.5s ease-in-out infinite;
+}
+
+.ox-sa-dot.is-queued span {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(159, 176, 199, 0.45);
+}
+
+.ox-sa-dot.is-completed { color: #22c55e; }
+.ox-sa-dot.is-error { color: #ef4444; }
+.ox-sa-dot.is-cancelled { color: #f59e0b; }
+
+@keyframes ox-sa-pulse {
+  0%, 100% { transform: scale(0.95); opacity: 0.78; }
+  50% { transform: scale(1.18); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ox-sa-dot.is-running span {
+    animation: none;
+  }
+  .ox-subagent-cluster,
+  .ox-sa-cluster-toggle,
+  .ox-sa-lane-hdr {
+    transition: none;
+  }
+}
+
+.ox-sa-role {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: rgba(79, 124, 255, 0.12);
+  color: #9bb5ff;
+  border: 1px solid rgba(79, 124, 255, 0.2);
+}
+
+.ox-sa-role.is-architect {
+  background: rgba(139, 92, 246, 0.12);
+  color: #c4b5fd;
+  border-color: rgba(139, 92, 246, 0.22);
+}
+
+.ox-sa-role.is-security {
+  background: rgba(245, 158, 11, 0.12);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.22);
+}
+
+.ox-sa-role.is-writer {
+  background: rgba(34, 197, 94, 0.12);
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.22);
+}
+
+.ox-sa-role.is-test {
+  background: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.22);
+}
+
+.ox-sa-title-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.ox-sa-objective {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-primary, #e6edf7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ox-sa-ticker {
+  font-size: 10.5px;
+  color: var(--text-secondary, #9fb0c7);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ox-sa-lane-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.ox-sa-model-tag {
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  color: var(--text-muted, #8b95a7);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ox-sa-chev {
+  font-size: 11px;
+  color: var(--text-muted, #8b95a7);
+}
+
+.ox-sa-drawer {
+  padding: 8px 12px 10px 37px;
+  background: rgba(0, 0, 0, 0.22);
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.ox-sa-drawer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 10.5px;
+  color: var(--text-secondary, #9fb0c7);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 6px;
+}
+
+.ox-sa-drawer-meta strong {
+  color: var(--text-primary, #e6edf7);
+}
+
+.ox-sa-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 7px;
+}
+
+.ox-sa-files code {
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: #cbd5e1;
+}
+
+.ox-sa-more {
+  font-size: 10px;
+  color: var(--text-muted, #8b95a7);
+  align-self: center;
+}
+
+.ox-sa-summary {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(11, 13, 18, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  font-family: var(--font-sans, inherit);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-primary, #e6edf7);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.ox-sa-empty-note {
+  font-size: 11px;
+  color: var(--text-muted, #8b95a7);
+  font-style: italic;
+}
+
 

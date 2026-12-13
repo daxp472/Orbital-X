@@ -201,6 +201,7 @@ export function displayOrbitalError(err, context = {}) {
   return card;
 }
 
+
 // Prompt history for composer navigation (ArrowUp / ArrowDown)
 const promptHistory = [];
 let promptHistoryIndex = -1;
@@ -958,6 +959,11 @@ function renderRehydratedTurnArtifacts(card, { events = [], taskPlan = null, fil
     const container = document.createElement('div');
     container.className = 'ox-rehydrated-events';
     for (const ev of events) {
+      if (ev.type === 'subagent_cluster') {
+        const clusterEl = renderRehydratedSubagentCluster(ev);
+        if (clusterEl) container.appendChild(clusterEl);
+        continue;
+      }
       if (ev.type === 'error') {
         const errCard = document.createElement('div');
         errCard.className = 'ox-rehydrated-error-card';
@@ -1660,7 +1666,7 @@ export function beginStreamingCard(opts = {}) {
       return { html: formatMarkdown(markdownText, { streaming: true }), masked: false };
     }
     const totalLines = matches.reduce((sum, m) => sum + String(m[1] || '').split(/\r?\n/).length, 0);
-    const hasFileHint = matches.some((m) => /(?:\/\/|#|\/\*|<!--)\s*(?:filepath|filename|file)?\s*[:=]?\s*[a-zA-Z0-9_./\\-]+\.[a-zA-Z0-9]+/i.test(m[1] || ''));
+    const hasFileHint = matches.some((m) => /(?:\/\/|#|\/\*|<!--|--)\s*(?:filepath|filename|file)?\s*[:=]?\s*[a-zA-Z0-9_./ \\-]+\.[a-zA-Z0-9]+/i.test(m[1] || ''));
     if (matches.length < 2 && totalLines < 10 && !hasFileHint) {
       return { html: formatMarkdown(markdownText, { streaming: true }), masked: false };
     }
@@ -2027,4 +2033,268 @@ export function upsertTaskPlanCard({ title, tasks = [], turnCard = null } = {}) 
 
   return card;
 }
+
+/**
+ * Apple-HIG / Claude-Code-grade Parallel Subagents Cluster Card.
+ * Live updates per worker lane during execution and persists into timelineItems.
+ */
+export function createParallelSubagentCluster({
+  clusterId,
+  goal = '',
+  tasks = [],
+  turnCard = null,
+} = {}) {
+  const host = turnCard || document.getElementById('agent-timeline');
+  if (!host) return null;
+
+  const esc = (s) => String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+  const card = document.createElement('div');
+  card.className = 'ox-subagent-cluster is-running';
+  card.dataset.clusterId = clusterId || ('cluster_' + Date.now());
+  card.dataset.collapsed = 'false';
+
+  const bodyTarget = host.querySelector('.message-body') || host.querySelector('.msg-action-bar');
+  if (host.classList?.contains('timeline-message') && bodyTarget) {
+    host.insertBefore(card, bodyTarget);
+  } else {
+    host.appendChild(card);
+  }
+
+  const startedAt = Date.now();
+  const stateMap = new Map();
+  for (const t of tasks) {
+    stateMap.set(t.id, {
+      id: t.id,
+      role: t.role || 'Explorer',
+      prompt: String(t.prompt || ''),
+      model: t.model || '',
+      status: 'queued', // 'queued' | 'running' | 'completed' | 'error' | 'cancelled'
+      activity: 'Queued in worker pool…',
+      toolCount: 0,
+      durationMs: 0,
+      filesInspected: Array.isArray(t.fileScope) ? [...t.fileScope] : [],
+      summary: '',
+      ramChunkIds: [],
+      expanded: false,
+    });
+  }
+
+  let clusterStatus = 'running'; // 'running' | 'completed' | 'partial' | 'cancelled'
+  let savedVramTokens = 0;
+
+  const roleBadgeCls = (role) => {
+    const r = String(role || '').toLowerCase();
+    if (r.includes('security')) return 'is-security';
+    if (r.includes('architect')) return 'is-architect';
+    if (r.includes('writer')) return 'is-writer';
+    if (r.includes('test')) return 'is-test';
+    return 'is-explorer';
+  };
+
+  const laneStatusIcon = (st) => {
+    if (st === 'completed') {
+      return '<span class="ox-sa-dot is-completed" title="Completed" aria-label="Completed"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>';
+    }
+    if (st === 'error') {
+      return '<span class="ox-sa-dot is-error" title="Error" aria-label="Error"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg></span>';
+    }
+    if (st === 'cancelled') {
+      return '<span class="ox-sa-dot is-cancelled" title="Cancelled" aria-label="Cancelled"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg></span>';
+    }
+    if (st === 'running') {
+      return '<span class="ox-sa-dot is-running" title="Running" aria-label="Running"><span></span></span>';
+    }
+    return '<span class="ox-sa-dot is-queued" title="Queued" aria-label="Queued"><span></span></span>';
+  };
+
+  const render = () => {
+    const total = tasks.length;
+    const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+    const doneCount = Array.from(stateMap.values()).filter(l => l.status === 'completed').length;
+    const isCollapsed = card.dataset.collapsed === 'true';
+
+    let headerLabel = `Running ${total} Parallel Subagents…`;
+    if (clusterStatus === 'completed') headerLabel = `Completed ${doneCount} / ${total} Parallel Subagents`;
+    else if (clusterStatus === 'partial') headerLabel = `Finished ${total} Subagents (${doneCount} succeeded)`;
+    else if (clusterStatus === 'cancelled') headerLabel = `Stopped Parallel Subagents (${doneCount} / ${total})`;
+
+    card.className = `ox-subagent-cluster is-${clusterStatus}`;
+    const vramBadge = savedVramTokens > 0
+      ? `<span class="ox-sa-vram-pill" title="Isolated into Rust RAM pool instead of main VRAM">~${Number(savedVramTokens).toLocaleString()} tok saved</span>`
+      : '';
+
+    const lanesHtml = Array.from(stateMap.values()).map((lane) => {
+      const promptShort = lane.prompt.length > 92 ? `${lane.prompt.slice(0, 89)}…` : lane.prompt;
+      const filesHtml = lane.filesInspected.length > 0
+        ? `<div class="ox-sa-files">${lane.filesInspected.slice(0, 8).map(f => `<code>${esc(String(f).split(/[\\/]/).slice(-2).join('/'))}</code>`).join('')}${lane.filesInspected.length > 8 ? `<span class="ox-sa-more">+${lane.filesInspected.length - 8} more</span>` : ''}</div>`
+        : '';
+      const drawerBody = lane.summary
+        ? `<pre class="ox-sa-summary">${esc(lane.summary)}</pre>`
+        : `<div class="ox-sa-empty-note">${lane.status === 'running' || lane.status === 'queued' ? 'Collecting synthesis in isolated context window…' : 'No written synthesis returned.'}</div>`;
+      return `
+        <div class="ox-sa-lane is-${esc(lane.status)}" data-lane-id="${esc(lane.id)}">
+          <button type="button" class="ox-sa-lane-hdr" aria-expanded="${lane.expanded ? 'true' : 'false'}">
+            ${laneStatusIcon(lane.status)}
+            <span class="ox-sa-role ${roleBadgeCls(lane.role)}">${esc(lane.role)}</span>
+            <span class="ox-sa-title-col">
+              <span class="ox-sa-objective">${esc(promptShort)}</span>
+              <span class="ox-sa-ticker" aria-live="polite">${esc(lane.activity)}</span>
+            </span>
+            <span class="ox-sa-lane-right">
+              ${lane.model ? `<span class="ox-sa-model-tag">${esc(lane.model)}</span>` : ''}
+              <span class="ox-sa-chev">${lane.expanded ? '▾' : '▸'}</span>
+            </span>
+          </button>
+          <div class="ox-sa-drawer" style="display:${lane.expanded ? 'block' : 'none'}">
+            <div class="ox-sa-drawer-meta">
+              <span>Status: <strong>${esc(lane.status)}</strong></span>
+              <span>Tools: <strong>${lane.toolCount}</strong></span>
+              ${lane.durationMs ? `<span>Duration: <strong>${lane.durationMs < 1000 ? `${lane.durationMs}ms` : `${(lane.durationMs / 1000).toFixed(1)}s`}</strong></span>` : ''}
+              ${lane.ramChunkIds.length ? `<span>RAM Pages: <strong>${lane.ramChunkIds.length}</strong></span>` : ''}
+            </div>
+            ${filesHtml}
+            ${drawerBody}
+          </div>
+        </div>`;
+    }).join('');
+
+    card.innerHTML = `
+      <div class="ox-sa-hdr">
+        <div class="ox-sa-hdr-left">
+          <span class="ox-sa-cluster-icon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4.5M12 12l-5.5 5M12 12l5.5 5"/></svg>
+          </span>
+          <div class="ox-sa-hdr-titles">
+            <span class="ox-sa-hdr-title">${esc(headerLabel)}</span>
+            ${goal ? `<span class="ox-sa-hdr-goal">${esc(goal)}</span>` : ''}
+          </div>
+        </div>
+        <div class="ox-sa-hdr-right">
+          ${vramBadge}
+          <span class="ox-sa-elapsed">${elapsedSec}s</span>
+          <button type="button" class="ox-sa-cluster-toggle" aria-expanded="${!isCollapsed}" title="Toggle subagent tree">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="${isCollapsed ? '9 18 15 12 9 6' : '6 9 12 15 18 9'}"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="ox-sa-lanes" style="display:${isCollapsed ? 'none' : 'flex'}">${lanesHtml}</div>
+    `;
+
+    card.querySelector('.ox-sa-cluster-toggle')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = card.dataset.collapsed !== 'true';
+      card.dataset.collapsed = next ? 'true' : 'false';
+      render();
+    });
+
+    card.querySelectorAll('.ox-sa-lane-hdr').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const laneEl = btn.closest('.ox-sa-lane');
+        const laneId = laneEl?.dataset.laneId;
+        const lane = laneId ? stateMap.get(laneId) : null;
+        if (lane) {
+          lane.expanded = !lane.expanded;
+          render();
+        }
+      });
+    });
+  };
+
+  render();
+  const timerId = setInterval(() => {
+    if (clusterStatus !== 'running') {
+      clearInterval(timerId);
+      return;
+    }
+    const elapsedEl = card.querySelector('.ox-sa-elapsed');
+    if (elapsedEl) {
+      elapsedEl.textContent = `${((Date.now() - startedAt) / 1000).toFixed(1)}s`;
+    }
+  }, 100);
+
+  return {
+    card,
+    updateLane(laneId, patch = {}) {
+      const lane = stateMap.get(laneId);
+      if (!lane) return;
+      Object.assign(lane, patch);
+      if (typeof patch.savedTokensDelta === 'number' && patch.savedTokensDelta > 0) {
+        savedVramTokens += patch.savedTokensDelta;
+      }
+      render();
+    },
+    finish({ status = 'completed', totalSavedTokens = null } = {}) {
+      clearInterval(timerId);
+      clusterStatus = status;
+      if (typeof totalSavedTokens === 'number') savedVramTokens = totalSavedTokens;
+      render();
+    },
+    snapshot() {
+      return {
+        type: 'subagent_cluster',
+        clusterId: card.dataset.clusterId,
+        goal,
+        status: clusterStatus,
+        elapsedMs: Date.now() - startedAt,
+        savedVramTokens,
+        lanes: Array.from(stateMap.values()).map(l => ({
+          id: l.id,
+          role: l.role,
+          prompt: l.prompt.slice(0, 260),
+          model: l.model,
+          status: l.status,
+          activity: l.activity,
+          toolCount: l.toolCount,
+          durationMs: l.durationMs,
+          filesInspected: (l.filesInspected || []).slice(0, 16),
+          summary: String(l.summary || '').slice(0, 2560),
+          ramChunkIds: l.ramChunkIds || [],
+        })),
+      };
+    },
+  };
+}
+
+export function renderRehydratedSubagentCluster(ev) {
+  if (!ev || !Array.isArray(ev.lanes)) return null;
+  const host = document.createElement('div');
+  const cluster = createParallelSubagentCluster({
+    clusterId: ev.clusterId || ('rehydrated_' + Date.now()),
+    goal: ev.goal || '',
+    tasks: ev.lanes.map(l => ({
+      id: l.id,
+      role: l.role,
+      prompt: l.prompt,
+      model: l.model,
+      fileScope: l.filesInspected || [],
+    })),
+    turnCard: host,
+  });
+  if (!cluster) return null;
+  for (const l of ev.lanes) {
+    cluster.updateLane(l.id, {
+      status: l.status || 'completed',
+      activity: l.activity || `Done · ${l.toolCount || 0} tool calls`,
+      toolCount: l.toolCount || 0,
+      durationMs: l.durationMs || 0,
+      filesInspected: l.filesInspected || [],
+      summary: l.summary || '',
+      ramChunkIds: l.ramChunkIds || [],
+      expanded: false,
+    });
+  }
+  cluster.finish({ status: ev.status || 'completed', totalSavedTokens: ev.savedVramTokens || 0 });
+  const elapsedEl = cluster.card.querySelector('.ox-sa-elapsed');
+  if (elapsedEl && ev.elapsedMs) {
+    elapsedEl.textContent = `${(ev.elapsedMs / 1000).toFixed(1)}s`;
+  }
+  return cluster.card;
+}
+
 
