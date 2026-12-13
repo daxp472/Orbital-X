@@ -63,12 +63,20 @@ export const state = {
       draftModel: '',
       verifierModel: '',
     },
+    // Parallel Multi-Agent Subagents configuration
+    parallelAgents: {
+      enabled: true,
+      maxConcurrency: 3,
+      modelRouting: 'auto', // 'auto' | 'primary'
+      contextIsolation: true,
+    },
     // I9: verbose agent debug output
     debugMode: false,
     // I4: per-session approval allowlist set by "Remember this decision"
     sessionAllowlist: { writes: false, commands: {} },
     // Cache of per-model facts fetched from /api/show — never fabricated.
     modelInfo: {},
+    activeTaskPlan: null,
     isGenerating: false,
     activeSubprocess: null,
   },
@@ -185,6 +193,21 @@ export function loadPersistedState() {
       try { state.ai.speculative = { ...state.ai.speculative, ...JSON.parse(savedSpeculative) }; } catch (e) {}
     }
 
+    const savedParallel = localStorage.getItem('orbital_parallel_agents');
+    if (savedParallel) {
+      try {
+        const parsed = JSON.parse(savedParallel);
+        if (parsed && typeof parsed === 'object') {
+          state.ai.parallelAgents = {
+            enabled: parsed.enabled !== false,
+            maxConcurrency: [2, 3, 4].includes(Number(parsed.maxConcurrency)) ? Number(parsed.maxConcurrency) : 3,
+            modelRouting: parsed.modelRouting === 'primary' ? 'primary' : 'auto',
+            contextIsolation: parsed.contextIsolation !== false,
+          };
+        }
+      } catch (e) {}
+    }
+
     const savedSmartRouting = localStorage.getItem('orbital_smart_routing');
     if (savedSmartRouting) {
       try { state.ai.smartRouting = { ...state.ai.smartRouting, ...JSON.parse(savedSmartRouting) }; } catch (e) { /* keep defaults */ }
@@ -286,6 +309,7 @@ export function persistState() {
     localStorage.setItem('orbital_model_info', JSON.stringify(state.ai.modelInfo || {}));
     localStorage.setItem('orbital_smart_routing', JSON.stringify(state.ai.smartRouting || {}));
     localStorage.setItem('orbital_speculative_streaming', JSON.stringify(state.ai.speculative || {}));
+    localStorage.setItem('orbital_parallel_agents', JSON.stringify(state.ai.parallelAgents || {}));
     localStorage.setItem('orbital_debug_mode', state.ai.debugMode ? 'true' : 'false');
     localStorage.setItem('orbital_dev_mode_enabled', state.developerMode ? 'true' : 'false');
     localStorage.setItem('orbital_default_models', JSON.stringify(state.ai.defaultModels));
