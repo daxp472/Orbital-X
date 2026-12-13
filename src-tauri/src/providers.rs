@@ -1378,6 +1378,18 @@ pub fn build_ollama_payload(
         .unwrap_or(8);
     gen_options["num_thread"] = serde_json::json!(optimal_threads);
 
+    // Prevent local-model <|endoftext|> prefix degeneration & verbatim loop repetition
+    gen_options["stop"] = serde_json::json!([
+        "<|endoftext|>",
+        "<|im_end|>",
+        "<|eot_id|>",
+        "\nHuman:",
+        "\nUser:",
+        "\nAssistant:"
+    ]);
+    gen_options["repeat_penalty"] = serde_json::json!(1.12);
+    gen_options["repeat_last_n"] = serde_json::json!(256);
+
     let mut payload = serde_json::json!({
         "model": if model.is_empty() { "llama3" } else { model },
         "messages": ollama_msgs,
@@ -1767,9 +1779,10 @@ pub async fn stream_ollama_turn(
 
             if let Some(msg) = v.get("message") {
                 if let Some(txt) = msg.get("content").and_then(|c| c.as_str()) {
-                    if !txt.is_empty() {
-                        content.push_str(txt);
-                        on_event(serde_json::json!({"type": "token", "text": txt}));
+                    let clean_txt = strip_leaked_chat_tokens(txt);
+                    if !clean_txt.is_empty() {
+                        content.push_str(&clean_txt);
+                        on_event(serde_json::json!({"type": "token", "text": clean_txt}));
                     }
                 }
                 for call in parse_ollama_tool_calls(msg) {
@@ -1796,8 +1809,9 @@ pub async fn stream_ollama_turn(
     // Final chunk carries the full message (with any tool_calls) + counters.
     let final_msg = final_json.get("message").cloned().unwrap_or_default();
     if let Some(full) = final_msg.get("content").and_then(|c| c.as_str()) {
-        if full.len() > content.len() {
-            content = full.to_string();
+        let clean_full = strip_leaked_chat_tokens(full);
+        if clean_full.len() > content.len() {
+            content = clean_full;
         }
     }
     let streamed_calls = parse_ollama_tool_calls(&final_msg);
@@ -1811,6 +1825,7 @@ pub async fn stream_ollama_turn(
     }
 
     let mut response = parse_ollama_response(&final_json, &messages);
+    response.content = strip_leaked_chat_tokens(&response.content);
     if response.content.is_empty() && !content.is_empty() {
         response.content = content.clone();
     }
@@ -1824,6 +1839,23 @@ pub async fn stream_ollama_turn(
         }
     }
     Ok(response)
+}
+
+fn strip_leaked_chat_tokens(raw: &str) -> String {
+    const LEAKED: &[&str] = &[
+        "<|endoftext|>",
+        "<|im_end|>",
+        "<|im_start|>assistant",
+        "<|im_start|>user",
+        "<|eot_id|>",
+    ];
+    let mut out = raw.to_string();
+    for tok in LEAKED {
+        if out.contains(tok) {
+            out = out.replace(tok, "");
+        }
+    }
+    out
 }
 
 fn extract_json_tool_calls(content: &str) -> Option<Vec<ToolCall>> {
