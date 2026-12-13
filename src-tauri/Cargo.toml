@@ -1,6 +1,6 @@
 [package]
 name = "orbital-x"
-version = "2.6.6"
+version = "2.6.8"
 description = "Orbital X AI-powered Desktop Coding IDE"
 authors = ["Orbital X Team"]
 edition = "2024"
