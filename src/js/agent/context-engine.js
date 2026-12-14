@@ -180,6 +180,7 @@ export function buildMcpCapabilitiesBlock(servers = [], promptText = '') {
 
 export function filterSchemasForTurn({
   mode = 'dev',
+  interactionType = 'chat',
   brainstorm = false,
   promptText = '',
   mcpServers = [],
@@ -192,7 +193,7 @@ export function filterSchemasForTurn({
   hasRecentCommandError = false,
 } = {}) {
   const prompt = String(promptText || '');
-  const isReadOnlyMode = mode === 'ask' || brainstorm === true;
+  const isReadOnlyMode = interactionType === 'ask' || mode === 'ask' || brainstorm === true;
   const wantsWeb = /@(web)\b|\b(search the web|web search|fetch url|look up online|latest docs|browse url)\b|https?:\/\//i.test(prompt);
   const wantsGit = /\b(git|commit|diff|branch|stash|blame|cherry-pick)\b/i.test(prompt);
   const wantsSkills = (Array.isArray(explicitSkillIds) && explicitSkillIds.length > 0) || /(?:^|\s)\/skill\b/i.test(prompt);
@@ -445,16 +446,17 @@ export async function buildParallelTurnContext({
       new Promise(resolve => setTimeout(() => resolve(fallback), latencyBudgetMs)),
     ]);
 
+  const execMode = (state.agentMode === 'agent_pro' || state.agentMode === 'dev' || state.agentMode === 'user') ? state.agentMode : 'dev';
   const [memRes, infoRes, ramRes, graphRes] = await Promise.allSettled([
     workspaceRoot
-      ? withBudget(invoke('execute_tool', { name: 'search_project_memory', arguments: { query: queryStr }, mode: 'ask' }), [])
+      ? withBudget(invoke('execute_tool', { name: 'search_project_memory', arguments: { query: queryStr }, mode: execMode }), [])
       : Promise.resolve([]),
     workspaceRoot
-      ? withBudget(invoke('execute_tool', { name: 'query_information_directory', arguments: { query: queryStr }, mode: 'ask' }), null)
+      ? withBudget(invoke('execute_tool', { name: 'query_information_directory', arguments: { query: queryStr }, mode: execMode }), null)
       : Promise.resolve(null),
     withBudget(invoke('recall_ram_context_chunks', { queryOrPath: queryStr, sessionId, limit: 3 }), []),
     workspaceRoot && entities[0]
-      ? withBudget(invoke('execute_tool', { name: 'query_code_graph', arguments: { symbol: entities[0] }, mode: 'ask' }), null)
+      ? withBudget(invoke('execute_tool', { name: 'query_code_graph', arguments: { symbol: entities[0] }, mode: execMode }), null)
       : Promise.resolve(null),
   ]);
 

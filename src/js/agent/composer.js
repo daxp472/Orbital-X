@@ -1051,7 +1051,11 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
     }
     case 'permissions': {
       const target = arg.trim().toLowerCase();
-      if (['agent_pro', 'dev', 'user', 'ask'].includes(target)) {
+      if (target === 'ask' || target === 'chat') {
+        switchComposerMode(target);
+        return;
+      }
+      if (['agent_pro', 'dev', 'user'].includes(target)) {
         switchMode(target);
       } else {
         document.getElementById('header-mode-pill')?.click();

@@ -1023,16 +1023,21 @@ export { MODE_DESCRIPTIONS };
 
 
 export async function switchMode(newMode) {
+  if (String(newMode || '').toLowerCase() === 'ask') {
+    switchComposerMode('ask');
+    return;
+  }
+  const normalizedMode = ['agent_pro', 'dev', 'user'].includes(newMode) ? newMode : 'dev';
   // H6: leaving Agent Pro mid-task stops the agent — confirm first
-  if (state.agentMode === 'agent_pro' && newMode !== 'agent_pro' && isLoopRunning) {
-    if (!(await showConfirmDialog('Mode Change', `Are you sure? The agent will stop when switching from Agent Pro to ${newMode === 'dev' ? 'Dev' : 'User'} mode.`, 'Switch Mode'))) {
+  if (state.agentMode === 'agent_pro' && normalizedMode !== 'agent_pro' && isLoopRunning) {
+    if (!(await showConfirmDialog('Mode Change', `Are you sure? The agent will stop when switching from Agent Pro to ${normalizedMode === 'dev' ? 'Dev' : 'User'} mode.`, 'Switch Mode'))) {
       return;
     }
   }
-  state.agentMode = newMode;
+  state.agentMode = normalizedMode;
   try {
-    if (newMode !== 'ask') localStorage.setItem('orbital_last_exec_mode', newMode);
-    localStorage.setItem('orbital_mode', newMode);
+    localStorage.setItem('orbital_last_exec_mode', normalizedMode);
+    localStorage.setItem('orbital_mode', normalizedMode);
     localStorage.setItem('orbital_mode_changed_at', new Date().toISOString());
   } catch (err) { /* quota */ }
   persistState();
@@ -1042,27 +1047,27 @@ export async function switchMode(newMode) {
   const headerPill = document.getElementById('header-mode-pill');
   const headerText = document.getElementById('header-mode-text');
 
-  if (headerPill) headerPill.setAttribute('class', 'mode-pill ' + newMode);
-  if (headerText) headerText.textContent = getModeDisplayName(newMode).toUpperCase();
+  if (headerPill) headerPill.setAttribute('class', 'mode-pill ' + normalizedMode);
+  if (headerText) headerText.textContent = getModeDisplayName(normalizedMode).toUpperCase();
 
   // Sync active option in the Mode Switcher dropdown
   document.querySelectorAll('#mode-switcher-dropdown .mode-option').forEach(opt => {
-    opt.classList.toggle('active', opt.dataset.mode === newMode);
+    opt.classList.toggle('active', opt.dataset.mode === normalizedMode);
   });
 
   // Update greeting ready card in timeline if present
   const readyCardBody = document.querySelector('#agent-timeline .timeline-card.assistant-msg .timeline-card-body');
   if (readyCardBody && readyCardBody.textContent.includes('Orbital X is connected and ready')) {
-    const desc = newMode === 'agent_pro'
+    const desc = normalizedMode === 'agent_pro'
       ? 'Autonomous execution runs without approval cards; destructive actions still prompt.'
-      : (newMode === 'user'
+      : (normalizedMode === 'user'
         ? 'Safest mode — every tool call, file edit, and command will prompt you for approval.'
         : 'Routine inspections run smoothly; file edits and commands will prompt you with an Approval Card.');
-    readyCardBody.innerHTML = `Orbital X is connected and ready. You are in <strong>${getModeDisplayName(newMode)} Mode</strong>. ${desc}`;
+    readyCardBody.innerHTML = `Orbital X is connected and ready. You are in <strong>${getModeDisplayName(normalizedMode)} Mode</strong>. ${desc}`;
   }
 
   if (!isLoopRunning) {
-    updateStatusBarAgentStatus(getModeDisplayName(newMode));
+    updateStatusBarAgentStatus(getModeDisplayName(normalizedMode));
   }
 
   notify('modeChanged', newMode);
@@ -1359,7 +1364,7 @@ export async function handleSend() {
   try {
     // If the prompt explicitly asks to write/create code in a file, enrich prompt with directive
     let effectivePrompt = promptText;
-    if (state.agentMode !== 'ask') {
+    if (state.ai?.interactionType !== 'ask' && state.agentMode !== 'ask') {
       const isFileWriteRequest = /\b(write|create|save|put|add|generate|make|build|implement|code)\b/i.test(promptText);
       if (isFileWriteRequest && !effectivePrompt.includes('write_file')) {
         effectivePrompt += ' (Instruction: You must use the write_file tool to write this file directly to disk. Do not output code into chat without saving to file.)';
@@ -1589,11 +1594,16 @@ IMPORTANT INSTRUCTION: Call update_task_status(task_id="${activeTask.id}", statu
   // System prompt — deliberately concise. Full tool schemas are transmitted
   // natively via function calling; duplicating them here wastes local-model
   // context on every request.
-  const isAskMode = state.ai?.interactionType === 'ask' || state.agentMode === 'ask';
-  const effectivePolicyMode = isAskMode ? 'ask' : (state.agentMode === 'ask' ? 'dev' : (state.agentMode || 'dev'));
+  const isAskMode = state.ai?.interactionType === 'ask';
+  const effectivePolicyMode = ['agent_pro', 'dev', 'user'].includes(state.agentMode)
+    ? state.agentMode
+    : (localStorage.getItem('orbital_last_exec_mode') || 'dev');
+  if (state.agentMode !== effectivePolicyMode) {
+    state.agentMode = effectivePolicyMode;
+  }
   const modeInstructions = isAskMode
-    ? `## MODE: ASK (READ-ONLY Q&A)\nRead-only inspection only (\`read_file\`, \`search_files\`, \`find_symbol\`, \`recall_ram_context\`). Never call write/patch/delete/run_command; put suggested code in chat markdown.`
-    : `## MODE: AGENT ${effectivePolicyMode.toUpperCase()} (FULL MUTATIONS)\nWhen creating/editing code, call \`write_file\` or \`patch_file\` directly — never leave code only in chat markdown.`;
+    ? `## TYPE: ASK (READ-ONLY Q&A) | MODE: ${effectivePolicyMode.toUpperCase()}\nRead-only inspection only (\`read_file\`, \`search_files\`, \`find_symbol\`, \`recall_ram_context\`). Never call write/patch/delete/run_command; put suggested code in chat markdown.`
+    : `## TYPE: CHAT | MODE: AGENT ${effectivePolicyMode.toUpperCase()} (FULL MUTATIONS)\nWhen creating/editing code, call \`write_file\` or \`patch_file\` directly — never leave code only in chat markdown.`;
 
   const conversationalContinuityBlock = activeExecutionMemory.lastTurn ? `\n\n## MULTI-TURN CONVERSATIONAL CONTINUITY (COPILOT / ANTIGRAVITY GROUNDING):
 • Preceding User Instruction: "${activeExecutionMemory.lastTurn.userPrompt}"
@@ -1616,6 +1626,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   const parallelEnabledFlag = !isAskMode && (state.ai?.parallelAgents?.enabled !== false);
   const schemaPlan = filterSchemasForTurn({
     mode: effectivePolicyMode,
+    interactionType: isAskMode ? 'ask' : 'chat',
     brainstorm: isBrainstorm,
     promptText: initialUserPrompt,
     mcpServers: cachedMcp,
@@ -1665,7 +1676,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   }
 
   const initialTurnIntent = classifyTurnIntent({
-    mode: effectivePolicyMode,
+    mode: isAskMode ? 'ask' : effectivePolicyMode,
     brainstorm: isBrainstorm,
     promptText: initialUserPrompt,
   });
@@ -2095,7 +2106,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       // Intent-Aware Tool-First Guard & Deterministic Prose-to-Tool Auto-Bridge
       const hasAlreadyWrittenFiles = (sessionToolTally['write_file'] || 0) > 0 || (sessionToolTally['patch_file'] || 0) > 0 || turnModifiedFiles.size > 0;
       const turnIntent = classifyTurnIntent({
-        mode: effectivePolicyMode,
+        mode: isAskMode ? 'ask' : effectivePolicyMode,
         brainstorm: isBrainstorm,
         promptText: initialUserPrompt,
       });
@@ -3134,10 +3145,11 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
     console.warn(`[Evidence Validation] ${preCheck.advisory}`);
   }
 
-  // 1. Evaluate policy in Rust
-  const policyMode = (state.ai?.interactionType === 'ask' || state.agentMode === 'ask')
-    ? 'ask'
-    : (state.agentMode === 'ask' ? 'dev' : (state.agentMode || 'dev'));
+  // 1. Evaluate policy in Rust (MODE is strictly 'agent_pro' | 'dev' | 'user'; Ask is enforced via interactionType)
+  const isAskInteraction = state.ai?.interactionType === 'ask';
+  const policyMode = ['agent_pro', 'dev', 'user'].includes(state.agentMode)
+    ? state.agentMode
+    : (localStorage.getItem('orbital_last_exec_mode') || 'dev');
   const decision = await invoke('evaluate_tool_policy', {
     toolName: name,
     target,
@@ -3153,12 +3165,29 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
     return { error: `Security Policy Violation: ${decision.reason}` };
   }
 
-  // Task 3: Brainstorm mode — block mutating tool calls
+  // Task 3: Ask Type or Brainstorm mode — block mutating tool calls
   const isBrainstorm = (getAgentFlags().brainstorm ?? state.ai.settings?.brainstormEnabled) === true;
   const MUTATING_TOOLS_DENYLIST = ['write_file', 'patch_file', 'create_file', 'delete_file',
     'run_command', 'bash', 'execute', 'shell', 'edit_file', 'create_directory',
     'delete_directory', 'delete_folder', 'rename_file', 'batch_delete_files',
-    'vfs_shadow_write', 'vfs_commit', 'vfs_rollback'];
+    'vfs_shadow_write', 'vfs_delete_file', 'vfs_commit', 'vfs_rollback', 'apply_diff',
+    'move_workspace_entry', 'copy_workspace_entry'];
+  if (isAskInteraction && MUTATING_TOOLS_DENYLIST.includes(name)) {
+    updateToolBoxStatus(toolBoxId, 'Blocked (Ask Type — Read-Only)', 'denied');
+    invoke('log_agentic_event', {
+      entry: {
+        event_type: 'POLICY_DECISION',
+        interaction_type: 'Ask',
+        mode: policyMode,
+        tool_name: name,
+        target_path: target || null,
+        policy_decision: 'BLOCKED (Interaction Type is Ask — Read-Only)',
+        outcome: 'blocked',
+      },
+      flushImmediately: true,
+    }).catch(() => {});
+    return { error: `Ask Type is Read-Only: '${name}' cannot modify files or run commands. Switch Interaction Type to Chat to apply changes.` };
+  }
   if (isBrainstorm && (MUTATING_TOOLS_DENYLIST.includes(name) || hasParallelWriteScope)) {
     updateToolBoxStatus(toolBoxId, 'Blocked (Brainstorm Mode)', 'denied');
     appendTimelineCard('assistant', `[brainstorm mode] File mutations disabled — plan only. Use read-only tools and present your plan.`);
@@ -3818,8 +3847,10 @@ export async function executePlanPhases(plan, card) {
                 ? nextTask.files
                 : (modifiedArr.length > 0 ? modifiedArr : []);
 
-              const isAskActive = state.ai?.interactionType === 'ask' || state.agentMode === 'ask';
-              const policyMode = isAskActive ? 'ask' : (state.agentMode === 'ask' ? 'dev' : (state.agentMode || 'dev'));
+              const isAskActive = state.ai?.interactionType === 'ask';
+              const policyMode = ['agent_pro', 'dev', 'user'].includes(state.agentMode)
+                ? state.agentMode
+                : (localStorage.getItem('orbital_last_exec_mode') || 'dev');
               const val = await invoke('execute_tool', {
                 name: 'validate_changes',
                 arguments: { files: filesToCheck },
@@ -4422,8 +4453,8 @@ async function executeSubagentWorker({ task, goal, clusterId, contextIsolation, 
 
 export async function runParallelSubagents(args = {}, { turnCard = null } = {}) {
   const cfg = state.ai?.parallelAgents || { enabled: true, maxConcurrency: 3, modelRouting: 'auto', contextIsolation: true };
-  if (state.agentMode === 'ask') {
-    return { error: 'Parallel multi-agent subagents are disabled in Ask mode. Use read-only tools directly.' };
+  if (state.ai?.interactionType === 'ask') {
+    return { error: 'Parallel multi-agent subagents are disabled in Ask type. Switch to Chat to use subagents.' };
   }
   if (cfg.enabled === false) {
     return { error: 'Parallel multi-agent subagents are disabled in Settings -> Developer. Proceed sequentially.' };

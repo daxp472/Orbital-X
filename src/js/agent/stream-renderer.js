@@ -237,7 +237,7 @@ export function updateStatusBarAgentStatus(statusText = null) {
   if (sbItem) {
     const dot = sbItem.querySelector('.mode-dot');
     if (dot) {
-      if (state.agentMode === 'ask') {
+      if (state.ai?.interactionType === 'ask') {
         dot.style.backgroundColor = 'var(--accent-purple)';
       } else if (state.agentMode === 'agent_pro') {
         dot.style.backgroundColor = 'var(--accent-purple)';

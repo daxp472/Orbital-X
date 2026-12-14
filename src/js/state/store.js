@@ -2,6 +2,16 @@
 // Orbital X — Central State Store (store.js)
 // ==========================================================================
 
+export function normalizeExecutionMode(mode) {
+  const m = String(mode || '').toLowerCase();
+  if (m === 'agent_pro' || m === 'dev' || m === 'user') return m;
+  try {
+    const fallback = localStorage.getItem('orbital_last_exec_mode');
+    if (fallback === 'agent_pro' || fallback === 'dev' || fallback === 'user') return fallback;
+  } catch (_) {}
+  return 'dev';
+}
+
 export const state = {
   // Workspace info
   workspace: {
@@ -162,9 +172,9 @@ export function loadPersistedState() {
     const savedMode = localStorage.getItem('orbital_mode');
     if (savedMode === 'ask') {
       state.ai.interactionType = 'ask';
-      state.agentMode = localStorage.getItem('orbital_last_exec_mode') || 'dev';
+      state.agentMode = normalizeExecutionMode(localStorage.getItem('orbital_last_exec_mode') || 'dev');
     } else if (savedMode) {
-      state.agentMode = savedMode;
+      state.agentMode = normalizeExecutionMode(savedMode);
     }
     const savedType = localStorage.getItem('orbital_interaction_type');
     if (savedType === 'ask' || savedType === 'chat') {
