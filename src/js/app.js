@@ -91,6 +91,12 @@ export async function enterWorkspace(rootPath) {
     // Update state store
     state.workspace.rootPath = meta.root_path;
     state.workspace.name = meta.name;
+    invoke('log_app_audit_event', {
+      category: 'WORKSPACE',
+      action: `Opened workspace ${meta.name || ''}`,
+      details: meta.root_path,
+      flushImmediately: true,
+    }).catch(() => {});
 
     // Update UI headers
     const headerTitle = document.getElementById('header-workspace-name');

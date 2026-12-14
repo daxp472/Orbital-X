@@ -834,11 +834,11 @@ export function openSettings(targetPaneId) {
   // Local inference engine settings
   const s = state.ai.settings || {};
   const numCtxInput = document.getElementById('cfg-num-ctx');
-  if (numCtxInput) numCtxInput.value = s.numCtx || 32768;
+  if (numCtxInput) numCtxInput.value = s.numCtx || 16384;
   // Model-aware hint: show the cached real limit for the default local model
   const numCtxHint = document.getElementById('numctx-hint');
   if (numCtxHint) {
-    const val = Number(s.numCtx || 32768).toLocaleString();
+    const val = Number(s.numCtx || 16384).toLocaleString();
     numCtxHint.textContent = `Strict user allocation: ${val} tokens are assigned directly to the model as primary context without scaling or downscaling for device RAM/VRAM.`;
   }
   const keepAliveSel = document.getElementById('cfg-keep-alive');
@@ -1011,6 +1011,12 @@ function saveAndClose() {
   }
 
   persistState();
+  invoke('log_app_audit_event', {
+    category: 'SETTINGS',
+    action: 'Saved Settings & config.json',
+    details: `theme=${selectedTheme}, provider=${state.ai?.provider || 'ollama'}, model=${state.ai?.model || ''}`,
+    flushImmediately: true,
+  }).catch(() => {});
   closeSettings();
 }
 
@@ -1058,6 +1064,12 @@ export function applyTheme(themeName) {
       : 'orbit-dark';
   document.documentElement.setAttribute('data-theme', dataTheme);
   document.documentElement.setAttribute('data-theme-name', norm);
+  invoke('log_app_audit_event', {
+    category: 'THEME',
+    action: `Switched theme to ${dataTheme}`,
+    details: `class=${norm}`,
+    flushImmediately: false,
+  }).catch(() => {});
   document.documentElement.classList.remove('theme-dark', 'theme-light', 'theme-hc', 'midnight-blue');
   document.documentElement.classList.add(norm);
   document.body.setAttribute('data-theme', dataTheme);
@@ -2880,7 +2892,62 @@ function loadDevOptionsIntoUI() {
   if (parRoutingEl) parRoutingEl.value = par.modelRouting === 'primary' ? 'primary' : 'auto';
   if (parIsolationEl) parIsolationEl.checked = par.contextIsolation !== false;
   refreshRamCacheSettingsUI();
+  refreshDailyLogsSettingsUI();
   window.dispatchEvent(new CustomEvent('orbital:settings-models-refresh'));
+}
+
+let dailyLogsListenersBound = false;
+async function refreshDailyLogsSettingsUI() {
+  const todayEl = document.getElementById('dev-logs-today-dir');
+  const agenticEl = document.getElementById('dev-logs-agentic-file');
+  const auditEl = document.getElementById('dev-logs-audit-file');
+  const crashEl = document.getElementById('dev-logs-crash-dir');
+  const pillEl = document.getElementById('dev-logs-status-pill');
+  const noteEl = document.getElementById('dev-logs-retention-note');
+  if (!todayEl) return;
+
+  try {
+    const st = await invoke('get_daily_log_status');
+    if (st) {
+      todayEl.textContent = st.today_dir || st.todayDir || '';
+      agenticEl.textContent = st.agentic_log_path || st.agenticLogPath || '';
+      auditEl.textContent = st.app_audit_log_path || st.appAuditLogPath || '';
+      crashEl.textContent = st.crash_logs_dir || st.crashLogsDir || '';
+      const writable = st.writable !== false;
+      if (pillEl) {
+        pillEl.textContent = writable ? 'ACTIVE' : 'ERROR';
+        pillEl.className = `dev-status-pill ${writable ? 'active' : 'disabled'}`;
+      }
+      if (noteEl) {
+        const retDays = st.retention_days ?? st.retentionDays ?? 7;
+        const cleaned = st.last_cleanup_removed ?? st.lastCleanupRemoved ?? 0;
+        noteEl.textContent = `Daily logs auto-delete after ${retDays} days (${cleaned} expired removed) · Crash logs preserved permanently`;
+      }
+    }
+  } catch (_) {}
+
+  if (!dailyLogsListenersBound) {
+    dailyLogsListenersBound = true;
+    document.getElementById('btn-open-today-logs')?.addEventListener('click', async () => {
+      try {
+        await invoke('open_daily_logs_folder');
+        invoke('log_app_audit_event', { category: 'DIAGNOSTICS', action: "Opened Today's Logs folder", details: null, flushImmediately: false }).catch(() => {});
+      } catch (e) {
+        showToast(`Failed to open daily logs folder: ${e}`, 'error');
+      }
+    });
+    document.getElementById('btn-open-crash-logs')?.addEventListener('click', async () => {
+      try {
+        await invoke('open_crash_logs_folder');
+        invoke('log_app_audit_event', { category: 'DIAGNOSTICS', action: 'Opened Crash Logs folder', details: null, flushImmediately: false }).catch(() => {});
+      } catch (e) {
+        showToast(`Failed to open crash logs folder: ${e}`, 'error');
+      }
+    });
+    document.getElementById('btn-refresh-daily-logs')?.addEventListener('click', () => {
+      refreshDailyLogsSettingsUI();
+    });
+  }
 }
 
 let ramCacheListenersBound = false;

@@ -1625,7 +1625,7 @@
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
                 <div class="form-group">
                   <label class="form-label">Context Window (num_ctx)</label>
-                  <input type="number" class="input-text" id="cfg-num-ctx" value="32768" min="1024" max="131072" step="1024" />
+                  <input type="number" class="input-text" id="cfg-num-ctx" value="16384" placeholder="16384" min="1024" max="131072" step="1024" />
                 </div>
                 <div class="form-group">
                   <label class="form-label">Keep Model Loaded</label>
@@ -2385,6 +2385,41 @@
                   <span class="settings-toggle-slider"></span>
                 </label>
               </div>
+            </div>
+          </div>
+
+          <div class="settings-card" id="dev-logs-diagnostics-card">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+              <div>
+                <div class="settings-card-title" style="margin-bottom: 2px;">Logs &amp; Diagnostics</div>
+                <div style="font-size: 11px; color: var(--text-muted);" id="dev-logs-retention-note">Daily logs auto-delete after 7 days · Crash logs are preserved permanently</div>
+              </div>
+              <span class="dev-status-pill active" id="dev-logs-status-pill" style="font-size: 10px;">ACTIVE</span>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr; gap: 6px; margin-bottom: 12px; font-size: 11px; color: var(--text-secondary); background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06); border-radius: 6px; padding: 8px 10px;">
+              <div style="display: flex; justify-content: space-between; gap: 8px;">
+                <span style="color: var(--text-muted);">Today's Log Folder:</span>
+                <code id="dev-logs-today-dir" style="color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">C:\OrbitalX\logs\...</code>
+              </div>
+              <div style="display: flex; justify-content: space-between; gap: 8px;">
+                <span style="color: var(--text-muted);">Agentic Log:</span>
+                <code id="dev-logs-agentic-file" style="color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">agentic_...txt</code>
+              </div>
+              <div style="display: flex; justify-content: space-between; gap: 8px;">
+                <span style="color: var(--text-muted);">App Audit Log:</span>
+                <code id="dev-logs-audit-file" style="color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">app_audit_...txt</code>
+              </div>
+              <div style="display: flex; justify-content: space-between; gap: 8px;">
+                <span style="color: var(--text-muted);">Crash Logs Folder:</span>
+                <code id="dev-logs-crash-dir" style="color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">C:\OrbitalX\crash-logs</code>
+              </div>
+            </div>
+
+            <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+              <button type="button" class="btn btn-primary" id="btn-open-today-logs" style="font-size: 11px; padding: 6px 12px;">Open Today's Logs Folder</button>
+              <button type="button" class="btn btn-secondary" id="btn-open-crash-logs" style="font-size: 11px; padding: 6px 12px;">Open Crash Logs Folder</button>
+              <button type="button" class="btn btn-secondary" id="btn-refresh-daily-logs" style="font-size: 11px; padding: 6px 12px;">Refresh</button>
             </div>
           </div>
         </div>

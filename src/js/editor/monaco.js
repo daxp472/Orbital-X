@@ -4762,6 +4762,12 @@ export async function acceptVfsFile(filePath, fallbackMeta = null) {
         description: 'Accepted AI Changes via VFS Review'
       });
     }
+    invoke('log_app_audit_event', {
+      category: 'VFS',
+      action: 'Accepted VFS file change',
+      details: filePath,
+      flushImmediately: true,
+    }).catch(() => {});
   } catch (e) {
     console.error('VFS accept error:', e);
     const { showToast } = await import('../services/notifications.js');
@@ -4826,6 +4832,12 @@ export async function rejectVfsFile(filePath, fallbackMeta = null) {
       originalContent: originalContent,
       isNew: isNew
     });
+    invoke('log_app_audit_event', {
+      category: 'VFS',
+      action: 'Rejected VFS file change',
+      details: filePath,
+      flushImmediately: true,
+    }).catch(() => {});
   } catch (e) {
     console.error('VFS reject error:', e);
     try { await invoke('vfs_rollback_file', { path: filePath }); } catch (_) {}
