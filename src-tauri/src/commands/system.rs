@@ -101,8 +101,14 @@ pub fn orbital_core_dir() -> std::path::PathBuf {
     portable::orbital_data_dir()
 }
 
-fn default_crash_log_dir() -> std::path::PathBuf {
+pub fn default_crash_log_dir() -> std::path::PathBuf {
     let dir = orbital_core_dir().join("crash-logs");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn default_daily_logs_dir() -> std::path::PathBuf {
+    let dir = orbital_core_dir().join("logs");
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -258,6 +264,62 @@ pub fn open_in_explorer(path: Option<String>, state: State<'_, AppState>) -> Res
         let _ = std::process::Command::new("xdg-open").arg(target).spawn();
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn log_agentic_event(
+    entry: crate::logger::AgenticLogEntry,
+    flush_immediately: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let flush = flush_immediately.unwrap_or(false);
+    if let Ok(mut dlog) = state.daily_logger.lock() {
+        dlog.log_agentic(entry, flush);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn log_app_audit_event(
+    category: String,
+    action: String,
+    details: Option<String>,
+    flush_immediately: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let flush = flush_immediately.unwrap_or(false);
+    if let Ok(mut dlog) = state.daily_logger.lock() {
+        dlog.log_audit(&category, &action, details.as_deref(), flush);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_daily_log_status(state: State<'_, AppState>) -> Result<crate::logger::DailyLogStatus, String> {
+    let dlog = state.daily_logger.lock().map_err(|e| e.to_string())?;
+    Ok(dlog.status())
+}
+
+#[tauri::command]
+pub fn open_daily_logs_folder(state: State<'_, AppState>) -> Result<String, String> {
+    let today_dir = {
+        let mut dlog = state.daily_logger.lock().map_err(|e| e.to_string())?;
+        dlog.flush_all();
+        dlog.today_dir()
+    };
+    let _ = std::fs::create_dir_all(&today_dir);
+    let path_str = today_dir.to_string_lossy().to_string();
+    open_in_explorer(Some(path_str.clone()), state)?;
+    Ok(path_str)
+}
+
+#[tauri::command]
+pub fn open_crash_logs_folder(state: State<'_, AppState>) -> Result<String, String> {
+    let dir = default_crash_log_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path_str = dir.to_string_lossy().to_string();
+    open_in_explorer(Some(path_str.clone()), state)?;
+    Ok(path_str)
 }
 
 #[tauri::command]

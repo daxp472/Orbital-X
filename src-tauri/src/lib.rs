@@ -5,6 +5,7 @@ pub mod commands;
 pub mod context_cache;
 pub mod diagnostics;
 pub mod isolation;
+pub mod logger;
 pub mod lsp;
 pub mod mcp;
 pub mod persona;
@@ -50,6 +51,7 @@ pub struct AppState {
     pub mcp_manager: Arc<mcp::McpManager>,
     pub lsp_manager: Arc<lsp::LspManager>,
     pub context_cache: Arc<RwLock<context_cache::RamContextStore>>,
+    pub daily_logger: Arc<Mutex<logger::DailyLogManager>>,
     pub is_shutting_down: Arc<AtomicBool>,
     pub shutdown_complete: Arc<AtomicBool>,
     pub shutdown_frontend_notify: Arc<tokio::sync::Notify>,
@@ -62,6 +64,10 @@ impl AppState {
         let lsp_manager = lsp::LspManager::new();
         let (ram_enabled, ram_gb) = commands::system::read_ram_cache_config_sync();
         let context_cache = Arc::new(RwLock::new(context_cache::RamContextStore::new(ram_enabled, ram_gb)));
+        let daily_logger = Arc::new(Mutex::new(logger::DailyLogManager::new(
+            commands::system::default_daily_logs_dir(),
+            commands::system::default_crash_log_dir(),
+        )));
         Self {
             workspace: Arc::new(Mutex::new(WorkspaceService::new())),
             active_mode: Arc::new(RwLock::new(AgentMode::Dev)),
@@ -77,6 +83,7 @@ impl AppState {
             mcp_manager,
             lsp_manager,
             context_cache,
+            daily_logger,
             is_shutting_down: Arc::new(AtomicBool::new(false)),
             shutdown_complete: Arc::new(AtomicBool::new(false)),
             shutdown_frontend_notify: Arc::new(tokio::sync::Notify::new()),
@@ -127,6 +134,13 @@ pub async fn run_graceful_shutdown_sequence(app: AppHandle) {
             cache.purge_and_shrink();
         }
 
+        // Flush daily logs and run 7-day retention cleanup (crash-logs untouched)
+        if let Ok(mut dlog) = state.daily_logger.lock() {
+            dlog.log_audit("APP", "Graceful IDE shutdown completed", None, false);
+            dlog.cleanup_expired_daily_logs();
+            dlog.flush_all();
+        }
+
         // Step D: Tear down child LSP servers, stdio MCP servers, and PTY terminals cleanly
         let lsp = state.lsp_manager.clone();
         let mcp = state.mcp_manager.clone();
@@ -171,6 +185,10 @@ pub fn run() {
             let state = app.state::<AppState>();
             state.mcp_manager.set_app_handle(app.handle().clone());
             state.lsp_manager.set_app_handle(app.handle().clone());
+            logger::spawn_background_flush_task(state.daily_logger.clone());
+            if let Ok(mut dlog) = state.daily_logger.lock() {
+                dlog.log_audit("APP", "Orbital X IDE started", None, true);
+            }
             mcp::McpManager::spawn_health_monitor(state.mcp_manager.clone());
             let mcp_mgr = state.mcp_manager.clone();
             tauri::async_runtime::spawn(async move {
@@ -384,7 +402,12 @@ pub fn run() {
             commands::lsp::lsp_references,
             commands::lsp::lsp_get_status,
             commands::lsp::lsp_get_diagnostics,
-            commands::lsp::lsp_restart_server
+            commands::lsp::lsp_restart_server,
+            commands::system::log_agentic_event,
+            commands::system::log_app_audit_event,
+            commands::system::get_daily_log_status,
+            commands::system::open_daily_logs_folder,
+            commands::system::open_crash_logs_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
