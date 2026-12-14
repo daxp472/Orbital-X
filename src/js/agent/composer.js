@@ -407,8 +407,20 @@ export function initComposerBindings({ sendBtn, stopBtn, inputElem, isBusyFn }) 
 // Active Execution & Decision Memory — persists across context compactions to stop hallucinations & question repetition
 
 export function switchComposerMode(mode) {
-  const isAsk = mode === 'ask';
-  state.agentMode = isAsk ? 'ask' : (state.agentMode === 'ask' ? 'dev' : state.agentMode);
+  const isAsk = String(mode || '').toLowerCase() === 'ask';
+  const nextType = isAsk ? 'ask' : 'chat';
+  if (!state.ai) state.ai = {};
+  state.ai.interactionType = nextType;
+
+  // Preserve the user's Execution Mode ('user' | 'dev' | 'agent_pro') across Ask <-> Chat toggles
+  if (!state.agentMode || state.agentMode === 'ask') {
+    const restored = localStorage.getItem('orbital_last_exec_mode') || 'dev';
+    state.agentMode = ['user', 'dev', 'agent_pro'].includes(restored) ? restored : 'dev';
+  }
+  try {
+    localStorage.setItem('orbital_interaction_type', nextType);
+    localStorage.setItem('orbital_mode', state.agentMode);
+  } catch (_) {}
 
   const askBtn = document.getElementById('btn-mode-ask');
   const chatBtn = document.getElementById('btn-mode-chat');
@@ -424,8 +436,14 @@ export function switchComposerMode(mode) {
       : 'Ask Orbital X to edit, test, or code...';
   }
 
-  updateStatusBarAgentStatus(isAsk ? 'Ask Mode (Read-Only)' : getModeDisplayName());
-  showToast(isAsk ? 'Switched to Ask Mode: Read-only Q&A & explanations' : 'Switched to Chat Mode: Full software engineering & file editing', 'info', 2000);
+  updateStatusBarAgentStatus(isAsk ? `Ask Mode (${getModeDisplayName()})` : getModeDisplayName());
+  showToast(
+    isAsk
+      ? 'Switched to Ask (Read-Only Q&A)'
+      : `Switched to Chat (${getModeDisplayName()} Mode)`,
+    'info',
+    2000
+  );
 }
 
 
@@ -834,6 +852,12 @@ function getStepperValueLabel(cmd) {
 export async function executeSlashCommandHandler(expanded, inputEl) {
   const { handler, arg = '' } = expanded || {};
   const flags = getAgentFlags();
+  invoke('log_app_audit_event', {
+    category: 'SLASH_CMD',
+    action: `Executed /${handler || 'unknown'}`,
+    details: arg ? String(arg).slice(0, 200) : null,
+    flushImmediately: false,
+  }).catch(() => {});
 
   switch (handler) {
     case 'clear': {
@@ -904,7 +928,7 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
       }
       const cfg = state.ai.parallelAgents;
       const stats = getSubagentTelemetry();
-      const modeBlocked = state.agentMode === 'ask';
+      const modeBlocked = state.ai?.interactionType === 'ask' || state.agentMode === 'ask';
       const statusLabel = modeBlocked ? 'PAUSED (ASK MODE)' : (cfg.enabled !== false ? 'ENABLED' : 'DISABLED');
       const statusCls = modeBlocked ? 'warn' : (cfg.enabled !== false ? 'ok' : 'err');
       const html = `
@@ -1066,9 +1090,18 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
         }).join('');
         const html = `
           <div class="ox-doctor-card">
-            <div class="ox-card-hdr"><span>🩺 Orbital Doctor</span><span class="ox-doc-badge ${badgeCls}">${escapeHtml(String(res.overallStatus || 'unknown').toUpperCase())}</span></div>
+            <div class="ox-card-hdr">
+              <span>🩺 Orbital Doctor</span>
+              <span style="display:flex;align-items:center;gap:8px;">
+                <button type="button" class="btn btn-secondary ox-doctor-open-logs-btn" style="font-size:11px;padding:3px 9px;" onclick="window.__orbitalOpenDailyLogs && window.__orbitalOpenDailyLogs()">Open Today's Logs</button>
+                <span class="ox-doc-badge ${badgeCls}">${escapeHtml(String(res.overallStatus || 'unknown').toUpperCase())}</span>
+              </span>
+            </div>
             <div class="ox-doc-list">${rows}</div>
           </div>`;
+        window.__orbitalOpenDailyLogs = async () => {
+          try { await invoke('open_daily_logs_folder'); } catch (e) { showToast(`Failed to open logs: ${e}`, 'error'); }
+        };
         appendTimelineCard('assistant', html, Date.now(), { rawHtml: true });
       } catch (err) {
         appendTimelineCard('assistant', `Orbital Doctor failed: ${err}`, Date.now());

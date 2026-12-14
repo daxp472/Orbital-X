@@ -29,6 +29,7 @@ export const state = {
 
   // Selected Provider & Models
   ai: {
+    interactionType: 'chat', // 'chat' | 'ask' (two-axis: independent of agentMode 'user'|'dev'|'agent_pro')
     provider: 'ollama', // 'ollama' | 'anthropic' | 'openai' | 'gemini'
     model: 'llama3',
     endpoint: 'http://127.0.0.1:11434',
@@ -48,7 +49,7 @@ export const state = {
     },
     // Inference settings applied to every dispatch (see providers.rs DispatchOptions)
     settings: {
-      numCtx: 32768,       // local model context window (default 32k)
+      numCtx: 16384,       // local model context window (default 16k)
       keepAlive: '30m',    // '5m' | '30m' | '2h' | 'forever'
       temperature: 0.7,
       numPredict: 2048,    // max generated tokens per turn
@@ -159,7 +160,16 @@ export function loadPersistedState() {
     }
 
     const savedMode = localStorage.getItem('orbital_mode');
-    if (savedMode) state.agentMode = savedMode;
+    if (savedMode === 'ask') {
+      state.ai.interactionType = 'ask';
+      state.agentMode = localStorage.getItem('orbital_last_exec_mode') || 'dev';
+    } else if (savedMode) {
+      state.agentMode = savedMode;
+    }
+    const savedType = localStorage.getItem('orbital_interaction_type');
+    if (savedType === 'ask' || savedType === 'chat') {
+      state.ai.interactionType = savedType;
+    }
 
     const savedProvider = localStorage.getItem('orbital_provider');
     if (savedProvider) state.ai.provider = savedProvider;
@@ -181,8 +191,8 @@ export function loadPersistedState() {
     if (savedAiSettings) {
       try {
         const parsed = JSON.parse(savedAiSettings);
-        if (parsed && Number(parsed.numCtx) === 8192 && localStorage.getItem('orbital_num_ctx_user_set') !== 'true') {
-          parsed.numCtx = 32768;
+        if (parsed && (Number(parsed.numCtx) === 8192 || Number(parsed.numCtx) === 32768) && localStorage.getItem('orbital_num_ctx_user_set') !== 'true') {
+          parsed.numCtx = 16384;
         }
         state.ai.settings = { ...state.ai.settings, ...parsed };
       } catch (e) { /* keep defaults */ }
