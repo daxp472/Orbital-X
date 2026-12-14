@@ -230,7 +230,46 @@ let diagErrorPaths = new Set(); // relPath with Monaco error markers
 let isFilterBarOpen = false;
 
 function normalizeRelPath(p) {
-  return String(p || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  let s = String(p || '').replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+  const root = String(state.workspace?.rootPath || '').replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/\/+$/, '');
+  if (root && s.toLowerCase().startsWith(root.toLowerCase() + '/')) {
+    s = s.slice(root.length + 1);
+  }
+  return s.replace(/^\.\//, '').replace(/^\/+/, '');
+}
+
+let vfsStagedMap = new Map();
+
+function mergeVfsStagedNodesIntoTree(treeNode) {
+  if (!treeNode || !Array.isArray(treeNode.children) || vfsStagedMap.size === 0) return;
+  for (const [relPath, kind] of vfsStagedMap.entries()) {
+    if (!relPath || kind === 'deleted') continue;
+    const parts = relPath.split('/').filter(Boolean);
+    if (parts.length === 0) continue;
+    let cur = treeNode;
+    for (let i = 0; i < parts.length; i++) {
+      const seg = parts[i];
+      const isFile = i === parts.length - 1;
+      const partialRel = parts.slice(0, i + 1).join('/');
+      if (!Array.isArray(cur.children)) cur.children = [];
+      let child = cur.children.find(c => String(c.name || '').toLowerCase() === seg.toLowerCase());
+      if (!child) {
+        child = {
+          name: seg,
+          path: partialRel,
+          is_directory: !isFile,
+          children: isFile ? null : [],
+          is_vfs_staged: true,
+        };
+        cur.children.push(child);
+        cur.children.sort((a, b) => {
+          if (Boolean(a.is_directory) !== Boolean(b.is_directory)) return a.is_directory ? -1 : 1;
+          return String(a.name || '').localeCompare(String(b.name || ''));
+        });
+      }
+      cur = child;
+    }
+  }
 }
 
 async function refreshGitAndDiagMaps() {
@@ -287,6 +326,20 @@ async function refreshGitAndDiagMaps() {
   gitStatusMap = nextStatus;
   gitDirBubbles = nextBubbles;
   diagErrorPaths = nextDiags;
+
+  const nextVfs = new Map();
+  try {
+    const diffs = await invoke('vfs_get_pending_diffs');
+    if (Array.isArray(diffs)) {
+      for (const d of diffs) {
+        const rel = normalizeRelPath(d?.path || '');
+        if (!rel) continue;
+        const status = d?.is_deleted ? 'deleted' : (d?.is_new_file ? 'created' : 'modified');
+        nextVfs.set(rel, status);
+      }
+    }
+  } catch (_) {}
+  vfsStagedMap = nextVfs;
 }
 
 export async function refreshFileTree() {
@@ -304,6 +357,7 @@ export async function refreshFileTree() {
       refreshGitAndDiagMaps(),
     ]);
     state.workspace.files = tree;
+    mergeVfsStagedNodesIntoTree(tree);
     renderTree(tree, container, { selectedPath, savedScrollTop });
     if (treeFilter) applyTreeFilter();
   } catch (e) {
@@ -399,15 +453,24 @@ function buildNodeElement(node, parentElem, indentLevel) {
   label.style.whiteSpace = 'nowrap';
   nodeRow.appendChild(label);
 
-  // Git status & diagnostic badges (right-aligned)
+  // Git status, VFS staged, & diagnostic badges (right-aligned)
   const relKey = normalizeRelPath(node.path);
   const gitCode = gitStatusMap.get(relKey);
+  const vfsStatus = vfsStagedMap.get(relKey) || (node.is_vfs_staged && !node.is_directory ? 'created' : null);
   const hasDirBubble = node.is_directory && gitDirBubbles.has(relKey);
   const hasDiag = diagErrorPaths.has(relKey);
 
-  if (gitCode || hasDirBubble || hasDiag) {
+  if (gitCode || vfsStatus || hasDirBubble || hasDiag) {
     const badges = document.createElement('span');
     badges.className = 'tree-node-badges';
+    if (vfsStatus) {
+      const vfsEl = document.createElement('span');
+      vfsEl.className = 'tree-vfs-badge';
+      vfsEl.title = `Staged in VFS (${vfsStatus}) — pending Accept/Reject`;
+      vfsEl.textContent = 'Staged (VFS)';
+      vfsEl.style.cssText = 'font-size:9px;font-weight:600;padding:1px 5px;border-radius:4px;background:rgba(79,124,255,0.18);color:#8ab4ff;border:1px solid rgba(79,124,255,0.35);white-space:nowrap;';
+      badges.appendChild(vfsEl);
+    }
     if (hasDiag) {
       const diagEl = document.createElement('span');
       diagEl.className = 'tree-diag-badge';
@@ -1584,6 +1647,8 @@ function scheduleTreeRefresh() {
 
 // Agent writes via the write/patch tools
 window.addEventListener('orbital:file-written', scheduleTreeRefresh);
+window.addEventListener('orbital:vfs-files-staged', scheduleTreeRefresh);
+window.addEventListener('orbital:vfs-reviewed', scheduleTreeRefresh);
 
 // Broader mutations: deletes, renames, directory creates, batch deletes,
 // git operations that change the tree, checkpoint restores

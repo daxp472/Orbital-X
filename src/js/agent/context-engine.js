@@ -66,7 +66,7 @@ export function estimateMessagesTokens(messages = []) {
   return total;
 }
 
-export function needsAutoCompaction(messages, numCtx = 32768, systemPromptTokens = 0) {
+export function needsAutoCompaction(messages, numCtx = 16384, systemPromptTokens = 0) {
   const used = estimateMessagesTokens(messages) + systemPromptTokens;
   return used >= Math.floor(numCtx * 0.82);
 }
@@ -338,7 +338,7 @@ Engineer production-ready code without rushing or cutting corners across all req
 5. Database & Security: normalized schemas, indexes, constraints, parameterized SQL only, safe migrations, row-level access control.
 
 Rules:
-- Act via tools (\`write_file\`, \`patch_file\`, \`delete_file\`); never dump multi-file code in prose; keep commentary crisp (2–4 sentences).
+- Act via tools (\`write_file\`, \`patch_file\`, \`delete_file\`); if native tool calling is unavailable, wrap each complete file in \`<file path="relative/path/to/file.ext">...</file>\` XML tags. Never dump raw untagged multi-file code in prose; keep commentary crisp (2–4 sentences).
 - Explore \`package.json\`/\`Cargo.toml\` and read targets before editing; preserve real logic, use \`patch_file\` for edits and \`write_file\` for new files.
 - Verify multi-file edits (\`>=2\`) with build/type/test/LSP checks before concluding, and self-heal errors.
 - Respect \`Ask\`/\`Brainstorm\` discussion intents by explaining cleanly without forcing mutations.
@@ -711,11 +711,11 @@ export function getEffectiveNumCtx() {
   if (userPinned && Number.isFinite(n) && n >= 1024) {
     return n;
   }
-  if (modelCap >= 8192) {
-    return Math.min(modelCap, 131072);
+  if (!Number.isFinite(n) || n < 1024 || n === 8192 || n === 32768) {
+    return 16384;
   }
-  if (!Number.isFinite(n) || n < 1024 || n === 8192) {
-    return 32768;
+  if (modelCap >= 8192) {
+    return Math.min(modelCap, 16384);
   }
   return n;
 }

@@ -1661,17 +1661,21 @@ export function beginStreamingCard(opts = {}) {
 
   const maskMultiFileDumpsForStream = (markdownText) => {
     if (!suppressCodeDumps) return { html: formatMarkdown(markdownText, { streaming: true }), masked: false };
-    const matches = [...String(markdownText || '').matchAll(/```[a-zA-Z0-9_.-]*\r?\n([\s\S]*?)(?:```|$)/g)];
-    if (matches.length === 0) {
-      return { html: formatMarkdown(markdownText, { streaming: true }), masked: false };
+    const text = String(markdownText || '');
+    const fenceMatches = [...text.matchAll(/```[a-zA-Z0-9_.-]*\r?\n([\s\S]*?)(?:```|$)/g)];
+    const xmlMatches = [...text.matchAll(/<file\s+path=["'][^"']+["']\s*>([\s\S]*?)(?:<\/file>|$)/gi)];
+    if (fenceMatches.length === 0 && xmlMatches.length === 0) {
+      return { html: formatMarkdown(text, { streaming: true }), masked: false };
     }
-    const totalLines = matches.reduce((sum, m) => sum + String(m[1] || '').split(/\r?\n/).length, 0);
-    const hasFileHint = matches.some((m) => /(?:\/\/|#|\/\*|<!--|--)\s*(?:filepath|filename|file)?\s*[:=]?\s*[a-zA-Z0-9_./ \\-]+\.[a-zA-Z0-9]+/i.test(m[1] || ''));
-    if (matches.length < 2 && totalLines < 10 && !hasFileHint) {
-      return { html: formatMarkdown(markdownText, { streaming: true }), masked: false };
+    const totalLines = fenceMatches.reduce((sum, m) => sum + String(m[1] || '').split(/\r?\n/).length, 0)
+      + xmlMatches.reduce((sum, m) => sum + String(m[1] || '').split(/\r?\n/).length, 0);
+    const hasFileHint = xmlMatches.length > 0 || fenceMatches.some((m) => /(?:\/\/|#|\/\*|<!--|--)\s*(?:filepath|filename|file)?\s*[:=]?\s*[a-zA-Z0-9_./ \\-]+\.[a-zA-Z0-9]+/i.test(m[1] || ''));
+    if (fenceMatches.length + xmlMatches.length < 2 && totalLines < 10 && !hasFileHint) {
+      return { html: formatMarkdown(text, { streaming: true }), masked: false };
     }
-    // Strip raw code fences and render concise prose + routing pill
-    const strippedProse = String(markdownText || '')
+    // Strip raw code fences and <file path="..."> tags, rendering concise prose + routing pill
+    const strippedProse = text
+      .replace(/<file\s+path=["'][^"']+["']\s*>[\s\S]*?(?:<\/file>|$)/gi, '\n')
       .replace(/```[a-zA-Z0-9_.-]*\r?\n[\s\S]*?(?:```|$)/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
