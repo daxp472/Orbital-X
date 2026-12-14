@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 
 pub const MAX_IPC_OUTPUT_BYTES: usize = 256 * 1024;
@@ -536,6 +536,24 @@ impl ToolRegistry {
 
         let decision = PolicyEngine::evaluate(effective_mode, name, target, false);
         if !decision.allowed {
+            if let Some(app_state) = ctx.app.try_state::<crate::AppState>() {
+                if let Ok(mut dlog) = app_state.daily_logger.try_lock() {
+                    dlog.log_agentic(
+                        crate::logger::AgenticLogEntry {
+                            event_type: "POLICY_DECISION".into(),
+                            interaction_type: Some(if matches!(effective_mode, AgentMode::Ask) { "Ask".into() } else { "Chat".into() }),
+                            mode: Some(format!("{:?}", effective_mode)),
+                            tool_name: Some(name.to_string()),
+                            target_path: if target.is_empty() { None } else { Some(target.to_string()) },
+                            policy_decision: Some(format!("BLOCKED: {}", decision.reason)),
+                            outcome: Some("blocked".into()),
+                            error: Some(decision.reason.clone()),
+                            ..Default::default()
+                        },
+                        true,
+                    );
+                }
+            }
             return Err(ToolError::PolicyDenied(decision.reason).to_string());
         }
 
@@ -546,6 +564,7 @@ impl ToolRegistry {
 
         let mut scoped_ctx = ctx.clone();
         scoped_ctx.mode = effective_mode;
+        let target_owned = target.to_string();
 
         let exec_result = handler.execute(&scoped_ctx, args).await;
         let duration_ms = started.elapsed().as_millis() as u64;
@@ -561,6 +580,39 @@ impl ToolRegistry {
                 "duration_ms": duration_ms,
             }),
         );
+
+        let is_write_tool = matches!(
+            name,
+            "write_file" | "patch_file" | "vfs_shadow_write" | "delete_file" | "run_command"
+        );
+        if let Some(app_state) = ctx.app.try_state::<crate::AppState>() {
+            if let Ok(mut dlog) = app_state.daily_logger.try_lock() {
+                let err_msg = exec_result.as_ref().err().map(|e| e.to_string());
+                let decision_label = if matches!(effective_mode, AgentMode::Dev)
+                    && matches!(name, "write_file" | "patch_file" | "vfs_shadow_write")
+                {
+                    "VFS_STAGED"
+                } else if decision.requires_approval {
+                    "ALLOWED_WITH_APPROVAL"
+                } else {
+                    "ALLOWED"
+                };
+                dlog.log_agentic(
+                    crate::logger::AgenticLogEntry {
+                        event_type: "POLICY_DECISION".into(),
+                        interaction_type: Some(if matches!(effective_mode, AgentMode::Ask) { "Ask".into() } else { "Chat".into() }),
+                        mode: Some(format!("{:?}", effective_mode)),
+                        tool_name: Some(name.to_string()),
+                        target_path: if target_owned.is_empty() { None } else { Some(target_owned.clone()) },
+                        policy_decision: Some(format!("{} ({})", decision_label, decision.reason)),
+                        outcome: Some(format!("{} ({}ms)", status_label, duration_ms)),
+                        error: err_msg,
+                        ..Default::default()
+                    },
+                    is_write_tool || exec_result.is_err(),
+                );
+            }
+        }
 
         // 5. Output Size Guard & Self-Healing Error-to-Action Translation
         match exec_result {

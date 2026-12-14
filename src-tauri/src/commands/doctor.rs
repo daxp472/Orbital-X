@@ -105,6 +105,9 @@ pub async fn run_orbital_doctor(state: State<'_, AppState>) -> Result<DoctorResu
     // 7. RAM Context Spillover Pool
     checks.push(check_ram_cache(&state));
 
+    // 8. Daily Diagnostic Logs & 7-Day Retention
+    checks.push(check_daily_logs(&state));
+
     // Compute overall status
     let has_error = checks.iter().any(|c| c.status == "error");
     let has_warning = checks.iter().any(|c| c.status == "warning");
@@ -624,6 +627,47 @@ fn check_ram_cache(state: &State<'_, AppState>) -> DoctorCheck {
             }
         }
         _ => DoctorCheck::warning("ram_context_pool", "memory", "RAM context pool stats unavailable"),
+    }
+}
+
+fn check_daily_logs(state: &State<'_, AppState>) -> DoctorCheck {
+    match state.daily_logger.try_lock() {
+        Ok(dlog) => {
+            let st = dlog.status();
+            let details = serde_json::json!({
+                "logs_root_dir": st.logs_root_dir,
+                "today_dir": st.today_dir,
+                "crash_logs_dir": st.crash_logs_dir,
+                "agentic_log_path": st.agentic_log_path,
+                "app_audit_log_path": st.app_audit_log_path,
+                "retention_days": st.retention_days,
+                "last_cleanup_removed": st.last_cleanup_removed,
+                "writable": st.writable,
+            });
+            if st.writable {
+                DoctorCheck::ok(
+                    "daily_logs_retention",
+                    "diagnostics",
+                    &format!(
+                        "Active ({}, {}-day retention; crash-logs preserved)",
+                        st.today_dir, st.retention_days
+                    ),
+                )
+                .with_details(details)
+            } else {
+                DoctorCheck::warning(
+                    "daily_logs_retention",
+                    "diagnostics",
+                    &format!("Daily logs directory not writable: {}", st.today_dir),
+                )
+                .with_details(details)
+            }
+        }
+        Err(_) => DoctorCheck::warning(
+            "daily_logs_retention",
+            "diagnostics",
+            "Daily logs lock busy — skipped non-blocking check",
+        ),
     }
 }
 
