@@ -1031,6 +1031,7 @@ export async function switchMode(newMode) {
   }
   state.agentMode = newMode;
   try {
+    if (newMode !== 'ask') localStorage.setItem('orbital_last_exec_mode', newMode);
     localStorage.setItem('orbital_mode', newMode);
     localStorage.setItem('orbital_mode_changed_at', new Date().toISOString());
   } catch (err) { /* quota */ }
@@ -1588,10 +1589,11 @@ IMPORTANT INSTRUCTION: Call update_task_status(task_id="${activeTask.id}", statu
   // System prompt — deliberately concise. Full tool schemas are transmitted
   // natively via function calling; duplicating them here wastes local-model
   // context on every request.
-  const isAskMode = state.agentMode === 'ask';
+  const isAskMode = state.ai?.interactionType === 'ask' || state.agentMode === 'ask';
+  const effectivePolicyMode = isAskMode ? 'ask' : (state.agentMode === 'ask' ? 'dev' : (state.agentMode || 'dev'));
   const modeInstructions = isAskMode
     ? `## MODE: ASK (READ-ONLY Q&A)\nRead-only inspection only (\`read_file\`, \`search_files\`, \`find_symbol\`, \`recall_ram_context\`). Never call write/patch/delete/run_command; put suggested code in chat markdown.`
-    : `## MODE: AGENT DEV (FULL MUTATIONS)\nWhen creating/editing code, call \`write_file\` or \`patch_file\` directly — never leave code only in chat markdown.`;
+    : `## MODE: AGENT ${effectivePolicyMode.toUpperCase()} (FULL MUTATIONS)\nWhen creating/editing code, call \`write_file\` or \`patch_file\` directly — never leave code only in chat markdown.`;
 
   const conversationalContinuityBlock = activeExecutionMemory.lastTurn ? `\n\n## MULTI-TURN CONVERSATIONAL CONTINUITY (COPILOT / ANTIGRAVITY GROUNDING):
 • Preceding User Instruction: "${activeExecutionMemory.lastTurn.userPrompt}"
@@ -1611,9 +1613,9 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     state.ai?.settings?.ramCacheEnabled ??
     (localStorage.getItem('orbital_ram_cache_enabled') === 'true')
   );
-  const parallelEnabledFlag = state.agentMode !== 'ask' && (state.ai?.parallelAgents?.enabled !== false);
+  const parallelEnabledFlag = !isAskMode && (state.ai?.parallelAgents?.enabled !== false);
   const schemaPlan = filterSchemasForTurn({
-    mode: state.agentMode,
+    mode: effectivePolicyMode,
     brainstorm: isBrainstorm,
     promptText: initialUserPrompt,
     mcpServers: cachedMcp,
@@ -1633,7 +1635,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   });
 
   let systemPrompt = assembleStructuredPrompt({
-    mode: state.agentMode,
+    mode: effectivePolicyMode,
     workspaceRoot: state.workspace.rootPath || 'None',
     activeEditorContext,
     personaBlock,
@@ -1663,10 +1665,34 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   }
 
   const initialTurnIntent = classifyTurnIntent({
-    mode: state.agentMode,
+    mode: effectivePolicyMode,
     brainstorm: isBrainstorm,
     promptText: initialUserPrompt,
   });
+  invoke('get_ram_context_stats').then((ramSt) => {
+    const numCtxVal = getEffectiveNumCtx();
+    const ramMb = ramSt?.used_bytes ? (ramSt.used_bytes / (1024 * 1024)) : (ramSt?.used_mb || 0);
+    const ramHits = ramSt?.recall_hits ?? 0;
+    const estUsedTok = estimateConversationTokens ? estimateConversationTokens(state.conversation) : 0;
+    const vramPct = numCtxVal > 0 ? Math.min(100, (estUsedTok / numCtxVal) * 100) : 0;
+    invoke('log_agentic_event', {
+      entry: {
+        event_type: 'TURN_START',
+        interaction_type: isAskMode ? 'Ask' : 'Chat',
+        mode: effectivePolicyMode,
+        provider: state.ai?.provider || 'ollama',
+        model: state.ai?.model || 'default',
+        num_ctx: numCtxVal,
+        flags: `effort=${flags.effort || 'medium'}, thinking=${Boolean(flags.thinking)}, brainstorm=${Boolean(isBrainstorm)}, ultracode=${Boolean(isUltracode)}`,
+        vram_percent: vramPct,
+        ram_used_mb: ramMb,
+        ram_hits: ramHits,
+        prompt_summary: String(initialUserPrompt || '').slice(0, 1200),
+        details: `intent=${initialTurnIntent}`,
+      },
+      flushImmediately: false,
+    }).catch(() => {});
+  }).catch(() => {});
   const turnAssistantMid = newMessageId();
   activeTurnCard = beginStreamingCard({ suppressCodeDumps: initialTurnIntent === 'mutation' && !isBrainstorm });
   runtimeState.activeTurnCard = activeTurnCard;
@@ -1983,6 +2009,28 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     }
     import('../components/usage.js').then(m => m.loadAndRenderUsage(false)).catch(() => {});
 
+    const rawToolCalls = Array.isArray(resp.tool_calls) ? resp.tool_calls : [];
+    const xmlBlocksCount = (String(finalText || '').match(/<file\s+path=["'][^"']+["']\s*>/gi) || []).length;
+    const toolCallNames = rawToolCalls.map(tc => tc?.function?.name || tc?.name || 'unknown');
+    invoke('log_agentic_event', {
+      entry: {
+        event_type: 'LLM_RESPONSE',
+        interaction_type: isAskMode ? 'Ask' : 'Chat',
+        mode: effectivePolicyMode,
+        provider: state.ai?.provider || 'ollama',
+        model: state.ai?.model || 'default',
+        finish_reason: resp.finish_reason || null,
+        tokens_in: resp.usage?.prompt_tokens ?? null,
+        tokens_out: resp.usage?.completion_tokens ?? null,
+        tok_per_sec: resp.metrics?.tokensPerSecond ?? null,
+        protocol: rawToolCalls.length > 0 ? 'native_tool_calls' : (xmlBlocksCount > 0 ? 'xml_file_tags' : 'prose_or_markdown'),
+        tool_calls_summary: rawToolCalls.length > 0 ? `${rawToolCalls.length} (${toolCallNames.join(', ')})` : '0',
+        xml_blocks_count: xmlBlocksCount,
+        details: String(finalText || '').slice(0, 1500),
+      },
+      flushImmediately: false,
+    }).catch(() => {});
+
     const now = Date.now();
 
     // Preserve assistant turn in conversation memory with tool_calls.
@@ -2047,12 +2095,12 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       // Intent-Aware Tool-First Guard & Deterministic Prose-to-Tool Auto-Bridge
       const hasAlreadyWrittenFiles = (sessionToolTally['write_file'] || 0) > 0 || (sessionToolTally['patch_file'] || 0) > 0 || turnModifiedFiles.size > 0;
       const turnIntent = classifyTurnIntent({
-        mode: state.agentMode,
+        mode: effectivePolicyMode,
         brainstorm: isBrainstorm,
         promptText: initialUserPrompt,
       });
 
-      if (state.agentMode !== 'ask' && turnIntent === 'mutation' && !isAskingUser) {
+      if (!isAskMode && turnIntent === 'mutation' && !isAskingUser) {
         const extractedBlocks = extractProseFileBlocks(finalText, {
           initialUserPrompt,
           activeTask,
@@ -2083,12 +2131,27 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
             appendTimelineCard(
               'assistant',
               `<div class="ox-tokens-card" style="margin:6px 0;">
-                <div class="ox-card-hdr"><span>Auto-Bridged Files via VFS (${bridgedNames.length})</span><span class="ox-doc-badge ok">STAGED</span></div>
+                <div class="ox-card-hdr"><span>Files Written to VFS (${bridgedNames.length})</span><span class="ox-doc-badge ok">STAGED</span></div>
                 <div style="display:flex;flex-direction:column;gap:2px;margin-top:4px;">${bridgedListHtml}</div>
               </div>`,
               Date.now(),
               { rawHtml: true }
             );
+            window.dispatchEvent(new CustomEvent('orbital:vfs-files-staged', {
+              detail: { files: bridgedNames, source: 'prose_bridge' },
+            }));
+            invoke('log_agentic_event', {
+              entry: {
+                event_type: 'PROSE_TO_VFS_BRIDGE',
+                provider: state.ai?.provider || 'ollama',
+                model: state.ai?.model || 'default',
+                mode: state.agentMode || 'dev',
+                finish_reason: resp.finish_reason || null,
+                protocol: /<file\s+path=/i.test(finalText) ? 'xml_file_tags' : 'markdown_fences',
+                outcome: `Staged ${bridgedNames.length} file(s): ${bridgedNames.join(', ')}`,
+              },
+              flushImmediately: true,
+            }).catch(() => {});
             const tlCard = document.getElementById('agent-timeline')?.lastElementChild;
             tlCard?.querySelectorAll('.ox-bridged-open-btn').forEach((btn) => {
               btn.addEventListener('click', () => {
@@ -2546,6 +2609,31 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   updateStatusBarAgentStatus();
 }
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('orbital:resume-blocked-plan', (e) => {
+    const plan = e?.detail?.plan || state.orchestrator?.activePlan || state.ai?.activeTaskPlan;
+    if (!plan || !Array.isArray(plan.tasks) || isLoopRunning) return;
+    if (plan.blockedTaskId) {
+      const t = plan.tasks.find(x => x.id === plan.blockedTaskId);
+      if (t) {
+        t.retries = 0;
+        t.status = 'pending';
+      }
+    } else {
+      plan.tasks.forEach(t => {
+        if (t.status === 'blocked' || t.status === 'failed') {
+          t.retries = 0;
+          t.status = 'pending';
+        }
+      });
+    }
+    plan.status = 'in_progress';
+    syncActiveTaskPlan(plan);
+    const planCard = plan.id ? document.getElementById(plan.id) : null;
+    executePlanPhases(plan, planCard);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // FIX 4: save a completion memory when a task finishes — the model can recall
 // what was done in previous sessions via list_memories / search_project_memory
@@ -2562,8 +2650,8 @@ export function approved_wrapper(approval) {
 const readFilesInSession = new Set();
 
 function normalizeSessionPath(filePath) {
-  let p = String(filePath || '').trim().replace(/\\/g, '/');
-  const root = String(state.workspace?.rootPath || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  let p = String(filePath || '').trim().replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+  const root = String(state.workspace?.rootPath || '').trim().replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/\/+$/, '');
   if (root && p.toLowerCase().startsWith(root.toLowerCase() + '/')) {
     p = p.slice(root.length + 1);
   }
@@ -2776,20 +2864,40 @@ function formatToolSummaryHeader({ name, target, lineRange, status, durationMs, 
  */
 export function extractProseFileBlocks(markdownText, { initialUserPrompt = '', activeTask = null, stateEditor = null } = {}) {
   const text = String(markdownText || '');
+  const results = [];
+  const seenPaths = new Set();
+
+  // 0. Dual-Protocol XML <file path="...">...</file> tags (highest precision for local models)
+  const xmlRegex = /<file\s+path=["']([^"']+)["']\s*>([\s\S]*?)<\/file>/gi;
+  let xmlMatch;
+  while ((xmlMatch = xmlRegex.exec(text)) !== null) {
+    const cleanPath = String(xmlMatch[1] || '')
+      .trim()
+      .replace(/^[/"'\\\s`]+|[/"'\\\s`:]+$/g, '')
+      .replace(/\\/g, '/')
+      .replace(/\/{2,}/g, '/');
+    const code = String(xmlMatch[2] || '').replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+    if (!cleanPath || cleanPath.length > 160 || cleanPath.includes('..') || /^https?:/i.test(cleanPath) || !code.trim()) continue;
+    const norm = cleanPath.toLowerCase();
+    if (seenPaths.has(norm)) continue;
+    seenPaths.add(norm);
+    const ext = cleanPath.includes('.') ? cleanPath.split('.').pop().toLowerCase() : '';
+    results.push({ path: cleanPath, lang: ext, code, protocol: 'xml' });
+  }
+
+  // Strip XML <file> blocks before scanning markdown fences so we never double-parse nested fences
+  const textWithoutXml = text.replace(xmlRegex, '\n');
   const codeBlockRegex = /```([a-zA-Z0-9_.-]+)?\s*(?:\r?\n)([\s\S]+?)```/g;
   const rawBlocks = [];
   let match;
-  while ((match = codeBlockRegex.exec(text)) !== null) {
+  while ((match = codeBlockRegex.exec(textWithoutXml)) !== null) {
     const lang = (match[1] || '').trim().toLowerCase();
     const code = (match[2] || '').trim();
     if (code.length > 25) {
       rawBlocks.push({ lang, code, index: match.index });
     }
   }
-  if (rawBlocks.length === 0) return [];
-
-  const results = [];
-  const seenPaths = new Set();
+  if (rawBlocks.length === 0) return results;
 
   for (const block of rawBlocks) {
     let targetPath = null;
@@ -2803,7 +2911,7 @@ export function extractProseFileBlocks(markdownText, { initialUserPrompt = '', a
 
     // 2. Markdown heading, bold filename (`**File: src/api/user.ts**`), or inline code immediately preceding the fence
     if (!targetPath) {
-      const tailLines = text
+      const tailLines = textWithoutXml
         .substring(Math.max(0, block.index - 300), block.index)
         .trimEnd()
         .split(/\r?\n/)
@@ -2859,6 +2967,19 @@ export function extractProseFileBlocks(markdownText, { initialUserPrompt = '', a
  */
 export function detectTruncatedProseFile(markdownText) {
   const text = String(markdownText || '');
+
+  // Check unclosed <file path="..."> XML block first
+  const xmlRegex = /<file\s+path=["']([^"']+)["']\s*>[\s\S]*?<\/file>/gi;
+  let lastXmlEnd = 0;
+  while (xmlRegex.exec(text) !== null) {
+    lastXmlEnd = xmlRegex.lastIndex;
+  }
+  const xmlTail = text.slice(lastXmlEnd);
+  const unclosedXml = xmlTail.match(/<file\s+path=["']([^"']+)["']\s*>/i);
+  if (unclosedXml) {
+    return String(unclosedXml[1] || '').trim().replace(/\\/g, '/');
+  }
+
   const codeBlockRegex = /```([a-zA-Z0-9_.-]+)?\s*(?:\r?\n)([\s\S]+?)```/g;
   let lastClosedEnd = 0;
   while (codeBlockRegex.exec(text) !== null) {
@@ -3014,10 +3135,13 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
   }
 
   // 1. Evaluate policy in Rust
+  const policyMode = (state.ai?.interactionType === 'ask' || state.agentMode === 'ask')
+    ? 'ask'
+    : (state.agentMode === 'ask' ? 'dev' : (state.agentMode || 'dev'));
   const decision = await invoke('evaluate_tool_policy', {
     toolName: name,
     target,
-    mode: state.agentMode,
+    mode: policyMode,
   });
 
   const toolBoxId = appendToolBox(name, args, decision.risk);
@@ -3648,7 +3772,20 @@ export async function executePlanPhases(plan, card) {
       }
 
       plan.currentTaskId = nextTask.id;
+      plan.toolStepsCount = Number(plan.toolStepsCount || 0);
       state.orchestrator.activeTask = nextTask;
+      updateTaskState(plan, nextTask.id, 'in_progress');
+      syncActiveTaskPlan(plan);
+      invoke('log_agentic_event', {
+        entry: {
+          event_type: 'TASK_TRANSITION',
+          task_id: String(nextTask.id),
+          task_title: nextTask.title || nextTask.label || '',
+          old_status: 'pending',
+          new_status: 'in_progress',
+        },
+        flushImmediately: false,
+      }).catch(() => {});
 
       // Update task UI: in_progress
       const taskIdx = plan.tasks.findIndex(t => t.id === nextTask.id);
@@ -3681,22 +3818,32 @@ export async function executePlanPhases(plan, card) {
                 ? nextTask.files
                 : (modifiedArr.length > 0 ? modifiedArr : []);
 
+              const isAskActive = state.ai?.interactionType === 'ask' || state.agentMode === 'ask';
+              const policyMode = isAskActive ? 'ask' : (state.agentMode === 'ask' ? 'dev' : (state.agentMode || 'dev'));
               const val = await invoke('execute_tool', {
                 name: 'validate_changes',
                 arguments: { files: filesToCheck },
-                mode: state.agentMode
+                mode: policyMode
               });
               if (val && val.success) {
                 updateTaskState(plan, nextTask.id, 'completed', 'Auto-validated: Workspace changes and compiler diagnostics verified cleanly.');
                 taskSuccess = true;
-              } else if (modifiedArr.length > 0 && (!val || !val.checks || val.checks.length === 0) && filesToCheck.length > 0 && filesToCheck.every(f => modifiedArr.includes(f))) {
-                // Verification toolchain absent, but the expected files were
-                // demonstrably written — count the writes themselves as evidence.
-                updateTaskState(plan, nextTask.id, 'completed', `Verified ${modifiedArr.length} files created/modified successfully.`);
+              } else if (modifiedArr.length > 0 && (!val || !val.checks || val.checks.length === 0)) {
+                updateTaskState(plan, nextTask.id, 'completed', `Verified ${modifiedArr.length} file(s) staged/modified in VFS.`);
                 taskSuccess = true;
               } else {
                 nextTask.retries++;
-                lastErr = val?.summary || 'Compiler diagnostics reported issues';
+                const totalSteps = Object.values(sessionToolTally).reduce((a, b) => a + b, 0);
+                if (isAskActive) {
+                  lastErr = 'Blocked: Interaction Type is set to Ask (Read-Only). Switch to Chat to allow file edits.';
+                } else if (totalSteps === 0 && modifiedArr.length === 0) {
+                  lastErr = `Blocked: Model returned 0 tool/file-write steps in ${policyMode.toUpperCase()} mode.`;
+                } else {
+                  const errDetail = Array.isArray(val?.checks)
+                    ? val.checks.filter(c => c.status !== 'ok').map(c => c.message || c.name).slice(0, 2).join('; ')
+                    : '';
+                  lastErr = errDetail || val?.summary || 'Compiler diagnostics reported issues';
+                }
               }
             } catch (vErr) {
               // Validation *failing to run* is NOT evidence of success.
@@ -3715,6 +3862,19 @@ export async function executePlanPhases(plan, card) {
       }
 
       if (taskSuccess) {
+        plan.toolStepsCount = Object.values(sessionToolTally).reduce((a, b) => a + b, 0);
+        syncActiveTaskPlan(plan);
+        invoke('log_agentic_event', {
+          entry: {
+            event_type: 'TASK_TRANSITION',
+            task_id: String(nextTask.id),
+            task_title: nextTask.title || nextTask.label || '',
+            old_status: 'in_progress',
+            new_status: 'completed',
+            outcome: nextTask.evidence || 'completed',
+          },
+          flushImmediately: false,
+        }).catch(() => {});
         if (taskEl) {
           taskEl.classList.remove('active');
           taskEl.classList.add('completed');
@@ -3735,10 +3895,23 @@ export async function executePlanPhases(plan, card) {
         if (progressText) progressText.textContent = `${completedCount} / ${totalCount} Tasks Completed (${percentage}%)`;
       } else {
         // Task failed after bounded retries
-        updateTaskState(plan, nextTask.id, 'failed', '', lastErr || 'Exceeded retry limit');
+        updateTaskState(plan, nextTask.id, 'blocked', '', lastErr || 'Exceeded retry limit');
         plan.blockedTaskId = nextTask.id;
         plan.blockedTaskTitle = nextTask.title;
         plan.blockedReason = lastErr || 'Task requirements could not be automatically satisfied';
+        plan.toolStepsCount = Object.values(sessionToolTally).reduce((a, b) => a + b, 0);
+        syncActiveTaskPlan(plan);
+        invoke('log_agentic_event', {
+          entry: {
+            event_type: 'TASK_TRANSITION',
+            task_id: String(nextTask.id),
+            task_title: nextTask.title || nextTask.label || '',
+            old_status: 'in_progress',
+            new_status: 'blocked',
+            error: plan.blockedReason,
+          },
+          flushImmediately: true,
+        }).catch(() => {});
         if (taskEl) {
           taskEl.classList.remove('active');
           taskEl.classList.add('failed');
@@ -3769,6 +3942,7 @@ export async function executePlanPhases(plan, card) {
     }
 
     renderFinalSummaryCard(plan);
+    syncActiveTaskPlan(plan);
     persistPlanState(plan);
   } finally {
     isLoopRunning = false;

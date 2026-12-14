@@ -18,6 +18,7 @@ import { state } from '../state/store.js';
 
 let modalEl = null;
 let escListener = null;
+let elapsedTimer = null;
 let currentFilter = 'all';
 
 if (typeof window !== 'undefined') {
@@ -67,6 +68,10 @@ export function openTaskListModal() {
 }
 
 export function closeTaskListModal() {
+  if (elapsedTimer) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = null;
+  }
   if (modalEl) {
     modalEl.remove();
     modalEl = null;
@@ -143,15 +148,20 @@ function renderModalContent(plan) {
   const tasks = plan.tasks || [];
   const completedTasks = tasks.filter(t => t.status === 'completed');
   const inProgressTask = tasks.find(t => t.status === 'in_progress');
-  const pendingTasks = tasks.filter(t => t.status === 'pending' || t.status === 'blocked');
+  const blockedTasks = tasks.filter(t => t.status === 'blocked' || t.status === 'failed');
+  const pendingTasks = tasks.filter(t => t.status === 'pending' || t.status === 'blocked' || t.status === 'failed');
   const progressPct = tasks.length > 0 ? Math.round((completedTasks.length / tasks.length) * 100) : 0;
+  const elapsedSec = plan.elapsedSeconds || (plan.startedAt ? Math.max(0, Math.round((Date.now() - plan.startedAt) / 1000)) : 0);
+  const toolStepsCount = Number(plan.toolStepsCount ?? 0);
 
   const isLive = plan.status === 'in_progress';
   const statusBadge = isLive
     ? '<span style="background: rgba(57, 197, 187, 0.15); color: var(--accent-cyan, #00e5ff); border: 1px solid rgba(57, 197, 187, 0.35); font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 12px; display: inline-flex; align-items: center; gap: 4px;"><span style="width: 6px; height: 6px; border-radius: 50%; background: #00e5ff; box-shadow: 0 0 6px #00e5ff;"></span> LIVE EXECUTION</span>'
-    : (completedTasks.length === tasks.length
-        ? '<span style="background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.35); font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 12px;">✓ COMPLETED</span>'
-        : '<span style="background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.35); font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 12px;">PAUSED</span>');
+    : (blockedTasks.length > 0 || plan.status === 'blocked' || plan.status === 'failed'
+        ? '<span style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35); font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 12px;">⚠ BLOCKED</span>'
+        : (completedTasks.length === tasks.length
+            ? '<span style="background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.35); font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 12px;">✓ COMPLETED</span>'
+            : '<span style="background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.35); font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 12px;">PAUSED</span>'));
 
   modalEl.innerHTML = `
     <div class="orbital-modal-window" style="
@@ -186,9 +196,9 @@ function renderModalContent(plan) {
 
         <!-- Progress Track -->
         <div style="margin-top: 14px;">
-          <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 6px;">
-            <span><strong style="color: var(--accent-cyan, #00e5ff);">${completedTasks.length}</strong> of <strong>${tasks.length}</strong> tasks completed</span>
-            <span style="font-weight: 600; color: var(--text-muted, #8b949e);">${progressPct}%</span>
+          <div style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 6px; font-variant-numeric: tabular-nums;">
+            <span><strong style="color: var(--accent-cyan, #00e5ff);">${completedTasks.length}</strong> of <strong>${tasks.length}</strong> Tasks Completed • <strong>${progressPct}%</strong></span>
+            <span id="task-modal-live-metrics" style="font-weight: 600; color: var(--text-muted, #8b949e);">${toolStepsCount} tool steps • ${elapsedSec}s</span>
           </div>
           <div style="width: 100%; height: 6px; background: rgba(255, 255, 255, 0.08); border-radius: 3px; overflow: hidden;">
             <div style="width: ${progressPct}%; height: 100%; background: linear-gradient(90deg, #00e5ff, #38bdf8); transition: width 0.3s ease;"></div>
@@ -206,15 +216,16 @@ function renderModalContent(plan) {
 
       <!-- Task Cards List -->
       <div id="task-modal-cards" style="flex: 1; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 12px;">
-        ${tasks.map((task, idx) => renderTaskCard(task, idx + 1)).join('')}
+        ${tasks.map((task, idx) => renderTaskCard(task, idx + 1, plan)).join('')}
       </div>
 
       <!-- Footer Actions -->
       <div style="padding: 12px 22px; border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08)); display: flex; justify-content: space-between; align-items: center; background: rgba(255, 255, 255, 0.02);">
         <span style="font-size: 11px; color: var(--text-muted, #8b949e);">
-          ${plan.filesModified?.size ? `Modified ${plan.filesModified.size} files in this plan` : 'All changes verified with project test suite'}
+          ${plan.filesModified?.size ? `Modified ${plan.filesModified.size} files in this plan` : `${toolStepsCount} tool steps executed`}
         </span>
         <div style="display: flex; gap: 8px;">
+          ${blockedTasks.length > 0 ? `<button class="btn btn-sm btn-primary" id="btn-modal-resume-blocked">▶ Resume &amp; Retry Blocked Task</button>` : ''}
           ${isLive ? `<button class="btn btn-sm btn-secondary" id="btn-modal-stop-task" style="color: #ef4444; border-color: rgba(239, 68, 68, 0.3);">✕ Stop Task</button>` : ''}
           <button class="btn btn-sm btn-primary" id="btn-modal-done">Close</button>
         </div>
@@ -230,6 +241,28 @@ function renderModalContent(plan) {
     document.getElementById('task-sticky-cancel-btn')?.click();
     closeTaskListModal();
   });
+
+  const triggerResumeBlocked = () => {
+    window.dispatchEvent(new CustomEvent('orbital:resume-blocked-plan', { detail: { plan } }));
+    closeTaskListModal();
+  };
+  modalEl.querySelector('#btn-modal-resume-blocked')?.addEventListener('click', triggerResumeBlocked);
+  modalEl.querySelectorAll('.btn-resume-blocked-task').forEach(btn => {
+    btn.addEventListener('click', triggerResumeBlocked);
+  });
+
+  if (elapsedTimer) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = null;
+  }
+  if (isLive && plan.startedAt) {
+    elapsedTimer = setInterval(() => {
+      const mEl = modalEl?.querySelector('#task-modal-live-metrics');
+      if (!mEl) return;
+      const liveSec = Math.max(0, Math.round((Date.now() - plan.startedAt) / 1000));
+      mEl.textContent = `${Number(plan.toolStepsCount ?? 0)} tool steps • ${liveSec}s`;
+    }, 1000);
+  }
 
   // Filter tabs click
   const applyFilter = (filter) => {
@@ -248,7 +281,7 @@ function renderModalContent(plan) {
       } else if (currentFilter === 'current') {
         card.style.display = card.dataset.status === 'in_progress' ? 'block' : 'none';
       } else if (currentFilter === 'next') {
-        card.style.display = (card.dataset.status === 'pending' || card.dataset.status === 'blocked') ? 'block' : 'none';
+        card.style.display = (card.dataset.status === 'pending' || card.dataset.status === 'blocked' || card.dataset.status === 'failed') ? 'block' : 'none';
       }
     });
   };
@@ -259,12 +292,13 @@ function renderModalContent(plan) {
   });
 }
 
-function renderTaskCard(task, index) {
+function renderTaskCard(task, index, plan = null) {
   const isDone = task.status === 'completed';
   const isCurrent = task.status === 'in_progress';
-  const isBlocked = task.status === 'blocked';
+  const isBlocked = task.status === 'blocked' || task.status === 'failed';
   const taskTitle = task.title || task.label || `Task ${index}`;
   const taskObjective = task.objective || task.detail || taskTitle;
+  const blockedMsg = task.notes || task.error || (plan?.blockedTaskId === task.id ? plan?.blockedReason : '') || '';
 
   let statusBadge = '';
   let borderStyle = '1px solid var(--border-subtle, rgba(255, 255, 255, 0.08))';
@@ -292,15 +326,20 @@ function renderTaskCard(task, index) {
        </div>`
     : '';
 
-  const evidenceHtml = task.evidence
-    ? `<div style="margin-top: 8px; padding: 6px 10px; border-radius: 6px; background: rgba(34, 197, 94, 0.08); border-left: 3px solid #22c55e; font-size: 11px; color: #86efac;">
-        <strong>Verification Evidence:</strong> ${escapeHtml(task.evidence)}
+  const evidenceHtml = isBlocked
+    ? `<div style="margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: rgba(239, 68, 68, 0.1); border-left: 3px solid #ef4444; font-size: 11px; color: #fca5a5;">
+        <div><strong>Blocked:</strong> ${escapeHtml(blockedMsg || 'Execution halted. Click Resume to retry.')}</div>
+        <button type="button" class="btn btn-primary btn-sm btn-resume-blocked-task" style="margin-top: 6px; font-size: 11px; padding: 3px 10px;">▶ Resume &amp; Retry Blocked Task</button>
        </div>`
-    : (task.criteria || task.detail
-        ? `<div style="margin-top: 6px; font-size: 11px; color: var(--text-secondary, #8b949e);">
-            ${escapeHtml(task.criteria || task.detail)}
+    : (task.evidence
+        ? `<div style="margin-top: 8px; padding: 6px 10px; border-radius: 6px; background: rgba(34, 197, 94, 0.08); border-left: 3px solid #22c55e; font-size: 11px; color: #86efac;">
+            <strong>Verification Evidence:</strong> ${escapeHtml(task.evidence)}
            </div>`
-        : '');
+        : (task.criteria || task.detail
+            ? `<div style="margin-top: 6px; font-size: 11px; color: var(--text-secondary, #8b949e);">
+                ${escapeHtml(task.criteria || task.detail)}
+               </div>`
+            : ''));
 
   return `
     <div class="task-item-card" data-status="${task.status}" style="

@@ -1356,9 +1356,9 @@ pub fn build_ollama_payload(
         .collect();
 
     let mut gen_options = serde_json::json!({});
-    // Dynamic num_ctx: default to 32768 (4× old default) to support larger
-    // agent contexts; front-end can still override per-model via options.num_ctx.
-    let effective_ctx = options.num_ctx.unwrap_or(32768);
+    // Dynamic num_ctx: default to 16384 (16K) for fast local Ollama inference;
+    // front-end can still override per-model via options.num_ctx.
+    let effective_ctx = options.num_ctx.unwrap_or(16384);
     gen_options["num_ctx"] = serde_json::json!(effective_ctx);
 
     if let Some(t) = options.temperature {
@@ -2128,7 +2128,7 @@ mod tests {
     // ===== Tests for Ollama default context =====
 
     #[test]
-    fn test_ollama_default_context_is_32768() {
+    fn test_ollama_default_context_is_16384() {
         let options = DispatchOptions::default();
         let payload = build_ollama_payload(
             "test-model",
@@ -2138,7 +2138,7 @@ mod tests {
             false,
         );
         let num_ctx = payload.get("options").and_then(|o| o.get("num_ctx")).and_then(|n| n.as_u64());
-        assert_eq!(num_ctx, Some(32768));
+        assert_eq!(num_ctx, Some(16384));
     }
 
     #[test]
