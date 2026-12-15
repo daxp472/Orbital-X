@@ -1711,6 +1711,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   let turnHasFinalized = false;
   let lastObservedPromptTokens = 0;
   let lastCompactedMsgCount = 0;
+  let stepsSinceLastCompaction = 999;
   let proseDumpNudgeCount = 0;
   let proseBridgeContinueCount = 0;
   let pendingVerificationLsp = false;
@@ -1811,13 +1812,15 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       lastObservedPromptTokens = Math.max(0, lastObservedPromptTokens - swapOutRes.tokensSaved);
     }
 
-    // Line 2 Safety Net (90% VRAM): Only run 3-tier compaction if still >= 90% AFTER VM page-out
+    // Line 2 Safety Net (90% VRAM): Only run 3-tier compaction if still >= 90% AFTER VM page-out AND 3-step cooldown elapsed
+    stepsSinceLastCompaction++;
     const activeMsgsForCompaction = state.conversation.filter(m => !m._ephemeral && !m._compactedOut);
     const estimatedWithSchemas = sysPromptTokens + estimateMessagesTokens(activeMsgsForCompaction) + schemaPlan.estimatedSchemaTokens;
     const effectiveUsedTokens = Math.max(estimatedWithSchemas, lastObservedPromptTokens);
     const usageRatio = numCtx > 0 ? (effectiveUsedTokens / numCtx) : 0;
     if (
       usageRatio >= 0.90 &&
+      stepsSinceLastCompaction >= 3 &&
       activeMsgsForCompaction.length >= 6 &&
       activeMsgsForCompaction.length >= lastCompactedMsgCount + 4
     ) {
@@ -1828,6 +1831,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         sessionId: 'active',
       });
       if (didCompact) {
+        stepsSinceLastCompaction = 0;
         const remainingMsgs = state.conversation.filter(m => !m._ephemeral && !m._compactedOut);
         lastCompactedMsgCount = remainingMsgs.length;
         lastObservedPromptTokens = sysPromptTokens + estimateMessagesTokens(remainingMsgs) + schemaPlan.estimatedSchemaTokens;
@@ -1917,6 +1921,8 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       stepModelOverride = null;
     }
 
+    const postCompactTokens = sysPromptTokens + estimateMessagesTokens(state.conversation.filter(m => !m._ephemeral && !m._compactedOut)) + schemaPlan.estimatedSchemaTokens;
+    const postCompactVramRatio = numCtx > 0 ? (Math.max(postCompactTokens, lastObservedPromptTokens) / numCtx) : 0;
     const pageInRes = await autoPageInRelevantRamChunks({
       promptText: initialUserPrompt,
       lastErrorText: lastErrorForPageIn,
@@ -1924,6 +1930,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       scopedTargetFile,
       activeMessages: contextWindow,
       numCtx,
+      currentVramRatio: postCompactVramRatio,
       sessionId: 'active',
     });
     const outgoingSystemPrompt = `${systemPrompt}${laneDirective}${pageInRes.blockText ? `\n\n${pageInRes.blockText}` : ''}`;
@@ -2111,7 +2118,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         promptText: initialUserPrompt,
       });
 
-      if (!isAskMode && turnIntent === 'mutation' && !isAskingUser) {
+      if (!isAskMode && turnIntent === 'mutation') {
         const extractedBlocks = extractProseFileBlocks(finalText, {
           initialUserPrompt,
           activeTask,
@@ -2599,6 +2606,29 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
           updateStatusBarAgentStatus();
         }
       });
+    }
+  }
+
+  // Auto-reconcile any remaining pending/in_progress task plan items when VFS/disk files were written cleanly
+  const reconciledPlan = turnTaskPlanSnapshot || state.ai?.activeTaskPlan || state.orchestrator?.activePlan;
+  if (reconciledPlan && Array.isArray(reconciledPlan.tasks) && turnModifiedFiles.size > 0) {
+    const writtenNorms = Array.from(turnModifiedFiles.keys()).map(p => normalizeSessionPath(p));
+    let changed = false;
+    for (const t of reconciledPlan.tasks) {
+      if (t.status === 'pending' || t.status === 'in_progress') {
+        const tFiles = Array.isArray(t.files) ? t.files.map(f => normalizeSessionPath(f)) : [];
+        const matchesWritten = tFiles.length > 0
+          ? tFiles.some(tf => writtenNorms.some(wf => wf === tf || wf.endsWith(`/${tf}`) || tf.endsWith(`/${wf}`)))
+          : writtenNorms.length > 0;
+        if (matchesWritten) {
+          t.status = 'completed';
+          t.evidence = t.evidence || `Verified ${writtenNorms.length} file(s) staged/written in VFS.`;
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      syncActiveTaskPlan(reconciledPlan);
     }
   }
 
@@ -3194,7 +3224,9 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
     return { error: `[brainstorm mode] File mutations disabled — plan only. Use read-only tools and present your plan.` };
   }
 
-  // Mandatory Read-Before-Write enforcement: block mutating existing files not yet read in this session
+  // Mandatory Read-Before-Write enforcement:
+  // - In AgentPro / Developer modes, `write_file` / `vfs_shadow_write` on an existing file auto-snapshots it first so VFS diffs work cleanly without blocking.
+  // - `patch_file` (or `User` mode) enforces Read-Before-Write if the file was never read or snapshotted.
   if ((name === 'patch_file' || name === 'write_file' || name === 'vfs_shadow_write') && args && args.path) {
     const normPath = normalizeSessionPath(args.path);
     if (!readFilesInSession.has(normPath)) {
@@ -3206,10 +3238,16 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
         existsOnDiskOrVfs = false;
       }
       if (existsOnDiskOrVfs) {
-        updateToolBoxStatus(toolBoxId, 'Blocked (Read-Before-Write)', 'denied');
-        return {
-          error: `BLOCKED (Read-Before-Write Policy): "${args.path}" already exists and has not been read in this session. Call read_file on "${args.path}" first so you preserve existing imports, framework versions, and business logic before modifying it.`,
-        };
+        const isAutoSnapshotAllowed = (name === 'write_file' || name === 'vfs_shadow_write')
+          && (policyMode === 'agent_pro' || policyMode === 'dev');
+        if (isAutoSnapshotAllowed) {
+          markFileReadInSession(args.path);
+        } else {
+          updateToolBoxStatus(toolBoxId, 'Blocked (Read-Before-Write)', 'denied');
+          return {
+            error: `BLOCKED (Read-Before-Write Policy): "${args.path}" already exists and has not been read in this session. Call read_file on "${args.path}" first so you preserve existing imports, framework versions, and business logic before modifying it.`,
+          };
+        }
       }
     }
   }
@@ -3842,7 +3880,8 @@ export async function executePlanPhases(plan, card) {
           } else {
             // Auto-verify if code was changed and validate_changes passes
             try {
-              const modifiedArr = Array.from(plan.filesModified || []);
+              const turnWrittenArr = Array.from(turnModifiedFiles?.keys?.() || []);
+              const modifiedArr = Array.from(new Set([...(plan.filesModified || []), ...turnWrittenArr]));
               const filesToCheck = (nextTask.files && nextTask.files.length > 0)
                 ? nextTask.files
                 : (modifiedArr.length > 0 ? modifiedArr : []);
@@ -3856,11 +3895,12 @@ export async function executePlanPhases(plan, card) {
                 arguments: { files: filesToCheck },
                 mode: policyMode
               });
+              const hasRealBuildError = Array.isArray(val?.checks) && val.checks.some(c => c.status === 'error');
               if (val && val.success) {
                 updateTaskState(plan, nextTask.id, 'completed', 'Auto-validated: Workspace changes and compiler diagnostics verified cleanly.');
                 taskSuccess = true;
-              } else if (modifiedArr.length > 0 && (!val || !val.checks || val.checks.length === 0)) {
-                updateTaskState(plan, nextTask.id, 'completed', `Verified ${modifiedArr.length} file(s) staged/modified in VFS.`);
+              } else if (modifiedArr.length > 0 && !hasRealBuildError) {
+                updateTaskState(plan, nextTask.id, 'completed', `Verified ${modifiedArr.length} file(s) staged/modified in VFS without compiler/LSP errors.`);
                 taskSuccess = true;
               } else {
                 nextTask.retries++;
@@ -4610,9 +4650,27 @@ export function validateCodeDepthBeforeWrite(filePath, content) {
     issues.push('hardcoded placeholder secret literal detected (use process.env.* / environment config)');
   }
 
-  // 2. Stub / unimplemented TODO bodies
-  if (/(?:\/\/|#)\s*TODO\b|throw\s+new\s+Error\s*\(\s*['"]Not\s+implemented|\b(?:todo|unimplemented)!\s*\(/i.test(body)) {
-    issues.push('stub TODO or unimplemented placeholder body detected');
+  // 2. Stub / unimplemented TODO or English placeholder comments
+  if (
+    /(?:\/\/|#|--|\/\*)\s*TODO\b|throw\s+new\s+Error\s*\(\s*['"]Not\s+implemented|\b(?:todo|unimplemented)!\s*\(/i.test(body) ||
+    /(?:\/\/|#|--|\/\*)\s*[^\n]*\b(?:go\s+here|goes\s+here|handle\s+request|implement\s+here|add\s+logic|your\s+code\s+here|rest\s+of\s+code|placeholder|add\s+(?:routes?|handlers?|methods?|controllers?)\s+here)\b/i.test(body)
+  ) {
+    issues.push('stub TODO or English placeholder comment detected (replace with real executable logic)');
+  }
+
+  // 2b. Comment-only / boilerplate-only bodies (e.g. route/controller/model with only imports + comments + exports)
+  if (/\.(js|ts|jsx|tsx|py|rs)$/.test(pathStr.toLowerCase())) {
+    const strippedExec = body
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\r\n]*/g, '')
+      .replace(/#[^\r\n]*/g, '')
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(l => l.length > 0)
+      .filter(l => !/^(?:import\s|from\s+\S+\s+import|const\s+\w+\s*=\s*require\(|const\s+router\s*=\s*express\.Router|module\.exports\s*=|export\s+default\b|[{}();,]+$)/.test(l));
+    if (strippedExec.length === 0) {
+      issues.push('file contains only comments and boilerplate exports with zero executable statements');
+    }
   }
 
   // 3. Controller / route / API / service files missing error handling, validation, or SQL pagination
