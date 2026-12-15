@@ -6,6 +6,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [v2.7.0] — 2026-12-15
+
+### Added & Upgraded
+- **Active Virtual Memory Pager (VRAM ↔ 1–4 GB System RAM Pool):** Proactive 65% VRAM page-out into bounded Rust host RAM (`RamContextStore`), `<2ms` pre-turn RAM page-in capped at `<= 8%` (`<= 1,200` tokens) with `>= 70%` skip hysteresis, 50% post-compaction Tier-1 target + 3-step cooldown, `KB/MB` telemetry, and Settings → Developer disable-to-disk offload (`C:\OrbitalX\knowledge\ram_offload\`).
+- **Parallel Multi-Agent Subagent Orchestration:** Bounded concurrency pool (`2–4` workers), isolated ephemeral subagent VRAM contexts, disjoint `fileScope` locks, and Apple-HIG Subagent Cluster UI.
+- **Ultra-Low Memory Footprint:** Verified **~100–200 MB idle RAM** and **~300–500 MB active RAM** (`382.2 MB` measured with live Monaco, WebView2 GPU compositing, and local Ollama tooling).
+- **Local-Model Reliability & Dual-Protocol File Writing:** `<file path="...">` XML tags + native JSON `tool_calls` + space-safe prose-to-tool auto-bridge, enhanced Implementation Depth/Quality Gate (catching English placeholder comments and comment-only bodies), `[ERROR CAUSE]` + `[FIX BLOCKS]` recovery engine, `16,384` (16K) fast default local `numCtx`, and strict `TYPE` (`Ask`/`Chat`) vs. `MODE` (`User`/`Developer`/`AgentPro`) separation.
+- **Daily Diagnostic & Audit Logs (`C:\OrbitalX\logs\YYYY-MM-DD\`) & Graceful Shutdown:** `1.5s` buffered `DailyLogManager` writing `agentic_<HH-MM-SS>.txt` and `app_audit_<HH-MM-SS>.txt` with 7-day retention cleanup (preserving `C:\OrbitalX\crash-logs\` permanently), Settings → Developer & `/doctor` one-click folder actions, live Task Roadmap page sync, and rich session timeline persistence (`C:\OrbitalX\sessions\`).
+
+---
+
 ## [v2.6.0] — 2026-12-09
 
 ### Added & Upgraded
