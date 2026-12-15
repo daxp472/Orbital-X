@@ -615,19 +615,25 @@ impl ToolRegistry {
         }
 
         // 5. Output Size Guard & Self-Healing Error-to-Action Translation
+        let mode_label = format!("{:?}", effective_mode);
         match exec_result {
             Ok(out) => Ok(guard_output_size(out.into_json())),
-            Err(err) => Err(format_self_healing_tool_error(name, &err.to_string())),
+            Err(err) => Err(format_self_healing_tool_error(name, &target_owned, &mode_label, &err.to_string())),
         }
     }
 }
 
-fn format_self_healing_tool_error(tool_name: &str, raw_err: &str) -> String {
+fn format_self_healing_tool_error(tool_name: &str, target_path: &str, mode_label: &str, raw_err: &str) -> String {
     let lower = raw_err.to_ascii_lowercase();
-    let recovery = if tool_name == "patch_file"
+    let interaction_type = if mode_label.eq_ignore_ascii_case("ask") { "Ask" } else { "Chat" };
+    let target_display = if target_path.is_empty() { "<none>" } else { target_path };
+    let (step1, step2) = if tool_name == "patch_file"
         && (lower.contains("not found") || lower.contains("anchor") || lower.contains("mismatch") || lower.contains("old_text"))
     {
-        "Call `patch_file` again using the exact lines shown above."
+        (
+            format!("Call `read_file({{\"path\": \"{}\"}})` or use the 35 numbered lines returned above to verify exact line text.", target_display),
+            format!("Retry `patch_file({{\"path\": \"{}\", \"old_text\": \"<exact lines>\", \"new_text\": \"<updated lines>\"}})` — never skip this file or dump raw code in chat.", target_display),
+        )
     } else if lower.contains("no such file")
         || lower.contains("cannot find the path")
         || lower.contains("directory")
@@ -636,7 +642,11 @@ fn format_self_healing_tool_error(tool_name: &str, raw_err: &str) -> String {
         || lower.contains("os error 2")
         || lower.contains("invalid_path")
     {
-        "Normalize the workspace-relative path (forward slashes, no '..') and call `create_directory` or retry `write_file` immediately — never skip this file."
+        let norm = target_display.replace('\\', "/");
+        (
+            format!("Call `create_directory({{\"path\": \"{}\"}})` or verify the workspace-relative path using forward slashes.", norm),
+            format!("Retry `{}` on `\"{}\"` immediately — never skip this file or dump raw code in chat.", tool_name, norm),
+        )
     } else if tool_name == "run_command"
         || lower.contains("compile")
         || lower.contains("syntax")
@@ -644,11 +654,20 @@ fn format_self_healing_tool_error(tool_name: &str, raw_err: &str) -> String {
         || lower.contains("cannot find module")
         || lower.contains("exit")
     {
-        "Do NOT guess or skip this step. Call `web_search` with the exact error message and framework name to verify the modern syntax/fix, then apply it with `patch_file` and re-run."
+        (
+            format!("Call `web_search({{\"query\": \"{} fix\"}})` to verify modern API syntax or missing dependency usage.", raw_err.lines().next().unwrap_or("build error").chars().take(80).collect::<String>()),
+            "Apply the verified fix with `patch_file` and re-run `run_command` — never guess or skip verification.".to_string(),
+        )
     } else {
-        "Inspect the exact failure reason above, adjust arguments or read the target file with `read_file`, and retry immediately."
+        (
+            format!("Call `read_file({{\"path\": \"{}\"}})` or inspect the exact failure reason above to adjust arguments.", target_display),
+            format!("Retry `{}` on `\"{}\"` with corrected arguments — never skip this file or dump raw code in chat.", tool_name, target_display),
+        )
     };
-    format!("{}\n\n[RECOVERY ACTION]: {}", raw_err, recovery)
+    format!(
+        "[TOOL EXECUTION FAILED]\n[ERROR CAUSE]: Tool `{}` failed on `{}` (Type: {}, Mode: {}): {}\n[FIX BLOCKS]:\n1. {}\n2. {}",
+        tool_name, target_display, interaction_type, mode_label, raw_err, step1, step2
+    )
 }
 
 fn guard_output_size(mut val: serde_json::Value) -> serde_json::Value {
