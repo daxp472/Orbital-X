@@ -344,7 +344,14 @@ Rules:
 - Verify multi-file edits (\`>=2\`) with build/type/test/LSP checks before concluding, and self-heal errors.
 - Respect \`Ask\`/\`Brainstorm\` discussion intents by explaining cleanly without forcing mutations.
 - Plan 3+ step/layer tasks with \`update_task_plan\`. Explore AST-first: \`get_project_structure\` -> \`find_symbol\`/\`query_code_graph\`/\`search_files\` -> \`read_file_lines\` (>250L).${parallelSubagentRule}
-- Progressive Discovery: call \`read_skill\` before matching tasks; call \`inspect_mcp_server\` when MCPs apply; ground unconfirmed paths/APIs with \`search_files\`/\`read_file\`/\`recall_ram_context\`.${verifiedKnowledgeBlock}${mcpCapabilitiesBlock ? mcpCapabilitiesBlock : '\n- Built-in Tools Only: never call `mcp__*`.'}${skillsDigest}${promptPackText}${personaBlock}${activeSkillDirectives}${liveTodoBlock}${memoryContext}${completedActionsBlock}${userDecisionsBlock}${continuityBlock}${taskPromptSection}`;
+- Progressive Discovery: call \`read_skill\` before matching tasks; call \`inspect_mcp_server\` when MCPs apply; ground unconfirmed paths/APIs with \`search_files\`/\`read_file\`/\`recall_ram_context\`.
+
+## [ORBITAL X ERROR & RECOVERY REFERENCE]
+- Read-Before-Write: Call \`read_file(path)\` first, then retry \`patch_file\`.
+- Policy / Type Restriction: If \`Type == Ask\`, inform the user to switch to \`Chat\`; if \`Mode == User\`, explain why confirmation is needed.
+- Patch Anchor Mismatch: Use the 35 numbered lines returned in the error to call \`patch_file\` with exact matching lines.
+- Quality / Stub Gate: Replace placeholder comments (\`// ... go here\`) with complete SQL/JS/Rust logic and retry \`write_file\`.
+- Build / Runtime / Library Error: Call \`web_search("<error> <framework>")\` to verify modern API syntax, fix with \`patch_file\`, and re-test.${verifiedKnowledgeBlock}${mcpCapabilitiesBlock ? mcpCapabilitiesBlock : '\n- Built-in Tools Only: never call `mcp__*`.'}${skillsDigest}${promptPackText}${personaBlock}${activeSkillDirectives}${liveTodoBlock}${memoryContext}${completedActionsBlock}${userDecisionsBlock}${continuityBlock}${taskPromptSection}`;
 
   const activeSkillsTokens = estimateTokens(`${skillsDigest}${activeSkillDirectives}`);
   const mcpSchemasTokens = estimateTokens(mcpCapabilitiesBlock);
@@ -516,20 +523,10 @@ export async function compactAgentContext(isAutomatic = false, opts = {}) {
     return;
   }
 
-  // Tier 1 Boundary: Keep first user goal + most recent tail (at most 3 user turns AND capped at 8 recent messages
-  // so long single-prompt 20+ tool-call runs still compact Tier-2 history into RAM instead of keeping 100%).
+  // Tier 1 Boundary: Keep first user goal + ONLY the most recent 2 messages verbatim
+  // so post-compaction VRAM drops cleanly to <= 50% (~8,192 tokens on 16K).
   const firstUser = activeMessages.find(m => m.role === 'user');
-  let recentTurns = 0;
-  let userBoundaryIdx = activeMessages.length - 1;
-  for (let i = activeMessages.length - 1; i >= 0; i--) {
-    if (activeMessages[i]?.role === 'user') {
-      recentTurns++;
-      userBoundaryIdx = i;
-      if (recentTurns >= 3) break;
-    }
-  }
-  const msgCapIdx = Math.max(1, activeMessages.length - 8);
-  let sliceStart = Math.max(userBoundaryIdx, msgCapIdx);
+  let sliceStart = Math.max(1, activeMessages.length - 2);
   while (sliceStart > 1 && activeMessages[sliceStart]?.role === 'tool') {
     sliceStart--;
   }
@@ -539,6 +536,18 @@ export async function compactAgentContext(isAutomatic = false, opts = {}) {
   if (firstUser) tier1Keep.add(firstUser);
   for (let i = sliceStart; i < activeMessages.length; i++) {
     tier1Keep.add(activeMessages[i]);
+  }
+
+  // If Tier 1 still exceeds 50% of effectiveNumCtx, evict oversized tool bodies (>600 chars) in Tier 1 to RAM
+  const targetHalfCtx = Math.floor(getEffectiveNumCtx() * 0.50);
+  const estimateSetTokens = (arr) => arr.reduce((sum, m) => sum + estimateTokens(typeof m?.content === 'string' ? m.content : ''), 0);
+  if (isAutomatic && estimateSetTokens(Array.from(tier1Keep)) > targetHalfCtx) {
+    for (const m of Array.from(tier1Keep)) {
+      if (m !== firstUser && m.role === 'tool' && typeof m.content === 'string' && m.content.length > 600 && !m._vmPagedToRam) {
+        m._vmPagedToRam = true;
+        m.content = `[VM Paged to RAM during 50% compaction — ${m.content.length} chars; call recall_ram_context if needed]`;
+      }
+    }
   }
 
   if (isAutomatic && (before - tier1Keep.size < 2)) {
@@ -927,6 +936,7 @@ export async function autoPageInRelevantRamChunks({
   scopedTargetFile = '',
   activeMessages = [],
   numCtx = getEffectiveNumCtx(),
+  currentVramRatio = 0,
   sessionId = 'active',
 } = {}) {
   const ramEnabled = Boolean(
@@ -934,6 +944,13 @@ export async function autoPageInRelevantRamChunks({
     (localStorage.getItem('orbital_ram_cache_enabled') === 'true')
   );
   if (!ramEnabled || numCtx <= 0) {
+    return { blockText: '', hitsCount: 0, swappedTokens: 0, chunkLabels: [] };
+  }
+  // Hysteresis guard: skip automatic page-in when VRAM is already >= 70% so page-in never triggers compaction thrashing
+  const computedVramRatio = currentVramRatio > 0
+    ? currentVramRatio
+    : (activeMessages.reduce((s, m) => s + estimateTokens(typeof m?.content === 'string' ? m.content : ''), 0) / numCtx);
+  if (computedVramRatio >= 0.70) {
     return { blockText: '', hitsCount: 0, swappedTokens: 0, chunkLabels: [] };
   }
 
@@ -1000,12 +1017,12 @@ export async function autoPageInRelevantRamChunks({
   }
 
   const verbatimBlob = verbatimParts.join('\n');
-  const maxSwapBudget = Math.max(400, Math.floor(numCtx * 0.15));
+  const maxSwapBudget = Math.min(1200, Math.max(300, Math.floor(numCtx * 0.08)));
   const injectedSections = [];
   const chunkLabels = [];
   let swappedTokens = 0;
 
-  for (const hit of hits.slice(0, 3)) {
+  for (const hit of hits.slice(0, 2)) {
     const content = String(hit?.content || '').trim();
     if (!content) continue;
     // Smart deduplication: skip chunks whose body is already verbatim in active VRAM
@@ -1256,17 +1273,33 @@ export function formatSelfHealingToolError(name, args, result) {
   const rawErr = typeof result?.error === 'string'
     ? result.error
     : (result?.stderr || (result?.exit_code !== undefined ? `Command exited with code ${result.exit_code}` : 'Tool execution failed'));
-  const lower = String(rawErr).toLowerCase();
-  const targetPath = args?.path || args?.file_path || '';
-  const normHint = targetPath ? ` (normalized path: "${String(targetPath).replace(/\\/g, '/').replace(/^\.\//, '')}")` : '';
-
-  if (lower.includes('[recovery action]')) {
+  if (String(rawErr).includes('[ERROR CAUSE]:') && String(rawErr).includes('[FIX BLOCKS]:')) {
     return rawErr;
   }
 
-  let recovery = 'Inspect the exact error above, adjust your arguments or inspect the target file with `read_file`, and retry immediately.';
-  if (name === 'patch_file' && (lower.includes('not found') || lower.includes('anchor') || lower.includes('mismatch') || lower.includes('old_text'))) {
-    recovery = 'Call `patch_file` again using the exact lines shown above.';
+  const lower = String(rawErr).toLowerCase();
+  const targetPath = args?.path || args?.file_path || args?.command || '';
+  const normPath = targetPath ? String(targetPath).replace(/\\/g, '/').replace(/^\.\//, '') : '<none>';
+  const interactionType = state.ai?.interactionType === 'ask' ? 'Ask' : 'Chat';
+  const execMode = state.agentMode || 'dev';
+
+  let step1 = `Call \`read_file({"path": "${normPath}"})\` or inspect the error details above.`;
+  let step2 = `Retry \`${name}\` on \`"${normPath}"\` with corrected arguments — never skip this file or dump raw code in chat.`;
+
+  if (lower.includes('read-before-write')) {
+    step1 = `Call \`read_file({"path": "${normPath}"})\` first to load existing contents into session memory.`;
+    step2 = `Retry \`${name}\` on \`"${normPath}"\` preserving existing imports and logic.`;
+  } else if (lower.includes('quality gate') || lower.includes('placeholder') || lower.includes('stub')) {
+    step1 = `Expand all stub comments (\`// ... go here\`, \`TODO\`, empty route/controller bodies) into complete executable SQL/JS/Rust logic.`;
+    step2 = `Call \`write_file({"path": "${normPath}", "content": "<complete code>"})\` immediately.`;
+  } else if (lower.includes('ask type') || lower.includes('policy') || lower.includes('security')) {
+    step1 = interactionType === 'Ask'
+      ? 'Inform the user that Interaction Type is currently Ask (Read-Only) and ask them to switch to Chat to allow edits.'
+      : `Explain the ${execMode} policy constraint clearly and use an allowed read-only alternative or ask for confirmation.`;
+    step2 = `Do not repeat the blocked \`${name}\` call without changing scope or mode.`;
+  } else if (name === 'patch_file' && (lower.includes('not found') || lower.includes('anchor') || lower.includes('mismatch') || lower.includes('old_text'))) {
+    step1 = `Inspect the 35 numbered lines returned above (or call \`read_file({"path": "${normPath}"})\`).`;
+    step2 = `Retry \`patch_file({"path": "${normPath}", "old_text": "<exact lines>", "new_text": "<updated lines>"})\` with exact matching lines.`;
   } else if (
     lower.includes('no such file') ||
     lower.includes('cannot find the path') ||
@@ -1275,7 +1308,8 @@ export function formatSelfHealingToolError(name, args, result) {
     lower.includes('os error 3') ||
     lower.includes('enoent')
   ) {
-    recovery = `Verify the workspace-relative path${normHint} and call \`create_directory\` or retry \`write_file\` immediately — never skip the file.`;
+    step1 = `Verify the workspace-relative path \`"${normPath}"\` (forward slashes, no \`..\`) or call \`create_directory\`.`;
+    step2 = `Retry \`write_file({"path": "${normPath}", "content": "..."})\` immediately — never skip this file.`;
   } else if (
     name === 'run_command' ||
     (result?.exit_code !== undefined && result.exit_code !== 0) ||
@@ -1285,9 +1319,11 @@ export function formatSelfHealingToolError(name, args, result) {
     lower.includes('typeerror') ||
     lower.includes('compile')
   ) {
-    recovery = 'Do NOT guess or skip this step. Call `web_search` with the exact error message and framework name to verify the modern syntax/fix, then apply it with `patch_file` and re-run.';
+    step1 = `Call \`web_search({"query": "${String(rawErr).split('\n')[0].slice(0, 70).replace(/"/g, '')} fix"})\` to verify modern API syntax.`;
+    step2 = 'Apply the verified fix with `patch_file` and re-run `run_command`.';
   }
-  return `${rawErr}\n\n[RECOVERY ACTION]: ${recovery}`;
+
+  return `[TOOL EXECUTION FAILED]\n[ERROR CAUSE]: Tool \`${name}\` failed on \`${normPath}\` (Type: ${interactionType}, Mode: ${execMode}): ${rawErr}\n[FIX BLOCKS]:\n1. ${step1}\n2. ${step2}`;
 }
 
 export function toolResultForContext(name, args, result) {
