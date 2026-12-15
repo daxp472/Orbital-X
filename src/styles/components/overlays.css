@@ -2769,7 +2769,21 @@ body.density-compact .agent-composer {
   display: flex;
   align-items: center;
   gap: 7px;
+  flex: 1;
   min-width: 0;
+  overflow: hidden;
+}
+
+.ox-tool-row-left .ox-tool-file-chip {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.ox-tool-row-left .ox-file-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ox-tool-dot {

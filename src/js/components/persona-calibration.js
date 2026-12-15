@@ -90,17 +90,20 @@ const DEEP_INTERVIEW_QUESTIONS = [
 
 export async function initPersonaEngine() {
   try {
-    const state = await invoke('persona_get_state');
-    cachedState = state;
-    updateComposerPillUI(state.active_persona);
+    const pState = await invoke('persona_get_state');
+    cachedState = pState || { active_persona: 'auto' };
+    updateComposerPillUI(cachedState.active_persona || 'auto');
     setupComposerPillEvents();
-    return state;
+    return cachedState;
   } catch (err) {
     console.warn('Could not load persona engine state:', err);
     updateComposerPillUI('auto');
+    setupComposerPillEvents();
     return null;
   }
 }
+
+export const initPersonalitySelector = initPersonaEngine;
 
 export function getActivePersonaId() {
   return cachedState?.active_persona || 'auto';
@@ -155,6 +158,8 @@ function setupComposerPillEvents() {
   const pillBtn = document.getElementById('btn-composer-persona');
   const menu = document.getElementById('composer-persona-menu');
   if (!pillBtn || !menu) return;
+  if (pillBtn.dataset.personaBound === '1') return;
+  pillBtn.dataset.personaBound = '1';
 
   pillBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -346,6 +351,7 @@ function renderStandardSurveyStep() {
       </div>
     `;
 
+    if (!container) return;
     let selectedTrait = null;
     const cards = container.querySelectorAll('.calib-option-card');
     const nextBtn = container.querySelector('#btn-calib-next-step');
@@ -740,6 +746,7 @@ export function setupPersonaSettingsUI() {
   `;
 
   // Bind activation clicks on persona rows
+  if (!pane) return;
   pane.querySelectorAll('[data-set-persona]').forEach(row => {
     const id = row.getAttribute('data-set-persona');
     row.addEventListener('click', async () => {
