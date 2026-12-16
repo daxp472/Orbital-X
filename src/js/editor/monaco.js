@@ -4724,7 +4724,7 @@ export function showVfsFileReview(filePath, oldContent, newContent, diff = null)
   updateVfsReviewBarUI(filePath);
 }
 
-function closeDeletedFileTabs(filePath) {
+export function closeDeletedFileTabs(filePath) {
   const norm = filePath.replace(/\\/g, '/').toLowerCase();
   for (const pnl of ['left', 'right']) {
     const p = panelState(pnl);
@@ -4768,6 +4768,7 @@ export async function acceptVfsFile(filePath, fallbackMeta = null) {
       details: filePath,
       flushImmediately: true,
     }).catch(() => {});
+    window.dispatchEvent(new CustomEvent('orbital:vfs-reviewed', { detail: { path: filePath, action: 'accepted' } }));
   } catch (e) {
     console.error('VFS accept error:', e);
     const { showToast } = await import('../services/notifications.js');
@@ -4838,6 +4839,7 @@ export async function rejectVfsFile(filePath, fallbackMeta = null) {
       details: filePath,
       flushImmediately: true,
     }).catch(() => {});
+    window.dispatchEvent(new CustomEvent('orbital:vfs-reviewed', { detail: { path: filePath, action: 'rejected' } }));
   } catch (e) {
     console.error('VFS reject error:', e);
     try { await invoke('vfs_rollback_file', { path: filePath }); } catch (_) {}

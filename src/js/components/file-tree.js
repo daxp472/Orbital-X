@@ -466,9 +466,17 @@ function buildNodeElement(node, parentElem, indentLevel) {
     if (vfsStatus) {
       const vfsEl = document.createElement('span');
       vfsEl.className = 'tree-vfs-badge';
-      vfsEl.title = `Staged in VFS (${vfsStatus}) — pending Accept/Reject`;
-      vfsEl.textContent = 'Staged (VFS)';
-      vfsEl.style.cssText = 'font-size:9px;font-weight:600;padding:1px 5px;border-radius:4px;background:rgba(79,124,255,0.18);color:#8ab4ff;border:1px solid rgba(79,124,255,0.35);white-space:nowrap;';
+      if (vfsStatus === 'deleted') {
+        vfsEl.title = 'Deletion staged in VFS — pending Accept/Reject';
+        vfsEl.textContent = 'Deleted (VFS)';
+        vfsEl.style.cssText = 'font-size:9px;font-weight:600;padding:1px 5px;border-radius:4px;background:rgba(239,68,68,0.18);color:#fca5a5;border:1px solid rgba(239,68,68,0.35);white-space:nowrap;';
+        label.style.textDecoration = 'line-through';
+        label.style.opacity = '0.6';
+      } else {
+        vfsEl.title = `Staged in VFS (${vfsStatus}) — pending Accept/Reject`;
+        vfsEl.textContent = 'Staged (VFS)';
+        vfsEl.style.cssText = 'font-size:9px;font-weight:600;padding:1px 5px;border-radius:4px;background:rgba(79,124,255,0.18);color:#8ab4ff;border:1px solid rgba(79,124,255,0.35);white-space:nowrap;';
+      }
       badges.appendChild(vfsEl);
     }
     if (hasDiag) {
@@ -1333,9 +1341,21 @@ function wireExplorerKeyboardShortcuts() {
           const name = path.split('/').pop();
           const ok = await showConfirmDialog('Delete', 'Are you sure you want to delete ' + name + '?');
           if (ok) {
-            const tool = isDir ? 'delete_directory' : 'delete_file';
-            await invoke('execute_tool', { name: tool, arguments: { path }, mode: state.agentMode });
-            refreshFileTree();
+            try {
+              const tool = isDir ? 'delete_directory' : 'delete_file';
+              const toolArgs = isDir ? { path, recursive: true } : { path };
+              const res = await invoke('execute_tool', { name: tool, arguments: toolArgs, mode: 'agent_pro' });
+              if (res?.error) {
+                showToast(`Delete failed: ${res.error}`, 'error', 3500);
+              } else {
+                const { closeDeletedFileTabs } = await import('../editor/monaco.js');
+                closeDeletedFileTabs(path);
+                await refreshFileTree();
+                showToast(`Deleted ${name}`, 'success', 2000);
+              }
+            } catch (err) {
+              showToast(`Delete failed: ${err?.message || err}`, 'error', 3500);
+            }
           }
         });
       }
