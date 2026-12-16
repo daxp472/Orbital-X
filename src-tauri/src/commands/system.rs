@@ -837,7 +837,7 @@ pub fn get_system_ram_info() -> Result<SystemRamInfo, String> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "camelCase")]
 pub fn configure_ram_context_cache(
     enabled: bool,
     alloc_gb: u32,
@@ -919,7 +919,7 @@ pub fn get_ram_context_stats(
     Ok(guard.stats())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "camelCase")]
 pub fn store_ram_context_chunk(
     session_id: String,
     chunk_id: String,
@@ -944,7 +944,7 @@ pub fn store_ram_context_chunk(
     ))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "camelCase")]
 pub fn recall_ram_context_chunks(
     query_or_path: String,
     session_id: Option<String>,
@@ -957,7 +957,7 @@ pub fn recall_ram_context_chunks(
     Ok(guard.recall_with_exclusions(&query_or_path, session_id.as_deref(), limit.unwrap_or(4), &excludes))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "camelCase")]
 pub fn record_vm_vram_saved(
     tokens_saved: u64,
     state: State<'_, AppState>,

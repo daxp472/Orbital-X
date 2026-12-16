@@ -915,7 +915,7 @@ export async function pageOutHeavyBlocksToRam({
   }
 
   if (pagedCount > 0) {
-    await invoke('record_vm_vram_saved', { tokensSaved }).catch(() => {});
+    await invoke('record_vm_vram_saved', { tokensSaved }).catch((e) => console.warn('[VM Pager] record_vm_vram_saved failed:', e));
     updateContextMeter(currentTokens, numCtx, null);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('orbital:ram-cache-updated'));
