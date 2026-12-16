@@ -97,27 +97,61 @@ impl VfsTransactionManager {
         let mut deleted = Vec::new();
         let mut total_add = 0;
         let mut total_del = 0;
+        let mut rollback_snapshots: Vec<(std::path::PathBuf, Option<Vec<u8>>)> = Vec::new();
 
         for (rel_path, entry) in dirty_entries {
-            let (is_del, is_new, add, del) = Self::commit_entry_to_disk(
+            let disk_path = root.join(&rel_path);
+            let prev_bytes = if disk_path.is_file() {
+                std::fs::read(&disk_path).ok()
+            } else {
+                None
+            };
+            rollback_snapshots.push((disk_path, prev_bytes));
+
+            match Self::commit_entry_to_disk(
                 &root,
                 &rel_path,
                 entry,
                 &backup_dir,
                 &mut backup_created,
-            )?;
-            total_add += add;
-            total_del += del;
-            if is_del {
-                deleted.push(rel_path);
-            } else if is_new {
-                created.push(rel_path);
-            } else {
-                committed.push(rel_path);
+            ) {
+                Ok((is_del, is_new, add, del)) => {
+                    total_add += add;
+                    total_del += del;
+                    if is_del {
+                        deleted.push(rel_path);
+                    } else if is_new {
+                        created.push(rel_path);
+                    } else {
+                        committed.push(rel_path);
+                    }
+                }
+                Err(err) => {
+                    // Roll back every file already touched on disk in reverse order and preserve overlay
+                    for (rb_path, rb_bytes) in rollback_snapshots.into_iter().rev() {
+                        match rb_bytes {
+                            Some(bytes) => {
+                                if let Some(parent) = rb_path.parent() {
+                                    let _ = std::fs::create_dir_all(parent);
+                                }
+                                let _ = crate::portable::safe_atomic_write(&rb_path, &bytes);
+                            }
+                            None => {
+                                if rb_path.exists() {
+                                    let _ = std::fs::remove_file(&rb_path);
+                                }
+                            }
+                        }
+                    }
+                    return Err(format!(
+                        "Atomic VFS commit rolled back after failure on '{}': {}",
+                        rel_path, err
+                    ));
+                }
             }
         }
 
-        // Clear overlay after successful commit
+        // Clear overlay only after all entries committed cleanly
         overlay.discard_all();
         self.checkpoints.clear();
 
@@ -207,6 +241,13 @@ impl VfsTransactionManager {
 
         if entry.is_deleted {
             if target_disk_path.exists() {
+                if let Ok(meta) = std::fs::metadata(&target_disk_path) {
+                    let mut perms = meta.permissions();
+                    if perms.readonly() {
+                        perms.set_readonly(false);
+                        let _ = std::fs::set_permissions(&target_disk_path, perms);
+                    }
+                }
                 std::fs::remove_file(&target_disk_path)
                     .map_err(|e| format!("Failed to delete file '{}': {}", rel_path, e))?;
             }

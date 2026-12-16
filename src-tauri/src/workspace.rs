@@ -513,7 +513,14 @@ impl WorkspaceService {
         };
         self.change_journal.push(entry);
         self.cap_change_journal();
-        fs::remove_file(&full_path).map_err(|e| e.to_string())?;
+        if let Ok(meta) = fs::metadata(&full_path) {
+            let mut perms = meta.permissions();
+            if perms.readonly() {
+                perms.set_readonly(false);
+                let _ = fs::set_permissions(&full_path, perms);
+            }
+        }
+        fs::remove_file(&full_path).map_err(|e| format!("Failed to delete '{}': {}", path_str, e))?;
         Ok(format!("Deleted {}", path_str))
     }
 
@@ -554,7 +561,17 @@ impl WorkspaceService {
         self.change_journal.push(entry);
         self.cap_change_journal();
 
-        fs::remove_dir_all(&full_path).map_err(|e| format!("Failed to delete directory: {}", e))?;
+        // Clear Windows read-only attributes recursively before unlinking directory
+        for ent in WalkDir::new(&full_path).into_iter().filter_map(|e| e.ok()) {
+            if let Ok(meta) = ent.metadata() {
+                let mut perms = meta.permissions();
+                if perms.readonly() {
+                    perms.set_readonly(false);
+                    let _ = fs::set_permissions(ent.path(), perms);
+                }
+            }
+        }
+        fs::remove_dir_all(&full_path).map_err(|e| format!("Failed to delete directory '{}': {}", path_str, e))?;
 
         Ok(serde_json::json!({
             "success": true,

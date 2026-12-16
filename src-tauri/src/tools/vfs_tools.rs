@@ -384,17 +384,19 @@ impl ToolHandler for DeleteFileTool {
     fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
             let path = tool_path_arg(&args, "delete_file")?;
-            ensure_parent_dirs_in_workspace(ctx, path)?;
+            let norm_target = path.trim().replace('\\', "/").trim_start_matches("./").to_string();
             let vfs_engine = ctx.get_or_create_vfs_engine()?;
-            let ckpt = vfs_engine.create_checkpoint(&format!("Pre-delete checkpoint for {}", path)).await;
+            let ckpt = vfs_engine.create_checkpoint(&format!("Pre-delete checkpoint for {}", norm_target)).await;
 
             if ctx.mode == AgentMode::Dev {
-                vfs_engine.delete_file(Path::new(path)).await?;
+                vfs_engine.delete_file(Path::new(&norm_target)).await?;
                 let diffs = vfs_engine.get_pending_diffs().await;
-                let file_diff = diffs.into_iter().find(|d| d.path == path);
+                let file_diff = diffs.into_iter().find(|d| {
+                    d.path.replace('\\', "/").eq_ignore_ascii_case(&norm_target)
+                });
                 return Ok(ToolOutput::new(serde_json::json!({
                     "staged_in_vfs": true,
-                    "path": path,
+                    "path": norm_target,
                     "deleted": true,
                     "checkpoint_id": ckpt.id,
                     "diff": file_diff,
@@ -402,19 +404,24 @@ impl ToolHandler for DeleteFileTool {
                 })));
             }
 
-            vfs_engine.delete_file(Path::new(path)).await?;
-            let _ = vfs_engine.commit_transaction().await;
-
+            // AgentPro / direct mode: delete from disk once (clearing read-only attributes) and discard any stale VFS shadow entry
             let msg = {
                 let mut ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
-                ws.delete_file(path)?
+                ws.delete_file(&norm_target)?
             };
+            let _ = vfs_engine.rollback_file(Path::new(&norm_target)).await;
             if let Ok(guard) = ctx.semantic_graph.read() {
                 if let Some(ref engine) = *guard {
-                    engine.on_file_changed(path);
+                    engine.on_file_changed(&norm_target);
                 }
             }
-            Ok(ToolOutput::new(serde_json::json!({ "success": true, "message": msg, "checkpoint_id": ckpt.id })))
+            Ok(ToolOutput::new(serde_json::json!({
+                "success": true,
+                "path": norm_target,
+                "deleted": true,
+                "message": msg,
+                "checkpoint_id": ckpt.id
+            })))
         })
     }
 }
