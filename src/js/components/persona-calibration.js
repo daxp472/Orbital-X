@@ -130,6 +130,14 @@ export const PERSONA_EMOJIS = {
   vanguard: '🔬'
 };
 
+export const PERSONA_SVGS = {
+  auto: '✨',
+  atlas: '🛡️',
+  pulse: '⚡',
+  nova: '🤝',
+  vanguard: '🔬'
+};
+
 function updateComposerPillUI(personaId) {
   const iconEl = document.getElementById('persona-pill-icon');
   const nameEl = document.getElementById('persona-pill-name');

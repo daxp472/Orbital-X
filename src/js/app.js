@@ -2481,7 +2481,17 @@ function initProductionHardening() {
     reportError(message, `${source}:${lineno}:${colno}`);
   };
   window.onunhandledrejection = (event) => {
-    reportError(`Unhandled promise rejection: ${event.reason}`, '');
+    const reason = event?.reason;
+    const reasonMsg = String(reason?.message || reason || '').trim();
+    if (
+      /^Canceled(?::\s*Canceled)?$/i.test(reasonMsg) ||
+      reason?.name === 'AbortError' ||
+      reason?.name === 'Canceled'
+    ) {
+      event.preventDefault?.();
+      return;
+    }
+    reportError(`Unhandled promise rejection: ${reason}`, reason?.stack || '');
   };
 
   // P2: performance monitor
