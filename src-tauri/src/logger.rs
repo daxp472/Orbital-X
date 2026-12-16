@@ -172,6 +172,7 @@ impl DailyLogManager {
             || entry.tool_calls_summary.is_some()
             || entry.xml_blocks_count.is_some()
         {
+            let clean_tc = entry.tool_calls_summary.as_deref().map(redact_secrets);
             lines.push(format!(
                 "  LLM_Response: finish_reason={} | protocol={} | in={} | out={} | tok/s={:.1} | tool_calls={} | xml_blocks={}",
                 entry.finish_reason.as_deref().unwrap_or("-"),
@@ -179,7 +180,7 @@ impl DailyLogManager {
                 entry.tokens_in.map(|n| n.to_string()).unwrap_or_else(|| "-".into()),
                 entry.tokens_out.map(|n| n.to_string()).unwrap_or_else(|| "-".into()),
                 entry.tok_per_sec.unwrap_or(0.0),
-                entry.tool_calls_summary.as_deref().unwrap_or("0"),
+                clean_tc.as_deref().unwrap_or("0"),
                 entry.xml_blocks_count.unwrap_or(0)
             ));
         }
@@ -353,8 +354,68 @@ fn write_append(path: &Path, content: &str) -> bool {
         .is_ok()
 }
 
+pub fn redact_secrets(input: &str) -> String {
+    let mut out = input.to_string();
+    // 1. Bearer <token>
+    let mut result = String::with_capacity(out.len());
+    let mut idx = 0usize;
+    let bytes = out.as_bytes();
+    while idx < bytes.len() {
+        let rest = &out[idx..];
+        if rest.starts_with("Bearer ") {
+            let tok_start = idx + 7;
+            let tok_len = out[tok_start..]
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-'))
+                .unwrap_or(out.len() - tok_start);
+            if tok_len >= 8 {
+                result.push_str("Bearer [REDACTED_SECRET]");
+                idx = tok_start + tok_len;
+                continue;
+            }
+        }
+        // 2. sk-..., AIza..., ghp_...
+        let prefix_len = if rest.starts_with("sk-") {
+            Some((3usize, 16usize))
+        } else if rest.starts_with("AIza") {
+            Some((4usize, 20usize))
+        } else if rest.starts_with("ghp_") {
+            Some((4usize, 20usize))
+        } else {
+            None
+        };
+        if let Some((plen, min_tail)) = prefix_len {
+            let prev_ok = idx == 0
+                || !out[..idx]
+                    .chars()
+                    .next_back()
+                    .map(|c| c.is_ascii_alphanumeric() || c == '_')
+                    .unwrap_or(false);
+            if prev_ok {
+                let tail = &out[idx + plen..];
+                let tail_len = tail
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+                    .unwrap_or(tail.len());
+                if tail_len >= min_tail {
+                    result.push_str("[REDACTED_SECRET]");
+                    idx = idx + plen + tail_len;
+                    continue;
+                }
+            }
+        }
+        if let Some(ch) = rest.chars().next() {
+            result.push(ch);
+            idx += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out = result;
+    out
+}
+
 fn sanitize_single_line(input: &str, max_chars: usize) -> String {
-    let single = input.replace(['\r', '\n'], " ");
+    let redacted = redact_secrets(input);
+    let single = redacted.replace(['\r', '\n'], " ");
     let trimmed = single.trim();
     if trimmed.chars().count() <= max_chars {
         trimmed.to_string()
@@ -365,7 +426,8 @@ fn sanitize_single_line(input: &str, max_chars: usize) -> String {
 }
 
 fn sanitize_multiline(input: &str, max_chars: usize) -> String {
-    let trimmed = input.trim();
+    let redacted = redact_secrets(input);
+    let trimmed = redacted.trim();
     if trimmed.chars().count() <= max_chars {
         trimmed.to_string()
     } else {
