@@ -321,6 +321,7 @@ export function persistState() {
   try {
     localStorage.setItem('orbital_theme', state.theme);
     localStorage.setItem('orbital_mode', state.agentMode);
+    localStorage.setItem('orbital_interaction_type', state.ai?.interactionType || 'chat');
     localStorage.setItem('orbital_provider', state.ai.provider);
     localStorage.setItem('orbital_model', state.ai.model);
     localStorage.setItem('orbital_endpoint', state.ai.endpoint);

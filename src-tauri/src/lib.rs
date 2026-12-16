@@ -125,7 +125,7 @@ pub async fn run_graceful_shutdown_sequence(app: AppHandle) {
             }
         }
         let _ = app.emit("orbital:app-shutting-down", ());
-        let _ = tokio::time::timeout(std::time::Duration::from_millis(600), notify_fut).await;
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(1500), notify_fut).await;
 
         // Step B & C: Flush RAM Context Pool to Knowledge Directory & free/shrink RAM to 0 MB
         let ws_root = state.workspace.try_lock().ok().and_then(|w| w.get_root());
@@ -290,6 +290,7 @@ pub fn run() {
             commands::system::delete_provider_api_key,
             commands::system::open_in_explorer,
             commands::agent::test_provider_connection,
+            commands::policy::set_active_agent_mode,
             commands::policy::evaluate_tool_policy,
             commands::policy::get_available_tools,
             commands::agent::agent_dispatch_turn,
