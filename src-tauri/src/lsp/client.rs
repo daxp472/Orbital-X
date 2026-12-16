@@ -78,6 +78,14 @@ impl LspClient {
         let mut resolved_cmd = resolve_command_for_platform(raw_cmd);
         let mut extra_args: Vec<&str> = args.to_vec();
 
+        // Opt-in Rust Intelligence: only when enabled and the binary resolves right now.
+        if language.server_family() == LspLanguage::Rust {
+            if let Some(exe) = super::ridx::active_executable() {
+                resolved_cmd = exe.to_string_lossy().to_string();
+                extra_args = vec!["lsp"];
+            }
+        }
+
         // For Node/React TS/JS, also check workspace-local node_modules/.bin and npx.cmd fallback
         if matches!(language.server_family(), LspLanguage::TypeScript | LspLanguage::JavaScript) {
             let bin_name = if cfg!(windows) {

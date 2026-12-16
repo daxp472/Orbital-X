@@ -404,6 +404,8 @@ pub fn run() {
             commands::lsp::lsp_get_status,
             commands::lsp::lsp_get_diagnostics,
             commands::lsp::lsp_restart_server,
+            commands::lsp::detect_ridx,
+            commands::lsp::set_ridx_preference,
             commands::system::log_agentic_event,
             commands::system::log_app_audit_event,
             commands::system::get_daily_log_status,
