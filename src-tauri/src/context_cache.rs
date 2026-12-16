@@ -356,6 +356,18 @@ impl RamContextStore {
         let mut scored: Vec<(u32, String)> = Vec::new();
 
         for (key, chunk) in &self.chunks {
+            // Subagent namespace isolation: a subagent session ("subagent_*") may only recall its own
+            // chunks or non-subagent shared workspace chunks — never sibling subagent findings.
+            if let Some(req_sid) = session_id {
+                if req_sid.starts_with("subagent_") {
+                    let is_own = chunk.session_id == req_sid;
+                    let is_shared_workspace = !chunk.session_id.starts_with("subagent_")
+                        && !chunk.chunk_id.starts_with("subagent_");
+                    if !is_own && !is_shared_workspace {
+                        continue;
+                    }
+                }
+            }
             if !excluded.is_empty() {
                 let cid_norm = chunk.chunk_id.trim().to_ascii_lowercase();
                 let fp_ex = chunk

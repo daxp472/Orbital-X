@@ -365,6 +365,8 @@ impl ToolHandler for InspectMcpServerTool {
     }
 }
 
+static SUBAGENT_CONCURRENCY_SEMAPHORE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
 struct SpawnParallelSubagentsTool;
 impl ToolHandler for SpawnParallelSubagentsTool {
     fn name(&self) -> &'static str { "spawn_parallel_subagents" }
@@ -383,10 +385,24 @@ impl ToolHandler for SpawnParallelSubagentsTool {
                 .filter(|arr| !arr.is_empty())
                 .ok_or_else(|| ToolError::InvalidArgs("spawn_parallel_subagents requires a non-empty 'tasks' array.".into()))?;
 
+            if tasks.len() > 4 {
+                return Err(ToolError::InvalidArgs(format!(
+                    "spawn_parallel_subagents enforces a hard limit of 4 concurrent tasks per batch (received {}).",
+                    tasks.len()
+                )));
+            }
+
+            let permit_count = tasks.len().min(4) as u32;
+            let _permits = SUBAGENT_CONCURRENCY_SEMAPHORE
+                .acquire_many(permit_count)
+                .await
+                .map_err(|_| ToolError::ExecutionFailed("Subagent concurrency semaphore closed".into()))?;
+
             Ok(ToolOutput::new(serde_json::json!({
                 "validated": true,
                 "goal": goal,
                 "task_count": tasks.len(),
+                "max_concurrency_enforced": 4,
             })))
         })
     }

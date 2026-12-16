@@ -491,6 +491,9 @@ export async function reconcileInstalledModelsWithOllama() {
 }
 
 export async function loadGlobalAgentConfig() {
+  invoke('set_active_agent_mode', {
+    mode: ['agent_pro', 'dev', 'user'].includes(state.agentMode) ? state.agentMode : 'dev',
+  }).catch((e) => console.warn('[Mode Sync] startup sync failed:', e));
   try {
     const cfg = await invoke('load_global_agent_config');
     if (cfg && typeof cfg === 'object') {
@@ -568,7 +571,7 @@ export async function loadGlobalAgentConfig() {
       await invoke('configure_ram_context_cache', {
         enabled: ramEnabled,
         allocGb: ramGb,
-      }).catch(() => {});
+      }).catch((e) => console.warn('[OrbitalX] configure_ram_context_cache failed:', e));
       await reconcileInstalledModelsWithOllama();
     } else {
       // Auto-recommend and enable High-RAM cache if >= 20 GB RAM on first boot
@@ -582,7 +585,7 @@ export async function loadGlobalAgentConfig() {
             state.ai.settings.ramCacheEnabled = true;
             state.ai.settings.ramCacheGb = recGb;
           }
-          await invoke('configure_ram_context_cache', { enabled: true, allocGb: recGb }).catch(() => {});
+          await invoke('configure_ram_context_cache', { enabled: true, allocGb: recGb }).catch((e) => console.warn('[OrbitalX] configure_ram_context_cache failed:', e));
           await saveGlobalAgentConfig({ ram_cache_enabled: true, ram_cache_gb: recGb });
         } else {
           const ramEnabled = localStorage.getItem('orbital_ram_cache_enabled') === 'true';
@@ -620,7 +623,7 @@ export function setAgentFlags(flags = {}) {
 }
 
 export function stopAgentTurn() {
-  cancelAllActiveSubagents().catch(() => {});
+  cancelAllActiveSubagents().catch((e) => console.warn('[OrbitalX] cancelAllActiveSubagents failed:', e));
   if (activeTurnId) {
     invoke('cancel_agent_operation', { opId: activeTurnId }).catch(() => {});
   }
@@ -859,7 +862,7 @@ export function initAgent() {
   if (stopBtn) {
     stopBtn.addEventListener('click', async () => {
       isLoopRunning = false;
-      cancelAllActiveSubagents().catch(() => {});
+      cancelAllActiveSubagents().catch((e) => console.warn('[OrbitalX] cancelAllActiveSubagents failed:', e));
       setAgentBusy(false);
       removeLiveActivityBar();
       if (activeTurnId) {
@@ -893,7 +896,7 @@ export function initAgent() {
   if (stickyCancelBtn) {
     stickyCancelBtn.addEventListener('click', async () => {
       isLoopRunning = false;
-      cancelAllActiveSubagents().catch(() => {});
+      cancelAllActiveSubagents().catch((e) => console.warn('[OrbitalX] cancelAllActiveSubagents failed:', e));
       setAgentBusy(false);
       removeLiveActivityBar();
       hideStickyTaskProgress();
@@ -1035,6 +1038,8 @@ export async function switchMode(newMode) {
     }
   }
   state.agentMode = normalizedMode;
+  invoke('set_active_agent_mode', { mode: normalizedMode })
+    .catch((e) => console.warn('[Mode Sync] set_active_agent_mode failed:', e));
   try {
     localStorage.setItem('orbital_last_exec_mode', normalizedMode);
     localStorage.setItem('orbital_mode', normalizedMode);
@@ -1077,7 +1082,7 @@ export async function switchMode(newMode) {
 export async function interruptAndSendImmediate(promptText) {
   showToast('⚡ Steering agent with immediate directive…', 'info', 2200);
   isLoopRunning = false;
-  cancelAllActiveSubagents().catch(() => {});
+  cancelAllActiveSubagents().catch((e) => console.warn('[OrbitalX] cancelAllActiveSubagents failed:', e));
   if (activeTurnId) {
     try {
       await invoke('cancel_agent_operation', { opId: activeTurnId });
@@ -1384,7 +1389,7 @@ export async function handleSend() {
     setAgentBusy(false);
     updateStatusBarAgentStatus();
     // Time-Travel Agent Journal: Record turn completion & VFS multi-file snapshot
-    invoke('record_agent_turn_end', { turnId: userMid }).catch(() => {});
+    invoke('record_agent_turn_end', { turnId: userMid }).catch((e) => console.warn('[OrbitalX] record_agent_turn_end failed:', e));
     import('../components/chat-sessions.js').then(m => m.saveActiveSession());
     import('../components/usage.js').then(m => m.loadAndRenderUsage(false));
     onAgentTurnCompleted();
@@ -1447,7 +1452,7 @@ export async function dispatchAgentTurn(messages, { onToken, onStatus, onToolArg
   }
 
   const onAbort = () => {
-    invoke('cancel_agent_operation', { opId: turnId }).catch(() => {});
+    invoke('cancel_agent_operation', { opId: turnId }).catch((e) => console.warn('[OrbitalX] cancel_agent_operation failed:', e));
   };
   if (signal) {
     if (signal.aborted) {
@@ -3116,7 +3121,7 @@ async function withFileWriteLock(filePath, fn) {
   const queued = prev.then(() => next, () => next);
   activeFileWriteLocks.set(key, queued);
   try {
-    await prev.catch(() => {});
+    await prev.catch((e) => console.warn('[OrbitalX] previous file lock rejected:', e));
     return await fn();
   } finally {
     release();
@@ -3215,7 +3220,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
         outcome: 'blocked',
       },
       flushImmediately: true,
-    }).catch(() => {});
+    }).catch((e) => console.warn('[OrbitalX] log_agentic_event failed:', e));
     return { error: `Ask Type is Read-Only: '${name}' cannot modify files or run commands. Switch Interaction Type to Chat to apply changes.` };
   }
   if (isBrainstorm && (MUTATING_TOOLS_DENYLIST.includes(name) || hasParallelWriteScope)) {
@@ -3523,6 +3528,14 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
     if (!output?.error) {
       if ((name === 'read_file' || name === 'read_file_lines' || name === 'vfs_read_file' || name === 'write_file') && args?.path) {
         readFilesInSession.add(normalizeSessionPath(args.path));
+      } else if ((name === 'delete_file' || name === 'delete_directory') && args?.path) {
+        readFilesInSession.delete(normalizeSessionPath(args.path));
+        if (output?.staged_in_vfs) {
+          window.dispatchEvent(new CustomEvent('orbital:vfs-files-staged', { detail: { files: [args.path], source: 'delete_file' } }));
+        } else {
+          import('../editor/monaco.js').then(m => m.closeDeletedFileTabs?.(args.path)).catch(() => {});
+          window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: name, path: args.path, deleted: true, source: 'ai' } }));
+        }
       } else if (name === 'read_multiple_files' && Array.isArray(args?.paths)) {
         for (const p of args.paths) {
           if (p) readFilesInSession.add(normalizeSessionPath(p));
@@ -4207,14 +4220,26 @@ async function executeSubagentToolCall({ toolCall, isWriter, declaredScopes, fil
   }
 
   const target = String(args.path || args.file_path || args.query || '');
+  const policyMode = ['agent_pro', 'dev', 'user'].includes(state.agentMode) ? state.agentMode : 'dev';
   const decision = await invoke('evaluate_tool_policy', {
     toolName: name,
     target,
-    mode: state.agentMode,
-  }).catch(() => ({ allowed: true, requires_approval: false }));
+    mode: policyMode,
+    isSubagent: true,
+  }).catch((err) => {
+    console.warn('[Subagent Policy] evaluate_tool_policy failed:', err);
+    return { allowed: false, requires_approval: false, reason: 'Policy check unavailable (fail-closed)' };
+  });
 
   if (!decision.allowed) {
-    return { error: `Policy Blocked: ${decision.reason || 'Denied'}` };
+    return { error: `Policy Blocked (Subagent): ${decision.reason || 'Denied'}` };
+  }
+
+  if (decision.requires_approval) {
+    const approved = await requestToolApproval(name, args, decision.risk || 'medium');
+    if (!approved) {
+      return { error: `Policy Blocked (Subagent): User denied approval for '${name}' on '${target}' in ${policyMode} mode.` };
+    }
   }
 
   if (mutating && (name === 'write_file' || name === 'patch_file')) {
@@ -4245,7 +4270,8 @@ async function executeSubagentToolCall({ toolCall, isWriter, declaredScopes, fil
     const out = await invoke('execute_tool', {
       name,
       arguments: args,
-      mode: state.agentMode,
+      mode: policyMode,
+      isSubagent: true,
     });
 
     if (args?.path) filesSet.add(args.path);
@@ -4396,12 +4422,13 @@ async function executeSubagentWorker({ task, goal, clusterId, contextIsolation, 
         const outStr = typeof out === 'string' ? out : JSON.stringify(out || {});
         rawVramBytes += outStr.length;
 
-        // If RAM isolation is active, spill bulky subagent read output to Rust RamContextStore
+        // If RAM isolation is active, spill bulky subagent read output to Rust RamContextStore under isolated subagent sessionId
         if (contextIsolation && outStr.length > 500) {
           const chunkId = `subagent_${clusterId}_${task.id}_t${toolCount}`;
+          const subSessionId = `subagent_${clusterId}_${task.id}`;
           ramChunkIds.push(chunkId);
           invoke('store_ram_context_chunk', {
-            sessionId: 'active',
+            sessionId: subSessionId,
             chunkId,
             kind: 'subagent_finding',
             filePath: tcArgs?.path || null,
@@ -4409,7 +4436,7 @@ async function executeSubagentWorker({ task, goal, clusterId, contextIsolation, 
             summary: `[${task.role}] ${tc.name} (${tcArgs?.path || 'workspace'})`,
             content: outStr.slice(0, 48000),
             importance: 4,
-          }).catch(() => {});
+          }).catch((e) => console.warn('[VM Pager] subagent chunk store failed:', e));
         }
 
         const compactOut = outStr.length > 2600 ? `${outStr.slice(0, 2500)}… [truncated; full snapshot saved]` : outStr;
@@ -4438,9 +4465,10 @@ async function executeSubagentWorker({ task, goal, clusterId, contextIsolation, 
 
   if (contextIsolation && fullSummary.length > 200) {
     const synthChunkId = `subagent_${clusterId}_${task.id}_summary`;
+    const subSessionId = `subagent_${clusterId}_${task.id}`;
     ramChunkIds.push(synthChunkId);
     await invoke('store_ram_context_chunk', {
-      sessionId: 'active',
+      sessionId: subSessionId,
       chunkId: synthChunkId,
       kind: 'subagent_finding',
       filePath: declaredScopes[0] || null,
@@ -4448,7 +4476,7 @@ async function executeSubagentWorker({ task, goal, clusterId, contextIsolation, 
       summary: `[${task.role}] ${task.prompt.slice(0, 80)}`,
       content: fullSummary.slice(0, 64000),
       importance: 5,
-    }).catch(() => {});
+    }).catch((e) => console.warn('[VM Pager] subagent summary store failed:', e));
   }
 
   const rawPromptTokens = Math.round(rawVramBytes / 3.6);
@@ -4456,7 +4484,8 @@ async function executeSubagentWorker({ task, goal, clusterId, contextIsolation, 
   const savedTokens = contextIsolation ? Math.max(0, rawPromptTokens - returnedTokens) : 0;
   if (savedTokens > 0) {
     subagentTelemetry.savedVramTokens += savedTokens;
-    invoke('record_vm_vram_saved', { tokensSaved: savedTokens }).catch(() => {});
+    invoke('record_vm_vram_saved', { tokensSaved: savedTokens })
+      .catch((e) => console.warn('[VM Pager] record_vm_vram_saved failed:', e));
   }
 
   const durStr = durationMs < 1000 ? `${durationMs}ms` : `${(durationMs / 1000).toFixed(1)}s`;
@@ -4519,17 +4548,19 @@ export async function runParallelSubagents(args = {}, { turnCard = null } = {}) 
     return { error: 'No valid subagent prompts supplied to spawn_parallel_subagents.' };
   }
 
-  // Zero File-Collision Guarantee across Scoped Writer tasks
+  // Zero File-Collision Guarantee (including parent/child nested paths) across Scoped Writer tasks
   const claimedWriteScopes = new Set();
   for (const t of normalizedTasks) {
     if (String(t.role).toLowerCase().includes('writer')) {
       for (const p of t.fileScope) {
-        const norm = normalizeSessionPath(p);
+        const norm = normalizeSessionPath(p).replace(/\/+$/, '');
         if (!norm) continue;
-        if (claimedWriteScopes.has(norm)) {
-          return {
-            error: `File-collision guard: '${p}' appears in multiple parallel Scoped Writer fileScopes. Assign strictly disjoint files to each Scoped Writer.`,
-          };
+        for (const existing of claimedWriteScopes) {
+          if (existing === norm || existing.startsWith(`${norm}/`) || norm.startsWith(`${existing}/`)) {
+            return {
+              error: `File-collision guard: '${p}' overlaps with '${existing}' across parallel Scoped Writer fileScopes. Assign strictly disjoint paths to each Scoped Writer.`,
+            };
+          }
         }
         claimedWriteScopes.add(norm);
       }
@@ -4556,6 +4587,12 @@ export async function runParallelSubagents(args = {}, { turnCard = null } = {}) 
 
   const abortCtrl = new AbortController();
   activeSubagentAbortControllers.add(abortCtrl);
+  const onAbort = () => {
+    for (const opId of Array.from(activeSubagentOpIds)) {
+      invoke('cancel_agent_operation', { operationId: opId }).catch(() => {});
+    }
+  };
+  abortCtrl.signal.addEventListener('abort', onAbort, { once: true });
   subagentTelemetry.totalRuns += 1;
   subagentTelemetry.activeCount += normalizedTasks.length;
 

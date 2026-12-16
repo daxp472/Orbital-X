@@ -436,6 +436,16 @@ impl PolicyEngine {
         target: &str,
         is_elevated_or_destructive: bool,
     ) -> PolicyDecision {
+        Self::evaluate_with_subagent(mode, tool_name, target, is_elevated_or_destructive, false)
+    }
+
+    pub fn evaluate_with_subagent(
+        mode: AgentMode,
+        tool_name: &str,
+        target: &str,
+        is_elevated_or_destructive: bool,
+        is_subagent: bool,
+    ) -> PolicyDecision {
         // Critical safety boundary: elevated/destructive operations outside workspace or destructive commands
         if is_elevated_or_destructive {
             return PolicyDecision {
@@ -473,6 +483,20 @@ impl PolicyEngine {
                     reason: "External MCP tools are blocked in Ask Mode. Switch to Chat Mode to execute tools.".into(),
                 },
             };
+        }
+
+        if is_subagent && matches!(mode, AgentMode::User) {
+            if matches!(
+                tool_name,
+                "write_file" | "patch_file" | "create_file" | "apply_patch" | "delete_file" | "create_directory" | "run_command"
+            ) {
+                return PolicyDecision {
+                    allowed: false,
+                    requires_approval: false,
+                    risk: ToolRisk::High,
+                    reason: "Subagent write/command tools are blocked in User Mode (strict interactive approval required)".into(),
+                };
+            }
         }
 
         match mode {
