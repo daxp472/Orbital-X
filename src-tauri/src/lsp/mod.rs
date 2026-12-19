@@ -1,5 +1,6 @@
 pub mod client;
 pub mod manager;
+pub mod ridx;
 pub mod types;
 
 pub use manager::LspManager;

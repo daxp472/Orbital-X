@@ -312,6 +312,60 @@ export async function initLspClient() {
   }
 }
 
+/** Builds the Rust Intelligence (ridx) block markup from a detect_ridx result. */
+export function buildRidxSectionHtml(info) {
+  if (!info) {
+    return `<div class="lsp-ridx-meta">Rust Intelligence (ridx) status unavailable.</div>`;
+  }
+  const available = Boolean(info.available);
+  const meta = available
+    ? `Found${info.version ? ` — ${escapeHtml(info.version)}` : ''}`
+    : escapeHtml(info.error || info.installHint || 'ridx not found.');
+  const hint = !available && info.installHint && info.error
+    ? `<div class="lsp-ridx-meta">${escapeHtml(info.installHint)}</div>`
+    : '';
+  const checked = info.enabled ? 'checked' : '';
+  const disabled = !available && !info.enabled ? 'disabled' : '';
+  return `
+    <label class="lsp-ridx-toggle">
+      <input type="checkbox" id="lsp-ridx-checkbox" ${checked} ${disabled}>
+      <span>Use Rust Intelligence</span>
+    </label>
+    <div class="lsp-ridx-meta">${meta}</div>
+    ${hint}
+    <div class="lsp-ridx-meta">Takes effect the next time the Rust server starts.</div>
+  `;
+}
+
+async function renderRidxSection(pop) {
+  const section = pop.querySelector('#lsp-ridx-section');
+  if (!section) return;
+  let info = null;
+  try {
+    info = await invoke('detect_ridx');
+  } catch (_) {}
+  if (!pop.isConnected) return; // popover closed meanwhile: avoid stale DOM writes
+  section.innerHTML = buildRidxSectionHtml(info);
+  const box = section.querySelector('#lsp-ridx-checkbox');
+  box?.addEventListener('change', async () => {
+    const want = box.checked;
+    box.disabled = true;
+    try {
+      await invoke('set_ridx_preference', { enabled: want });
+      showToast(
+        want ? 'Rust Intelligence enabled — restart the Rust server to apply' : 'Rust Intelligence disabled — restart the Rust server to apply',
+        'info',
+        3000
+      );
+    } catch (e) {
+      box.checked = !want;
+      showToast(`Could not save preference: ${e}`, 'error', 3500);
+    } finally {
+      box.disabled = !info.available && !box.checked;
+    }
+  });
+}
+
 export function toggleLspPopover() {
   const existing = document.getElementById('lsp-status-popover');
   if (existing) {
@@ -343,9 +397,14 @@ export function toggleLspPopover() {
   pop.innerHTML = `
     <div class="lsp-pop-header">Language Servers (LSP)</div>
     <div class="lsp-pop-list">${rowsHtml}</div>
+    <div class="lsp-ridx" id="lsp-ridx-section" aria-live="polite">
+      <div class="lsp-ridx-meta">Checking Rust Intelligence (ridx)…</div>
+    </div>
   `;
 
   document.body.appendChild(pop);
+  if (isTauriEnv()) renderRidxSection(pop);
+  else pop.querySelector('#lsp-ridx-section')?.remove();
 
   if (pill) {
     const rect = pill.getBoundingClientRect();

@@ -60,13 +60,13 @@ impl LspManager {
         if let Ok(mut st) = self.statuses.write() {
             st.clear();
             for lang in detected {
-                let (cmd, args) = lang.server_command();
+                let (server_name, command) = lang.active_server_identity();
                 st.insert(
                     lang,
                     LspServerStatusDto {
                         language: lang,
-                        server_name: lang.server_name().to_string(),
-                        command: format!("{} {}", cmd, args.join(" ")).trim().to_string(),
+                        server_name,
+                        command,
                         status: "idle".to_string(),
                         error: None,
                         open_documents: 0,
@@ -105,14 +105,14 @@ impl LspManager {
     }
 
     fn set_status(&self, lang: LspLanguage, status: &str, error: Option<String>) {
-        let (cmd, args) = lang.server_command();
+        let (server_name, command) = lang.active_server_identity();
         if let Ok(mut st) = self.statuses.write() {
             st.insert(
                 lang,
                 LspServerStatusDto {
                     language: lang,
-                    server_name: lang.server_name().to_string(),
-                    command: format!("{} {}", cmd, args.join(" ")).trim().to_string(),
+                    server_name,
+                    command,
                     status: status.to_string(),
                     error,
                     open_documents: self

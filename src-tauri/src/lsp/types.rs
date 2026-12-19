@@ -66,6 +66,24 @@ impl LspLanguage {
         }
     }
 
+    /// (display name, command line) actually used right now, honoring the
+    /// opt-in Rust Intelligence preference when `ridx` resolves.
+    pub fn active_server_identity(self) -> (String, String) {
+        if self.server_family() == Self::Rust {
+            if let Some(exe) = super::ridx::active_executable() {
+                return (
+                    super::ridx::RIDX_SERVER_NAME.to_string(),
+                    format!("{} lsp", exe.display()),
+                );
+            }
+        }
+        let (cmd, args) = self.server_command();
+        (
+            self.server_name().to_string(),
+            format!("{} {}", cmd, args.join(" ")).trim().to_string(),
+        )
+    }
+
     pub fn server_command(self) -> (&'static str, &'static [&'static str]) {
         match self.server_family() {
             Self::Rust => ("rust-analyzer", &[]),

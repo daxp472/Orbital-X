@@ -84,6 +84,18 @@ pub fn lsp_get_diagnostics(
     state.lsp_manager.get_diagnostics(path.as_deref())
 }
 
+/// Detects Rust Intelligence (`ridx`) only; no arguments, so the frontend cannot pick a command.
+#[tauri::command]
+pub async fn detect_ridx() -> crate::lsp::ridx::RidxDetection {
+    crate::lsp::ridx::detect().await
+}
+
+/// Persists the opt-in; applies on the next Rust server start/restart.
+#[tauri::command]
+pub fn set_ridx_preference(enabled: bool) -> Result<(), String> {
+    crate::lsp::ridx::set_pref(enabled)
+}
+
 #[tauri::command]
 pub async fn lsp_restart_server(
     language: LspLanguage,
