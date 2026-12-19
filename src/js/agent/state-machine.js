@@ -862,6 +862,7 @@ export function initAgent() {
   if (stopBtn) {
     stopBtn.addEventListener('click', async () => {
       isLoopRunning = false;
+      runtimeState.wasCancelledByUser = true;
       cancelAllActiveSubagents().catch((e) => console.warn('[OrbitalX] cancelAllActiveSubagents failed:', e));
       setAgentBusy(false);
       removeLiveActivityBar();
@@ -877,13 +878,21 @@ export function initAgent() {
         persistPlanState(null);
       }
       if (activeTurnCard) {
-        activeTurnCard.finalize('*(Task stopped by user)*');
+        const cardRef = activeTurnCard.card;
+        activeTurnCard.finalize('*(stopped)*');
+        if (cardRef) {
+          const textSnapshot = cardRef.querySelector('.timeline-card-body')?.innerText || '';
+          attachMessageActions(cardRef, {
+            role: 'assistant',
+            messageId: cardRef.dataset.mid || newMessageId(),
+            getText: () => textSnapshot,
+          });
+        }
         activeTurnCard = null;
-  runtimeState.activeTurnCard = null;
         runtimeState.activeTurnCard = null;
       }
-      updateStatusBarAgentStatus();
-      appendTimelineCard('assistant', '⏹️ Task stopped by user.');
+      updateStatusBarAgentStatus('Stopped by User');
+      appendTimelineCard('assistant', '⏹️ Stopped by User.');
       appendAgentChangedFilesSummaryCard('cancelled');
     });
   }
@@ -1710,6 +1719,23 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     }).catch(() => {});
   }).catch(() => {});
   const turnAssistantMid = newMessageId();
+  runtimeState.wasCancelledByUser = false;
+
+  // Rust Goal Engine: lock immutable mission anchor & turn mode/type
+  try {
+    const goalOut = await invoke('engine_init_turn', {
+      turnId: turnAssistantMid,
+      prompt: initialUserPrompt,
+      interactionType: isAskMode ? 'Ask' : 'Chat',
+      executionMode: effectivePolicyMode,
+    });
+    if (goalOut?.mission_anchor_block) {
+      systemPrompt = `${goalOut.mission_anchor_block}\n\n${systemPrompt}`;
+    }
+  } catch (engErr) {
+    console.warn('[OrbitalX] engine_init_turn warning:', engErr);
+  }
+
   activeTurnCard = beginStreamingCard({ suppressCodeDumps: initialTurnIntent === 'mutation' && !isBrainstorm });
   runtimeState.activeTurnCard = activeTurnCard;
   let accumulatedNarrative = '';
@@ -2000,13 +2026,14 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     }
 
     // User cancellation mid-stream: keep partial output, stop cleanly
-    if (resp.cancelled) {
+    if (resp.cancelled || runtimeState.wasCancelledByUser) {
+      runtimeState.wasCancelledByUser = true;
       if (activeTurnCard) {
         activeTurnCard.finalize(accumulatedNarrative || '*(stopped)*');
         attachMessageActions(activeTurnCard.card, {
           role: 'assistant',
           messageId: turnAssistantMid,
-          getText: () => accumulatedNarrative,
+          getText: () => accumulatedNarrative || activeTurnCard?.card?.querySelector('.timeline-card-body')?.innerText || '',
           onRegenerate: () => regenerateFromAssistant(turnAssistantMid),
         });
         turnHasFinalized = true;
@@ -2085,22 +2112,22 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       }
       emptyResponseCount = 0;
 
-      // Duplicate response detection: if the model repeated the same answer, break immediately
-      const prevAssistantMsgs = state.conversation
-        .filter(m => m.role === 'assistant' && m.mid !== turnAssistantMid && m.content)
-        .slice(-4);
-      const isDuplicate = prevAssistantMsgs.some(m => {
-        const prev = (m.content || '').trim();
-        if (!prev || !finalText) return false;
-        if (prev === finalText) return true;
-        if (prev.length > 50 && finalText.length > 50 && (prev.includes(finalText.slice(0, 80)) || finalText.includes(prev.slice(0, 80)))) {
-          return true;
+      // Rust Loop Guard Engine: semantic repetition detection (>= 80% similarity)
+      let isDuplicate = false;
+      try {
+        const loopVerdict = await invoke('engine_record_step_and_check_loop', {
+          stepKind: 'assistant_response',
+          assistantText: finalText,
+        });
+        if (loopVerdict?.action === 'halt') {
+          isDuplicate = true;
+          console.warn('[LoopGuardEngine]', loopVerdict.engine_reason);
         }
-        return false;
-      });
+      } catch (lgErr) {
+        console.warn('[OrbitalX] engine_record_step_and_check_loop warning:', lgErr);
+      }
 
       if (isDuplicate) {
-        console.warn('[Agent Loop] Duplicate response detected — breaking loop cleanly to prevent repetition.');
         state.conversation.pop();
         break;
       }
@@ -2357,6 +2384,25 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     for (const toolCall of resp.tool_calls) {
       if (!isLoopRunning) break;
 
+      // Rust Loop Guard Engine: prevent duplicate consecutive tool calls
+      try {
+        const tcVerdict = await invoke('engine_record_step_and_check_loop', {
+          stepKind: 'tool_call',
+          toolName: toolCall.name,
+          argsJson: JSON.stringify(toolCall.arguments || {}),
+        });
+        if (tcVerdict?.action === 'pivot') {
+          state.conversation.push({
+            role: 'tool',
+            tool_call_id: toolCall.id,
+            content: JSON.stringify({ error: tcVerdict.recovery_prompt || tcVerdict.engine_reason }),
+          });
+          continue;
+        }
+      } catch (lgErr) {
+        console.warn('[OrbitalX] tool loop guard warning:', lgErr);
+      }
+
       if (toolCall.name === 'save_project_memory') {
         hasSavedMemoryThisTurn = true;
       }
@@ -2483,7 +2529,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         });
       }
 
-      // Error-Hash Circuit Breaker: halt if identical tool error repeats 2 consecutive times or 3 times total
+      // Rust Loop Guard + Recovery Engine: structured [ERROR CAUSE] / [FIX BLOCKS] & scoped breaker
       const toolErrText = toolResult?.error
         || (toolResult?.exit_code !== undefined && toolResult.exit_code !== 0
           ? (toolResult.stderr || `exit ${toolResult.exit_code}`)
@@ -2491,27 +2537,40 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       if (toolErrText) {
         lastErrorForPageIn = String(toolErrText).slice(0, 240);
         const toolTarget = toolCall.arguments?.path || toolCall.arguments?.file_path || toolCall.arguments?.command || '';
-        const errHash = hashNormalizedError(`${toolCall.name}:${toolErrText}`, toolTarget);
-        consecutiveSameErrorCount = (errHash === lastErrorHash) ? (consecutiveSameErrorCount + 1) : 1;
-        lastErrorHash = errHash;
-        const totalErrCount = (errorHashCounts.get(errHash) || 0) + 1;
-        errorHashCounts.set(errHash, totalErrCount);
-        if (consecutiveSameErrorCount >= 2 || totalErrCount >= 3) {
-          isLoopRunning = false;
-          const summary = String(toolErrText).slice(0, 320);
-          turnTimelineEvents.push({
-            type: 'error',
-            title: `Agent Circuit Breaker Tripped (${toolCall.name} · ${errHash})`,
-            message: summary,
-            timestamp: Date.now(),
+        try {
+          const rx = await invoke('engine_format_recovery', {
+            toolName: toolCall.name,
+            targetPath: toolTarget || null,
+            rawError: String(toolErrText),
           });
-          appendTimelineCard(
-            'assistant',
-            `### ⚡ Agent Circuit Breaker Tripped\nStopped autonomous retries after \`${toolCall.name}\` failed repeatedly with the same error (\`${errHash}\`):\n\n\`\`\`text\n${summary}\n\`\`\`\n\nPlease review the blocker or clarify how you'd like to proceed.`,
-            Date.now()
-          );
-          showToast('⚡ Agent Circuit Breaker tripped on repeated identical error', 'warning', 4500);
-          break;
+          if (rx?.formatted) {
+            toolResult.error = rx.formatted;
+          }
+          const errVerdict = await invoke('engine_record_step_and_check_loop', {
+            stepKind: 'tool_error',
+            toolName: toolCall.name,
+            targetPath: String(toolTarget),
+            rawError: String(toolErrText),
+          });
+          if (errVerdict?.action === 'halt') {
+            isLoopRunning = false;
+            const summary = String(toolErrText).slice(0, 320);
+            turnTimelineEvents.push({
+              type: 'error',
+              title: `Agent Circuit Breaker Tripped (${toolCall.name})`,
+              message: summary,
+              timestamp: Date.now(),
+            });
+            appendTimelineCard(
+              'assistant',
+              `### ⚡ Agent Circuit Breaker Tripped\n${errVerdict.engine_reason || ''}\n\n\`\`\`text\n${summary}\n\`\`\`\n\nPlease review the blocker or clarify how you'd like to proceed.`,
+              Date.now()
+            );
+            showToast('⚡ Agent Circuit Breaker tripped on repeated identical error', 'warning', 4500);
+            break;
+          }
+        } catch (recErr) {
+          console.warn('[OrbitalX] engine_format_recovery warning:', recErr);
         }
       } else {
         lastErrorHash = null;
@@ -2614,31 +2673,36 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     }
   }
 
-  // Auto-reconcile any remaining pending/in_progress task plan items when VFS/disk files were written cleanly
+  // Rust Verification Engine: reconcile pending/in_progress plan items when VFS/disk files were written
   const reconciledPlan = turnTaskPlanSnapshot || state.ai?.activeTaskPlan || state.orchestrator?.activePlan;
-  if (reconciledPlan && Array.isArray(reconciledPlan.tasks) && turnModifiedFiles.size > 0) {
-    const writtenNorms = Array.from(turnModifiedFiles.keys()).map(p => normalizeSessionPath(p));
-    let changed = false;
-    for (const t of reconciledPlan.tasks) {
-      if (t.status === 'pending' || t.status === 'in_progress') {
-        const tFiles = Array.isArray(t.files) ? t.files.map(f => normalizeSessionPath(f)) : [];
-        const matchesWritten = tFiles.length > 0
-          ? tFiles.some(tf => writtenNorms.some(wf => wf === tf || wf.endsWith(`/${tf}`) || tf.endsWith(`/${wf}`)))
-          : writtenNorms.length > 0;
-        if (matchesWritten) {
-          t.status = 'completed';
-          t.evidence = t.evidence || `Verified ${writtenNorms.length} file(s) staged/written in VFS.`;
-          changed = true;
+  if (!runtimeState.wasCancelledByUser && reconciledPlan && Array.isArray(reconciledPlan.tasks) && turnModifiedFiles.size > 0) {
+    try {
+      const recOut = await invoke('engine_reconcile_tasks', {
+        modifiedFiles: Array.from(turnModifiedFiles.keys()),
+        tasks: reconciledPlan.tasks.map(t => ({
+          id: String(t.id || ''),
+          label: String(t.label || t.title || ''),
+          status: String(t.status || 'pending'),
+          files: Array.isArray(t.files) ? t.files.map(String) : [],
+        })),
+      });
+      if (recOut?.updated_ids?.length > 0) {
+        const updatedSet = new Set(recOut.updated_ids);
+        for (const t of reconciledPlan.tasks) {
+          if (updatedSet.has(String(t.id || ''))) {
+            t.status = 'completed';
+            t.evidence = t.evidence || recOut.summary;
+          }
         }
+        syncActiveTaskPlan(reconciledPlan);
       }
-    }
-    if (changed) {
-      syncActiveTaskPlan(reconciledPlan);
+    } catch (recErr) {
+      console.warn('[OrbitalX] engine_reconcile_tasks warning:', recErr);
     }
   }
 
   // I3: end-of-run summary card
-  if (sessionStats.turns > 0) {
+  if (sessionStats.turns > 0 && !runtimeState.wasCancelledByUser) {
     const finalCalibration = evidenceLedger.computeCalibration(
       state.conversation.filter(m => m.role === 'assistant').slice(-1)[0]?.content || '',
       initialUserPrompt
@@ -3257,12 +3321,44 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
     }
   }
 
-  // Implementation Depth Gate: catch hardcoded secrets, stub TODOs, or missing validation/pagination on source files (max 1 retry per file)
+  // Rust Convention Engine & Quality Engine: sibling collision guard + syntax/stub validation
+  if (name === 'write_file' && args?.path) {
+    try {
+      const convRes = await invoke('engine_check_convention_and_collision', {
+        targetPath: String(args.path),
+        toolName: name,
+      });
+      if (convRes && !convRes.allowed && convRes.directive) {
+        updateToolBoxStatus(toolBoxId, 'Blocked (Sibling Collision)', 'denied');
+        return { error: convRes.directive };
+      }
+    } catch (convErr) {
+      console.warn('[OrbitalX] engine_check_convention_and_collision warning:', convErr);
+    }
+  }
+
   if (name === 'write_file' && args?.path && typeof args?.content === 'string') {
-    const gateErr = validateCodeDepthBeforeWrite(args.path, args.content);
-    if (gateErr) {
-      updateToolBoxStatus(toolBoxId, 'Quality Gate Retry', 'denied');
-      return { error: gateErr };
+    const normPath = String(args.path).trim().replace(/\\/g, '/').toLowerCase();
+    const retries = runtimeState.qualityGateRetries?.get(normPath) || 0;
+    if (retries < 1) {
+      try {
+        const extVal = await invoke('engine_extract_and_validate_code', {
+          filePath: String(args.path),
+          content: args.content,
+        });
+        if (extVal?.quality && !extVal.quality.passed && extVal.quality.directive) {
+          if (!runtimeState.qualityGateRetries) runtimeState.qualityGateRetries = new Map();
+          runtimeState.qualityGateRetries.set(normPath, retries + 1);
+          updateToolBoxStatus(toolBoxId, 'Quality Gate Retry', 'denied');
+          return { error: extVal.quality.directive };
+        }
+      } catch (qErr) {
+        const gateErr = validateCodeDepthBeforeWrite(args.path, args.content);
+        if (gateErr) {
+          updateToolBoxStatus(toolBoxId, 'Quality Gate Retry', 'denied');
+          return { error: gateErr };
+        }
+      }
     }
   }
 

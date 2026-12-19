@@ -2433,6 +2433,24 @@ input:checked + .settings-toggle-slider:before {
 
 .ox-rehydrated-tool-pill.is-success .ox-tool-pill-status { color: #22c55e; font-weight: 700; }
 .ox-rehydrated-tool-pill.is-error .ox-tool-pill-status { color: #ef4444; font-weight: 700; }
+/* Ensure chat messages, code blocks, and diagnostic cards remain 100% selectable and copyable even after Stop */
+.timeline-card,
+.timeline-card .timeline-card-body,
+.timeline-card .timeline-card-body *,
+.timeline-card pre,
+.timeline-card code,
+.ox-assistant-editorial,
+.ox-assistant-editorial * {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  pointer-events: auto;
+}
+.timeline-card button,
+.timeline-card .msg-action-bar,
+.timeline-card .msg-action {
+  user-select: none !important;
+}
+
 .ox-rehydrated-tool-pill.is-blocked .ox-tool-pill-status { color: #f59e0b; font-weight: 700; }
 
 .ox-tool-pill-name {

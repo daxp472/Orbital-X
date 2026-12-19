@@ -1204,19 +1204,26 @@ export function renderFinalSummaryCard(plan) {
 
   const card = document.createElement('div');
   const isSuccess = plan.status === 'completed';
-  card.className = `summary-card ${isSuccess ? '' : 'has-failed'}`;
+  const isCancelled = plan.status === 'cancelled';
+  card.className = `summary-card ${isSuccess || isCancelled ? '' : 'has-failed'}`;
 
   const { completedCount, totalCount } = calculateProgress(plan);
   const filesList = Array.from(plan.filesModified || []);
   const elapsed = plan.elapsedSeconds || Math.max(1, Math.round((Date.now() - (plan.startedAt || Date.now())) / 1000));
 
+  const headerIcon = isSuccess ? '🎉' : (isCancelled ? '⏹️' : '⚠️');
+  const headerText = isSuccess
+    ? `Execution Complete: ${plan.title}`
+    : (isCancelled ? `Stopped by User: ${plan.title}` : `Execution Blocked: ${plan.title}`);
+  const badgeText = isSuccess ? 'Verified' : (isCancelled ? 'STOPPED' : plan.status.toUpperCase());
+
   card.innerHTML = `
     <div class="summary-header">
       <div class="summary-title">
-        <span>${isSuccess ? '🎉' : '⚠️'}</span>
-        <span>${isSuccess ? 'Execution Complete: ' + plan.title : 'Execution Blocked: ' + plan.title}</span>
+        <span>${headerIcon}</span>
+        <span>${headerText}</span>
       </div>
-      <span class="plan-status-badge ${plan.status}">${isSuccess ? 'Verified' : plan.status.toUpperCase()}</span>
+      <span class="plan-status-badge ${plan.status}">${badgeText}</span>
     </div>
 
     <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.4;">
