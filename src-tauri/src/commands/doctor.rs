@@ -2,6 +2,7 @@ use crate::{
     isolation::runner::SandboxStatus,
     mcp::config::{load_merged_config, workspace_mcp_config_path},
     policy::{AgentMode, PolicyEngine},
+    portable::{DirWriteProbe, DiskSpaceInfo},
     skills::SkillService,
     AppState,
 };
@@ -107,6 +108,9 @@ pub async fn run_orbital_doctor(state: State<'_, AppState>) -> Result<DoctorResu
 
     // 8. Daily Diagnostic Logs & 7-Day Retention
     checks.push(check_daily_logs(&state));
+
+    // 9. Portable USB Mode, Data-Directory Writeability & Disk Space
+    checks.extend(check_portable_storage(&state).await);
 
     // Compute overall status
     let has_error = checks.iter().any(|c| c.status == "error");
@@ -671,6 +675,168 @@ fn check_daily_logs(state: &State<'_, AppState>) -> DoctorCheck {
     }
 }
 
+/// Below this much free space on the data drive, `/doctor` reports a warning.
+const DISK_SPACE_WARN_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB
+/// Below this much free space on the data drive, `/doctor` reports an error.
+const DISK_SPACE_ERROR_BYTES: u64 = 200 * 1024 * 1024; // 200 MiB
+
+/// Raw facts gathered off the async runtime for the portable/storage checks.
+struct PortableStorageFacts {
+    is_portable: bool,
+    lock_active: bool,
+    data_dir: DirWriteProbe,
+    crash_logs_dir: DirWriteProbe,
+    disk: Option<DiskSpaceInfo>,
+}
+
+async fn check_portable_storage(state: &State<'_, AppState>) -> Vec<DoctorCheck> {
+    // Prefer the crash-log directory the logger is actually using; fall back to the default.
+    let crash_logs_dir = state
+        .daily_logger
+        .try_lock()
+        .ok()
+        .map(|dlog| PathBuf::from(dlog.status().crash_logs_dir))
+        .filter(|p| !p.as_os_str().is_empty());
+
+    // File-system probes and disk enumeration can stall on slow or detached USB drives,
+    // so run them on the blocking pool instead of the async runtime.
+    let facts = tokio::task::spawn_blocking(move || {
+        let status = crate::portable::get_status();
+        let data_dir = PathBuf::from(&status.data_dir);
+        let crash_dir = crash_logs_dir.unwrap_or_else(|| {
+            crate::commands::system::orbital_core_dir().join("crash-logs")
+        });
+        PortableStorageFacts {
+            is_portable: status.is_portable,
+            lock_active: status.lock_active,
+            data_dir: crate::portable::probe_dir_writable(&data_dir),
+            crash_logs_dir: crate::portable::probe_dir_writable(&crash_dir),
+            disk: crate::portable::disk_space_for(&data_dir),
+        }
+    })
+    .await;
+
+    match facts {
+        Ok(facts) => build_portable_storage_checks(&facts),
+        Err(e) => vec![DoctorCheck::warning(
+            "portable_mode",
+            "storage",
+            &format!("Storage diagnostics could not run: {}", e),
+        )],
+    }
+}
+
+fn build_portable_storage_checks(facts: &PortableStorageFacts) -> Vec<DoctorCheck> {
+    let mut checks = Vec::new();
+
+    // Portable USB mode
+    let removable = facts.disk.as_ref().map(|d| d.is_removable);
+    let mode_details = serde_json::json!({
+        "is_portable": facts.is_portable,
+        "data_dir": facts.data_dir.path,
+        "lock_active": facts.lock_active,
+        "removable_drive": removable,
+        "host_platform": std::env::consts::OS,
+        "host_arch": std::env::consts::ARCH,
+    });
+    let mode_check = if facts.is_portable {
+        let drive = match removable {
+            Some(true) => "removable drive",
+            Some(false) => "fixed drive",
+            None => "unknown drive",
+        };
+        DoctorCheck::ok(
+            "portable_mode",
+            "storage",
+            &format!("Portable USB mode active ({}, data at {})", drive, facts.data_dir.path),
+        )
+    } else {
+        DoctorCheck::ok(
+            "portable_mode",
+            "storage",
+            &format!("Standard install mode (data at {})", facts.data_dir.path),
+        )
+    };
+    checks.push(mode_check.with_details(mode_details));
+
+    // Data directory writeability
+    let data_details = serde_json::to_value(&facts.data_dir).unwrap_or(serde_json::Value::Null);
+    let data_check = if facts.data_dir.writable {
+        DoctorCheck::ok("data_dir_writable", "storage", "Data directory is writable")
+    } else if !facts.data_dir.exists && !facts.is_portable {
+        DoctorCheck::warning(
+            "data_dir_writable",
+            "storage",
+            &format!("Data directory does not exist yet: {}", facts.data_dir.path),
+        )
+    } else {
+        DoctorCheck::error(
+            "data_dir_writable",
+            "storage",
+            &format!(
+                "Data directory is not writable ({}): settings, memory and sessions cannot be saved",
+                facts.data_dir.error.as_deref().unwrap_or("unknown error")
+            ),
+        )
+    };
+    checks.push(data_check.with_details(data_details));
+
+    // Crash-log directory writeability
+    let crash_details = serde_json::to_value(&facts.crash_logs_dir).unwrap_or(serde_json::Value::Null);
+    let crash_check = if facts.crash_logs_dir.writable {
+        DoctorCheck::ok("crash_logs_writable", "storage", "Crash-log directory is writable")
+    } else {
+        DoctorCheck::warning(
+            "crash_logs_writable",
+            "storage",
+            &format!(
+                "Crash-log directory is not writable ({}): crash reports will be lost",
+                facts.crash_logs_dir.error.as_deref().unwrap_or("unknown error")
+            ),
+        )
+    };
+    checks.push(crash_check.with_details(crash_details));
+
+    // Free disk space on the data drive
+    let disk_check = match &facts.disk {
+        Some(disk) => {
+            let message = format!(
+                "{} free of {} on {}",
+                format_bytes(disk.available_bytes),
+                format_bytes(disk.total_bytes),
+                disk.mount_point
+            );
+            let check = if disk.available_bytes < DISK_SPACE_ERROR_BYTES {
+                DoctorCheck::error("disk_space", "storage", &format!("Critically low disk space: {}", message))
+            } else if disk.available_bytes < DISK_SPACE_WARN_BYTES {
+                DoctorCheck::warning("disk_space", "storage", &format!("Low disk space: {}", message))
+            } else {
+                DoctorCheck::ok("disk_space", "storage", &message)
+            };
+            check.with_details(serde_json::to_value(disk).unwrap_or(serde_json::Value::Null))
+        }
+        None => DoctorCheck::unavailable(
+            "disk_space",
+            "storage",
+            "Could not determine free space for the data directory's drive",
+        ),
+    };
+    checks.push(disk_check);
+
+    checks
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GIB {
+        format!("{:.1} GB", b / GIB)
+    } else {
+        format!("{:.0} MB", b / MIB)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,6 +865,109 @@ Body content"#;
     fn test_validate_skill_frontmatter_no_frontmatter() {
         let content = "Just body content";
         assert!(!validate_skill_frontmatter(content));
+    }
+
+    fn probe(writable: bool, exists: bool) -> DirWriteProbe {
+        DirWriteProbe {
+            path: "/data/.orbital".into(),
+            exists,
+            writable,
+            error: if writable { None } else { Some("Read-only file system".into()) },
+        }
+    }
+
+    fn disk(available_bytes: u64, is_removable: bool) -> Option<DiskSpaceInfo> {
+        Some(DiskSpaceInfo {
+            mount_point: "/data".into(),
+            available_bytes,
+            total_bytes: 64 * 1024 * 1024 * 1024,
+            is_removable,
+        })
+    }
+
+    fn find<'a>(checks: &'a [DoctorCheck], name: &str) -> &'a DoctorCheck {
+        checks.iter().find(|c| c.name == name).expect("check present")
+    }
+
+    #[test]
+    fn test_portable_storage_all_healthy() {
+        let facts = PortableStorageFacts {
+            is_portable: true,
+            lock_active: true,
+            data_dir: probe(true, true),
+            crash_logs_dir: probe(true, true),
+            disk: disk(10 * DISK_SPACE_WARN_BYTES, true),
+        };
+        let checks = build_portable_storage_checks(&facts);
+        assert_eq!(checks.len(), 4);
+        assert!(checks.iter().all(|c| c.status == "ok" && c.category == "storage"));
+        assert!(find(&checks, "portable_mode").message.contains("Portable USB mode active (removable drive"));
+    }
+
+    #[test]
+    fn test_portable_storage_read_only_portable_drive_is_error() {
+        let facts = PortableStorageFacts {
+            is_portable: true,
+            lock_active: false,
+            data_dir: probe(false, true),
+            crash_logs_dir: probe(false, true),
+            disk: disk(10 * DISK_SPACE_WARN_BYTES, true),
+        };
+        let checks = build_portable_storage_checks(&facts);
+        assert_eq!(find(&checks, "data_dir_writable").status, "error");
+        assert!(find(&checks, "data_dir_writable").message.contains("Read-only file system"));
+        assert_eq!(find(&checks, "crash_logs_writable").status, "warning");
+    }
+
+    #[test]
+    fn test_portable_storage_missing_data_dir_in_standard_mode_is_warning() {
+        let facts = PortableStorageFacts {
+            is_portable: false,
+            lock_active: false,
+            data_dir: probe(false, false),
+            crash_logs_dir: probe(true, true),
+            disk: disk(10 * DISK_SPACE_WARN_BYTES, false),
+        };
+        let checks = build_portable_storage_checks(&facts);
+        assert!(find(&checks, "portable_mode").message.starts_with("Standard install mode"));
+        assert_eq!(find(&checks, "data_dir_writable").status, "warning");
+    }
+
+    #[test]
+    fn test_portable_storage_disk_space_thresholds() {
+        let status_for = |available: u64| {
+            let facts = PortableStorageFacts {
+                is_portable: false,
+                lock_active: false,
+                data_dir: probe(true, true),
+                crash_logs_dir: probe(true, true),
+                disk: disk(available, false),
+            };
+            find(&build_portable_storage_checks(&facts), "disk_space").status.clone()
+        };
+        assert_eq!(status_for(DISK_SPACE_WARN_BYTES), "ok");
+        assert_eq!(status_for(DISK_SPACE_WARN_BYTES - 1), "warning");
+        assert_eq!(status_for(DISK_SPACE_ERROR_BYTES - 1), "error");
+    }
+
+    #[test]
+    fn test_portable_storage_unknown_disk_is_unavailable() {
+        let facts = PortableStorageFacts {
+            is_portable: true,
+            lock_active: false,
+            data_dir: probe(true, true),
+            crash_logs_dir: probe(true, true),
+            disk: None,
+        };
+        let checks = build_portable_storage_checks(&facts);
+        assert_eq!(find(&checks, "disk_space").status, "unavailable");
+        assert!(find(&checks, "portable_mode").message.contains("unknown drive"));
+    }
+
+    #[test]
+    fn test_format_bytes() {
+        assert_eq!(format_bytes(512 * 1024 * 1024), "512 MB");
+        assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.0 GB");
     }
 
     #[test]
