@@ -4,6 +4,7 @@ pub mod boilerplate;
 pub mod commands;
 pub mod context_cache;
 pub mod diagnostics;
+pub mod engines;
 pub mod isolation;
 pub mod logger;
 pub mod lsp;
@@ -52,6 +53,7 @@ pub struct AppState {
     pub lsp_manager: Arc<lsp::LspManager>,
     pub context_cache: Arc<RwLock<context_cache::RamContextStore>>,
     pub daily_logger: Arc<Mutex<logger::DailyLogManager>>,
+    pub engines: Arc<RwLock<engines::EnginePipelineState>>,
     pub is_shutting_down: Arc<AtomicBool>,
     pub shutdown_complete: Arc<AtomicBool>,
     pub shutdown_frontend_notify: Arc<tokio::sync::Notify>,
@@ -84,6 +86,7 @@ impl AppState {
             lsp_manager,
             context_cache,
             daily_logger,
+            engines: Arc::new(RwLock::new(engines::EnginePipelineState::new())),
             is_shutting_down: Arc::new(AtomicBool::new(false)),
             shutdown_complete: Arc::new(AtomicBool::new(false)),
             shutdown_frontend_notify: Arc::new(tokio::sync::Notify::new()),
@@ -410,7 +413,14 @@ pub fn run() {
             commands::system::log_app_audit_event,
             commands::system::get_daily_log_status,
             commands::system::open_daily_logs_folder,
-            commands::system::open_crash_logs_folder
+            commands::system::open_crash_logs_folder,
+            commands::engines::engine_init_turn,
+            commands::engines::engine_check_convention_and_collision,
+            commands::engines::engine_record_step_and_check_loop,
+            commands::engines::engine_extract_and_validate_code,
+            commands::engines::engine_repair_json_args,
+            commands::engines::engine_format_recovery,
+            commands::engines::engine_reconcile_tasks
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
