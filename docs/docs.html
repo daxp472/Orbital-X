@@ -195,9 +195,17 @@
     @media (max-width: 900px) {
       .docs-layout {
         grid-template-columns: 1fr;
+        gap: 20px;
         padding: 88px 16px 60px;
       }
       .docs-sidebar {
+        position: static;
+        height: auto;
+        overflow: visible;
+        padding-right: 0;
+        gap: 0;
+      }
+      .docs-sidebar-section {
         display: none;
       }
     }
@@ -250,7 +258,50 @@
   <!-- Docs Container -->
   <div class="docs-layout">
     <!-- Sidebar Navigation -->
-    <aside class="docs-sidebar">
+    <aside class="docs-sidebar" aria-label="Documentation Navigation">
+      <div class="docs-search" id="docs-search" role="search" aria-label="Search documentation">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            type="search"
+            id="docs-search-input"
+            class="docs-search-input"
+            placeholder="Search docs..."
+            aria-label="Search documentation"
+            aria-controls="docs-search-results"
+            aria-expanded="false"
+            aria-autocomplete="list"
+            autocomplete="off"
+            spellcheck="false"
+            role="combobox"
+          />
+          <button
+            type="button"
+            id="docs-search-clear"
+            class="docs-search-clear"
+            aria-label="Clear search"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+          <kbd class="docs-search-kbd" id="docs-search-kbd" aria-hidden="true">Ctrl+K</kbd>
+        </div>
+        <div
+          id="docs-search-results"
+          class="docs-search-results"
+          role="listbox"
+          aria-label="Documentation search results"
+          hidden
+        ></div>
+        <div id="docs-search-status" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+      </div>
+
       <div class="docs-sidebar-section">
         <div class="docs-sidebar-title">Getting Started</div>
         <a href="#intro" class="docs-nav-link active">Introduction</a>
@@ -694,9 +745,18 @@ When this skill is invoked, inspect the target handler or diff and verify:
         setActiveLink(window.location.hash);
       });
 
+      var suppressObserverUntil = 0;
+      window.addEventListener('docs-search-jump', function(e) {
+        var targetId = e.detail && e.detail.sectionId;
+        if (!targetId) return;
+        suppressObserverUntil = Date.now() + 900;
+        setActiveLink('#' + targetId);
+      });
+
       var sections = Array.prototype.slice.call(document.querySelectorAll('.docs-section[id]'));
       if ('IntersectionObserver' in window && sections.length) {
         var observer = new IntersectionObserver(function(entries) {
+          if (Date.now() < suppressObserverUntil) return;
           entries.forEach(function(entry) {
             if (entry.isIntersecting) {
               setActiveLink('#' + entry.target.id);
