@@ -1476,19 +1476,29 @@ export function renderTurnFileReviewDeck(card, modifiedFilesMap) {
 
   deck.querySelector('.btn-deck-accept-all')?.addEventListener('click', async () => {
     const { acceptAllVfsFiles } = await import('../editor/monaco.js');
-    await acceptAllVfsFiles();
+    await acceptAllVfsFiles(Array.from(modifiedFilesMap.keys()));
     deck.querySelectorAll('.row-actions').forEach(el => {
       el.innerHTML = '<span style="color: #22c55e; font-size: 10px; font-weight: 600;">✓ Accepted</span>';
     });
+    const hdrActions = deck.querySelector('.btn-deck-accept-all')?.parentElement;
+    if (hdrActions) hdrActions.innerHTML = '<span style="color: #22c55e; font-size: 10px; font-weight: 600;">✓ All Accepted</span>';
+    for (const info of modifiedFilesMap.values()) {
+      if (info) info.reviewStatus = 'Accepted';
+    }
     window.dispatchEvent(new CustomEvent('orbital:vfs-review-status', { detail: { path: null, reviewStatus: 'Accepted' } }));
   });
 
   deck.querySelector('.btn-deck-reject-all')?.addEventListener('click', async () => {
     const { rejectAllVfsFiles } = await import('../editor/monaco.js');
-    await rejectAllVfsFiles();
+    await rejectAllVfsFiles(Array.from(modifiedFilesMap.keys()));
     deck.querySelectorAll('.row-actions').forEach(el => {
       el.innerHTML = '<span style="color: #ef4444; font-size: 10px; font-weight: 600;">✕ Reverted</span>';
     });
+    const hdrActions = deck.querySelector('.btn-deck-reject-all')?.parentElement;
+    if (hdrActions) hdrActions.innerHTML = '<span style="color: #ef4444; font-size: 10px; font-weight: 600;">✕ All Reverted</span>';
+    for (const info of modifiedFilesMap.values()) {
+      if (info) info.reviewStatus = 'Rejected';
+    }
     window.dispatchEvent(new CustomEvent('orbital:vfs-review-status', { detail: { path: null, reviewStatus: 'Rejected' } }));
   });
 
@@ -1836,6 +1846,9 @@ export function appendTimelineCard(role, text, timestamp = Date.now(), opts = {}
   const card = document.createElement('div');
   card.className = `timeline-card ${role === 'user' ? 'user-msg ox-user-pill' : 'assistant-msg ox-assistant-editorial'}`;
   card.dataset.mid = messageId;
+  if (opts.checkpointId) {
+    card.dataset.checkpointId = opts.checkpointId;
+  }
 
   const badgeClass = role === 'user' ? 'user' : 'assistant';
   const badgeLabel = role === 'user'
@@ -1886,12 +1899,30 @@ export function appendTimelineCard(role, text, timestamp = Date.now(), opts = {}
     restoreBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
       const { showConfirmDialog } = await import('../services/dialogs.js');
-      const ok = await showConfirmDialog('Restore Checkpoint', 'Rollback workspace files to the checkpoint before this turn?', 'Rollback', true);
+      const ok = await showConfirmDialog(
+        'Restore Checkpoint & Rewind',
+        'Rollback all workspace files edited in this turn and later turns back to their pre-turn state, and rewind the chat timeline to this point?',
+        'Rollback & Rewind',
+        true
+      );
       if (!ok) return;
       try {
-        const { rollbackVfsAll } = await import('../services/tauri.js');
-        await rollbackVfsAll();
-        showToast('Workspace rolled back to checkpoint', 'success', 2500);
+        const ckptId = card.dataset.checkpointId || null;
+        const { restoreToCheckpointAndRewindUI } = await import('./context-engine.js');
+        if (ckptId) {
+          await restoreToCheckpointAndRewindUI(ckptId, messageId);
+        } else {
+          // Fallback: find checkpoint matching messageId in persisted checkpoints
+          const list = await invoke('list_turn_checkpoints').catch(() => []);
+          const match = Array.isArray(list) ? list.find(c => c.message_id === messageId) : null;
+          if (match?.checkpoint_id) {
+            await restoreToCheckpointAndRewindUI(match.checkpoint_id, messageId);
+          } else {
+            const { rejectAllVfsFiles } = await import('../editor/monaco.js');
+            await rejectAllVfsFiles();
+            showToast('Workspace rolled back to checkpoint', 'success', 2500);
+          }
+        }
       } catch (err) {
         showToast(`Checkpoint restore failed: ${err}`, 'error', 3000);
       }

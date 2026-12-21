@@ -1512,6 +1512,30 @@ export async function runAgentLoop(initialUserPrompt, activeTask = null, plan = 
   runtimeState.turnModifiedFiles = turnModifiedFiles;
   let iteration = 0;
 
+  // Create persistent turn checkpoint before any tools execute
+  try {
+    const userMsgs = state.conversation.filter(m => m.role === 'user');
+    const lastUserMsg = userMsgs[userMsgs.length - 1];
+    const userMsgIdx = lastUserMsg ? state.conversation.lastIndexOf(lastUserMsg) : state.conversation.length;
+    const preTurnConv = state.conversation.slice(0, Math.max(0, userMsgIdx));
+    const sessionsMod = await import('../components/chat-sessions.js').catch(() => null);
+    const activeSid = sessionsMod?.getActiveSession?.()?.id || 'default';
+    const ckpt = await invoke('begin_turn_checkpoint', {
+      sessionId: String(activeSid),
+      messageId: String(lastUserMsg?.mid || newMessageId()),
+      turnIndex: userMsgs.length,
+      promptSummary: String(initialUserPrompt || '').slice(0, 140),
+      conversationSnapshot: preTurnConv,
+    });
+    if (ckpt?.checkpoint_id && lastUserMsg) {
+      lastUserMsg.checkpointId = ckpt.checkpoint_id;
+      const cardEl = document.querySelector(`.timeline-card[data-mid="${lastUserMsg.mid}"]`);
+      if (cardEl) cardEl.dataset.checkpointId = ckpt.checkpoint_id;
+    }
+  } catch (ckptErr) {
+    console.warn('[OrbitalX] begin_turn_checkpoint warning:', ckptErr);
+  }
+
   // High-capacity pipeline flags
   const flags = getAgentFlags();
   const isBrainstorm = flags.brainstorm === true;

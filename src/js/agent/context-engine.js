@@ -1780,6 +1780,49 @@ export async function checkAndAutoExtractMemory(prompt, response) {
 }
 
 
+export async function restoreToCheckpointAndRewindUI(checkpointId, fallbackMessageId = null) {
+  const res = await invoke('restore_turn_checkpoint', { checkpointId });
+
+  // 1. Sync Monaco Editor models & close newly created file tabs
+  try {
+    const monacoMod = await import('../editor/monaco.js');
+    const restoredFiles = Array.isArray(res?.restored_files) ? res.restored_files : [];
+    monacoMod.syncRestoredFilesInMonaco?.(restoredFiles);
+  } catch (mErr) {
+    console.warn('[restoreToCheckpointAndRewindUI] Monaco sync warning:', mErr);
+  }
+
+  // 2. Rewind conversation state & re-render chat timeline
+  const targetMid = res?.message_id || fallbackMessageId;
+  if (Array.isArray(res?.conversation_snapshot)) {
+    state.conversation = res.conversation_snapshot;
+  } else if (targetMid && Array.isArray(state.conversation)) {
+    const idx = state.conversation.findIndex(m => m.mid === targetMid);
+    if (idx !== -1) {
+      state.conversation = state.conversation.slice(0, idx);
+    }
+  }
+
+  try {
+    const sessionsMod = await import('../components/chat-sessions.js');
+    sessionsMod.saveActiveSession?.();
+    const active = sessionsMod.getActiveSession?.();
+    if (active?.id) {
+      sessionsMod.switchSession?.(active.id);
+    }
+  } catch (sErr) {
+    console.warn('[restoreToCheckpointAndRewindUI] Session rewind warning:', sErr);
+  }
+
+  import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
+  window.dispatchEvent(new CustomEvent('orbital:git-status-changed'));
+  window.dispatchEvent(new CustomEvent('orbital:checkpoints-restored'));
+  const fileCount = Array.isArray(res?.restored_files) ? res.restored_files.length : 0;
+  showToast(`Rewound to checkpoint (${fileCount} file(s) restored)`, 'success', 3200);
+  await refreshCheckpointsView();
+  return res;
+}
+
 export async function refreshCheckpointsView() {
   const host = document.getElementById('agent-checkpoints-view');
   if (!host) return;
@@ -1790,7 +1833,10 @@ export async function refreshCheckpointsView() {
       vfsDiffs = await invoke('vfs_get_diffs');
     } catch (_) {}
 
-    const checkpoints = await invoke('list_checkpoints');
+    const turnCheckpoints = await invoke('list_turn_checkpoints').catch(() => []);
+    const legacyCheckpoints = (!Array.isArray(turnCheckpoints) || turnCheckpoints.length === 0)
+      ? await invoke('list_checkpoints').catch(() => [])
+      : [];
     host.innerHTML = '';
 
     // Render Pillar 4: VFS Shadow Overlay Card if there are in-memory staged edits
@@ -1817,8 +1863,8 @@ export async function refreshCheckpointsView() {
 
       vfsCard.querySelector('.btn-vfs-commit')?.addEventListener('click', async () => {
         try {
-          const res = await invoke('vfs_commit');
-          showToast(res && res.message ? res.message : '✓ Committed shadow changes to disk', 'success', 2500);
+          const { acceptAllVfsFiles } = await import('../editor/monaco.js');
+          await acceptAllVfsFiles();
           refreshCheckpointsView();
         } catch (e) {
           showToast('Commit error: ' + e, 'error', 3000);
@@ -1830,10 +1876,10 @@ export async function refreshCheckpointsView() {
       });
 
       vfsCard.querySelector('.btn-vfs-discard')?.addEventListener('click', async () => {
-        if (await showConfirmDialog('Discard Staged Changes', 'Discard all in-memory shadow edits? Changes that have not been committed will be lost.', 'Discard', true)) {
+        if (await showConfirmDialog('Discard Staged Changes', 'Discard all uncommitted changes and revert files?', 'Discard', true)) {
           try {
-            await invoke('vfs_discard');
-            showToast('Shadow tree edits discarded', 'info', 2000);
+            const { rejectAllVfsFiles } = await import('../editor/monaco.js');
+            await rejectAllVfsFiles();
             refreshCheckpointsView();
           } catch (e) {
             showToast('Discard error: ' + e, 'error', 3000);
@@ -1844,13 +1890,46 @@ export async function refreshCheckpointsView() {
       host.appendChild(vfsCard);
     }
 
-    if (!checkpoints || checkpoints.length === 0) {
-      if (!vfsDiffs || vfsDiffs.length === 0) {
-        host.innerHTML = '<div class="pack-empty">No checkpoints yet.<br>Every agent write, patch, or delete creates one (last 20 kept).</div>';
+    if (Array.isArray(turnCheckpoints) && turnCheckpoints.length > 0) {
+      const newestFirst = [...turnCheckpoints].reverse();
+      for (const cp of newestFirst) {
+        const row = document.createElement('div');
+        row.className = 'pack-card';
+        row.style.cssText = 'padding: 8px 10px; margin-bottom: 6px;';
+        const when = cp.timestamp ? new Date(cp.timestamp).toLocaleString() : '';
+        const filesList = Array.isArray(cp.files_touched) ? cp.files_touched : [];
+        row.innerHTML = `
+          <div class="pack-title-row">
+            <span class="pack-name" title="${escapeHtml(cp.prompt_summary || '')}">Turn ${cp.turn_index}: ${escapeHtml(shortenPath(cp.prompt_summary || 'Agent Turn', 44))}</span>
+            <span class="pack-type-badge">${filesList.length} file${filesList.length === 1 ? '' : 's'}</span>
+          </div>
+          ${filesList.length > 0 ? `<div class="pack-meta" style="font-family: var(--font-mono, monospace); font-size: 10px;">${filesList.map(f => escapeHtml(f)).join(', ')}</div>` : ''}
+          <div class="pack-meta">${when}</div>
+          <div class="pack-actions">
+            <button class="btn btn-secondary btn-sm cp-restore" style="padding: 1px 8px; font-size: 10px;">↺ Rewind to this Checkpoint</button>
+          </div>
+        `;
+        row.querySelector('.cp-restore')?.addEventListener('click', async () => {
+          const msg = `Rewind workspace files (${filesList.length} file(s) in this turn and any later turns) and restore chat history to Turn ${cp.turn_index}?`;
+          if (!(await showConfirmDialog('Rewind to Checkpoint', msg, 'Rewind', true))) return;
+          try {
+            await restoreToCheckpointAndRewindUI(cp.checkpoint_id, cp.message_id);
+          } catch (e) {
+            showToast(`Restore failed: ${e}`, 'error', 4000);
+          }
+        });
+        host.appendChild(row);
       }
       return;
     }
-    const newestFirst = [...checkpoints].reverse();
+
+    if (!legacyCheckpoints || legacyCheckpoints.length === 0) {
+      if (!vfsDiffs || vfsDiffs.length === 0) {
+        host.innerHTML = '<div class="pack-empty">No checkpoints yet.<br>Every user turn automatically creates a persistent checkpoint.</div>';
+      }
+      return;
+    }
+    const newestFirst = [...legacyCheckpoints].reverse();
     for (const cp of newestFirst) {
       const row = document.createElement('div');
       row.className = 'pack-card';

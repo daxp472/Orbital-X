@@ -4884,8 +4884,13 @@ export async function rejectVfsFile(filePath, fallbackMeta = null) {
   );
 }
 
-export async function acceptAllVfsFiles() {
-  const paths = Array.from(pendingVfsReviews.keys());
+export async function acceptAllVfsFiles(extraPaths = []) {
+  const paths = new Set(Array.from(pendingVfsReviews.keys()));
+  if (Array.isArray(extraPaths)) {
+    for (const p of extraPaths) {
+      if (typeof p === 'string' && p.trim()) paths.add(p);
+    }
+  }
   for (const path of paths) {
     await acceptVfsFile(path);
   }
@@ -4901,13 +4906,69 @@ export async function acceptAllVfsFiles() {
   showToast('Accepted all pending file changes', 'success', 2500);
 }
 
-export async function rejectAllVfsFiles() {
-  const paths = Array.from(pendingVfsReviews.keys());
-  for (const path of paths) {
+export async function rejectAllVfsFiles(extraFiles = []) {
+  const { invoke } = await import('../services/tauri.js');
+  const fallbackPaths = new Set(Array.from(pendingVfsReviews.keys()));
+  if (Array.isArray(extraFiles)) {
+    for (const item of extraFiles) {
+      const p = typeof item === 'string' ? item : item?.path;
+      if (typeof p === 'string' && p.trim()) fallbackPaths.add(p);
+    }
+  }
+
+  // 1. Authoritative Rust rollback: reverts both Dev VFS shadow AND AgentPro disk writes using pre-edit baselines
+  let revertedList = [];
+  try {
+    const res = await invoke('reject_all_turn_changes', {
+      fallbackPaths: Array.from(fallbackPaths)
+    });
+    if (Array.isArray(res?.reverted_files)) {
+      revertedList = res.reverted_files;
+    }
+  } catch (e) {
+    console.warn('[rejectAllVfsFiles] reject_all_turn_changes failed:', e);
+  }
+
+  // 2. Sync Monaco models & close newly created file tabs for all Rust-reverted files
+  for (const item of revertedList) {
+    const fPath = item?.path;
+    if (!fPath) continue;
+    const rk = findReviewKey(fPath);
+    if (rk) {
+      const rev = pendingVfsReviews.get(rk);
+      if (rev) clearReviewVisuals(rev);
+      pendingVfsReviews.delete(rk);
+    }
+    if (item.action === 'deleted') {
+      closeDeletedFileTabs(fPath);
+    } else if (typeof item.content === 'string') {
+      const model = editorModels.get(fPath);
+      if (model) applyContentVersionLocked(model, item.content);
+      const norm = fPath.replace(/\\/g, '/').toLowerCase();
+      for (const pnl of ['left', 'right']) {
+        const p = panelState(pnl);
+        const tab = p.tabs.find(t => {
+          const tNorm = (t.path || '').replace(/\\/g, '/').toLowerCase();
+          return tNorm === norm || tNorm.endsWith('/' + norm) || norm.endsWith('/' + tNorm);
+        });
+        if (tab) {
+          tab.content = item.content;
+          tab.originalContent = item.content;
+          tab.isDirty = false;
+          tabDirtyMap.set(tab.id, false);
+        }
+      }
+      renderTabs('left');
+      renderTabs('right');
+    }
+  }
+
+  // 3. Fallback for any remaining open review entries not already cleared
+  const remainingPaths = Array.from(pendingVfsReviews.keys());
+  for (const path of remainingPaths) {
     await rejectVfsFile(path);
   }
   try {
-    const { invoke } = await import('../services/tauri.js');
     const remaining = await invoke('vfs_get_pending_diffs').catch(() => []);
     if (Array.isArray(remaining)) {
       for (const d of remaining) {
@@ -4920,12 +4981,49 @@ export async function rejectAllVfsFiles() {
     const { rollbackVfsAll } = await import('../services/tauri.js');
     await rollbackVfsAll();
   } catch (_) {}
+
+  updateVfsReviewBarUI();
   import('../services/changed-files.js').then(c => c.clearSessionChangedFiles()).catch(() => {});
   window.dispatchEvent(new CustomEvent('orbital:vfs-file-resolved', { detail: { all: true, action: 'rejected' } }));
   import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
   window.dispatchEvent(new CustomEvent('orbital:git-status-changed'));
   const { showToast } = await import('../services/notifications.js');
-  showToast('Rejected all pending file changes', 'info', 2500);
+  showToast(`Rejected & reverted ${Math.max(revertedList.length, fallbackPaths.size)} file change(s)`, 'info', 2500);
+}
+
+export function syncRestoredFilesInMonaco(restoredFiles = []) {
+  if (Array.isArray(restoredFiles)) {
+    for (const f of restoredFiles) {
+      if (!f?.path) continue;
+      if (f.action === 'deleted') {
+        closeDeletedFileTabs(f.path);
+      } else if (typeof f.content === 'string') {
+        const model = editorModels.get(f.path);
+        if (model) applyContentVersionLocked(model, f.content);
+        const norm = f.path.replace(/\\/g, '/').toLowerCase();
+        for (const pnl of ['left', 'right']) {
+          const p = panelState(pnl);
+          const tab = p.tabs.find(t => {
+            const tNorm = (t.path || '').replace(/\\/g, '/').toLowerCase();
+            return tNorm === norm || tNorm.endsWith('/' + norm) || norm.endsWith('/' + tNorm);
+          });
+          if (tab) {
+            tab.content = f.content;
+            tab.originalContent = f.content;
+            tab.isDirty = false;
+            tabDirtyMap.set(tab.id, false);
+          }
+        }
+      }
+    }
+  }
+  for (const rev of pendingVfsReviews.values()) {
+    clearReviewVisuals(rev);
+  }
+  pendingVfsReviews.clear();
+  updateVfsReviewBarUI();
+  renderTabs('left');
+  renderTabs('right');
 }
 
 export function hasPendingVfsReviews() {
