@@ -80,6 +80,7 @@ impl ToolHandler for VfsShadowWriteTool {
             let path_str = tool_path_arg(&args, "vfs_shadow_write")?;
             let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
             ensure_parent_dirs_in_workspace(ctx, &path_str)?;
+            ctx.record_pre_edit_baseline(&path_str);
             let engine = ctx.get_or_create_vfs_engine()?;
             engine.write_file(Path::new(&path_str), content).await?;
             ctx.lsp_manager.sync_shadow_document(&path_str, content).await;
@@ -180,6 +181,7 @@ impl ToolHandler for WriteFileTool {
             }
 
             ensure_parent_dirs_in_workspace(ctx, path)?;
+            ctx.record_pre_edit_baseline(path);
             let vfs_engine = ctx.get_or_create_vfs_engine()?;
             let ckpt = vfs_engine.create_checkpoint(&format!("Pre-write checkpoint for {}", path)).await;
 
@@ -279,6 +281,7 @@ impl ToolHandler for PatchFileTool {
             }
 
             ensure_parent_dirs_in_workspace(ctx, path)?;
+            ctx.record_pre_edit_baseline(path);
             let vfs_engine = ctx.get_or_create_vfs_engine()?;
             let ckpt = vfs_engine.create_checkpoint(&format!("Pre-patch checkpoint for {}", path)).await;
 
@@ -385,6 +388,7 @@ impl ToolHandler for DeleteFileTool {
         Box::pin(async move {
             let path = tool_path_arg(&args, "delete_file")?;
             let norm_target = path.trim().replace('\\', "/").trim_start_matches("./").to_string();
+            ctx.record_pre_edit_baseline(&norm_target);
             let vfs_engine = ctx.get_or_create_vfs_engine()?;
             let ckpt = vfs_engine.create_checkpoint(&format!("Pre-delete checkpoint for {}", norm_target)).await;
 

@@ -54,6 +54,7 @@ pub struct AppState {
     pub context_cache: Arc<RwLock<context_cache::RamContextStore>>,
     pub daily_logger: Arc<Mutex<logger::DailyLogManager>>,
     pub engines: Arc<RwLock<engines::EnginePipelineState>>,
+    pub turn_checkpoints: Arc<Mutex<vfs::checkpoints::CheckpointStore>>,
     pub is_shutting_down: Arc<AtomicBool>,
     pub shutdown_complete: Arc<AtomicBool>,
     pub shutdown_frontend_notify: Arc<tokio::sync::Notify>,
@@ -87,6 +88,7 @@ impl AppState {
             context_cache,
             daily_logger,
             engines: Arc::new(RwLock::new(engines::EnginePipelineState::new())),
+            turn_checkpoints: Arc::new(Mutex::new(vfs::checkpoints::CheckpointStore::new())),
             is_shutting_down: Arc::new(AtomicBool::new(false)),
             shutdown_complete: Arc::new(AtomicBool::new(false)),
             shutdown_frontend_notify: Arc::new(tokio::sync::Notify::new()),
@@ -107,6 +109,7 @@ impl AppState {
             vfs: self.vfs.clone(),
             agent_working_dir: self.agent_working_dir.clone(),
             lsp_manager: self.lsp_manager.clone(),
+            turn_checkpoints: self.turn_checkpoints.clone(),
         }
     }
 }
@@ -256,6 +259,11 @@ pub fn run() {
             commands::vfs::vfs_commit_file,
             commands::vfs::vfs_rollback_file,
             commands::vfs::revert_file_to_baseline,
+            commands::vfs::begin_turn_checkpoint,
+            commands::vfs::record_file_baseline_snapshot,
+            commands::vfs::list_turn_checkpoints,
+            commands::vfs::restore_turn_checkpoint,
+            commands::vfs::reject_all_turn_changes,
             commands::agent::graph_get_callers,
             commands::agent::graph_get_callees,
             commands::agent::graph_get_dependencies,

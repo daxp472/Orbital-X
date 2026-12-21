@@ -1,3 +1,4 @@
+pub mod checkpoints;
 pub mod diff_bridge;
 pub mod overlay;
 pub mod service;

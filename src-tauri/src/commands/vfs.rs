@@ -183,7 +183,11 @@ pub async fn vfs_commit_all(
     state: State<'_, AppState>,
 ) -> Result<vfs::VfsCommitSummary, String> {
     let engine = get_or_create_vfs_engine(&state)?;
-    engine.commit_all().await
+    let summary = engine.commit_all().await?;
+    if let Ok(mut ckpts) = state.turn_checkpoints.lock() {
+        ckpts.clear_all_unreviewed_baselines();
+    }
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -272,7 +276,14 @@ pub async fn vfs_commit_file(
     state: State<'_, AppState>,
 ) -> Result<vfs::VfsCommitSummary, String> {
     let engine = get_or_create_vfs_engine(&state)?;
-    engine.commit_file(Path::new(&path)).await
+    let summary = engine.commit_file(Path::new(&path)).await?;
+    let root_opt = state.workspace.lock().ok().and_then(|ws| ws.get_root());
+    if let Some(root) = root_opt {
+        if let Ok(mut ckpts) = state.turn_checkpoints.lock() {
+            ckpts.clear_unreviewed_baseline(&root, &path);
+        }
+    }
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -296,7 +307,32 @@ pub async fn revert_file_to_baseline(
 ) -> Result<serde_json::Value, String> {
     let engine = get_or_create_vfs_engine(&state)?;
     let was_shadow_new = engine.rollback_file(Path::new(&path)).await.unwrap_or(false);
-    let treat_as_new = is_new.unwrap_or(false) || was_shadow_new || original_content.is_none();
+
+    let root = {
+        let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+        ws.get_root().ok_or_else(|| "No workspace open".to_string())?
+    };
+
+    // Consult authoritative Rust pre-edit baseline first so AgentPro or closed-tab files revert accurately
+    let rust_baseline = state
+        .turn_checkpoints
+        .lock()
+        .ok()
+        .and_then(|mut ckpts| {
+            let b = ckpts.get_unreviewed_baseline(&root, &path);
+            ckpts.clear_unreviewed_baseline(&root, &path);
+            b
+        });
+
+    let effective_orig = rust_baseline
+        .as_ref()
+        .and_then(|b| b.original_content.clone())
+        .or(original_content);
+    let treat_as_new = if let Some(ref b) = rust_baseline {
+        !b.existed
+    } else {
+        is_new.unwrap_or(false) || was_shadow_new
+    };
 
     let disk_action = {
         let mut ws = state.workspace.lock().map_err(|e| e.to_string())?;
@@ -308,10 +344,10 @@ pub async fn revert_file_to_baseline(
             } else {
                 "discarded_shadow_new_file"
             }
-        } else if let Some(orig) = original_content {
+        } else if let Some(ref orig) = effective_orig {
             let current = std::fs::read_to_string(&full_path).ok();
             if current.as_deref() != Some(orig.as_str()) {
-                ws.write_file(&path, &orig, "Rejected AI change (reverted to baseline)")?;
+                ws.write_file(&path, orig, "Rejected AI change (reverted to baseline)")?;
                 "restored_disk_baseline"
             } else {
                 "discarded_shadow_edit"
@@ -326,6 +362,150 @@ pub async fn revert_file_to_baseline(
         "path": path,
         "deleted": treat_as_new,
         "action": disk_action,
+        "content": effective_orig,
+    }))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn begin_turn_checkpoint(
+    session_id: String,
+    message_id: String,
+    turn_index: usize,
+    prompt_summary: String,
+    conversation_snapshot: Option<serde_json::Value>,
+    state: State<'_, AppState>,
+) -> Result<vfs::checkpoints::TurnCheckpointRecord, String> {
+    let root = {
+        let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+        ws.get_root().ok_or_else(|| "No workspace open".to_string())?
+    };
+    let mut store = state.turn_checkpoints.lock().map_err(|e| e.to_string())?;
+    store.begin_turn_checkpoint(
+        &root,
+        session_id,
+        message_id,
+        turn_index,
+        prompt_summary,
+        conversation_snapshot,
+    )
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn record_file_baseline_snapshot(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let root = {
+        let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+        ws.get_root().ok_or_else(|| "No workspace open".to_string())?
+    };
+    let mut store = state.turn_checkpoints.lock().map_err(|e| e.to_string())?;
+    store.record_pre_edit_baseline(&root, &path);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn list_turn_checkpoints(
+    session_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<vfs::checkpoints::CheckpointListItem>, String> {
+    let root = {
+        let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+        match ws.get_root() {
+            Some(r) => r,
+            None => return Ok(Vec::new()),
+        }
+    };
+    Ok(vfs::checkpoints::CheckpointStore::list_checkpoint_items(
+        &root,
+        session_id.as_deref(),
+    ))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn restore_turn_checkpoint(
+    checkpoint_id: String,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let engine = get_or_create_vfs_engine(&state)?;
+    engine.rollback_all().await;
+
+    let root = {
+        let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+        ws.get_root().ok_or_else(|| "No workspace open".to_string())?
+    };
+    let (target, restored_files) = {
+        let mut store = state.turn_checkpoints.lock().map_err(|e| e.to_string())?;
+        store.restore_to_checkpoint(&root, &checkpoint_id)?
+    };
+
+    Ok(serde_json::json!({
+        "checkpoint_id": target.checkpoint_id,
+        "turn_index": target.turn_index,
+        "message_id": target.message_id,
+        "conversation_snapshot": target.conversation_snapshot,
+        "restored_files": restored_files,
+    }))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn reject_all_turn_changes(
+    fallback_paths: Option<Vec<String>>,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let engine = get_or_create_vfs_engine(&state)?;
+    let pending = engine.get_pending_diffs().await;
+    engine.rollback_all().await;
+
+    let root = {
+        let ws = state.workspace.lock().map_err(|e| e.to_string())?;
+        ws.get_root().ok_or_else(|| "No workspace open".to_string())?
+    };
+
+    let baselines = {
+        let mut store = state.turn_checkpoints.lock().map_err(|e| e.to_string())?;
+        store.take_all_unreviewed_baselines()
+    };
+
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut reverted_files: Vec<vfs::checkpoints::RestoredFileResult> = Vec::new();
+
+    for snap in baselines {
+        let key = snap.path.to_ascii_lowercase();
+        if seen.insert(key) {
+            if let Ok(res) = vfs::checkpoints::safe_restore_file_on_disk(&root, &snap) {
+                reverted_files.push(res);
+            }
+        }
+    }
+
+    for diff in pending {
+        let rel = vfs::checkpoints::normalize_rel_path(&root, &diff.path);
+        if seen.insert(rel.to_ascii_lowercase()) {
+            let snap = vfs::checkpoints::FileBaselineSnapshot {
+                path: rel,
+                existed: diff.status != vfs::VfsDiffStatus::Created,
+                original_content: diff.original_content,
+            };
+            if let Ok(res) = vfs::checkpoints::safe_restore_file_on_disk(&root, &snap) {
+                reverted_files.push(res);
+            }
+        }
+    }
+
+    if let Some(extras) = fallback_paths {
+        for p in extras {
+            let rel = vfs::checkpoints::normalize_rel_path(&root, &p);
+            if !rel.is_empty() && seen.insert(rel.to_ascii_lowercase()) {
+                // Only clear VFS shadow if not in baselines/pending; avoid blindly deleting unknown files
+                let _ = engine.rollback_file(Path::new(&rel)).await;
+            }
+        }
+    }
+
+    Ok(serde_json::json!({
+        "reverted_files": reverted_files,
+        "count": reverted_files.len(),
     }))
 }
 

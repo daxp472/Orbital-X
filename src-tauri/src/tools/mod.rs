@@ -112,6 +112,7 @@ pub struct ToolContext {
     pub vfs: Arc<RwLock<Option<vfs::VfsEngine>>>,
     pub agent_working_dir: Arc<RwLock<Option<PathBuf>>>,
     pub lsp_manager: Arc<crate::lsp::LspManager>,
+    pub turn_checkpoints: Arc<Mutex<vfs::checkpoints::CheckpointStore>>,
 }
 
 impl ToolContext {
@@ -122,6 +123,14 @@ impl ToolContext {
             .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
         ws.get_root()
             .ok_or_else(|| ToolError::ExecutionFailed("No workspace open".to_string()))
+    }
+
+    pub fn record_pre_edit_baseline(&self, rel_or_abs_path: &str) {
+        if let Ok(root) = self.workspace_root() {
+            if let Ok(mut store) = self.turn_checkpoints.lock() {
+                store.record_pre_edit_baseline(&root, rel_or_abs_path);
+            }
+        }
     }
 
     pub fn get_or_create_vfs_engine(&self) -> Result<vfs::VfsEngine, ToolError> {
