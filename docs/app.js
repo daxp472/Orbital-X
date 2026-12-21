@@ -16,6 +16,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initReportIssuePage();
   initMockupApprovalDemo();
   initGitHubReleaseSync();
+  initDocsSearch();
 });
 
 
@@ -436,4 +437,623 @@ async function initGitHubReleaseSync() {
       });
     });
   }
+}
+
+// 11. Documentation Quick-Search (Client-Side Indexing, / & Ctrl+K)
+function initDocsSearch() {
+  const input = document.getElementById('docs-search-input');
+  const resultsEl = document.getElementById('docs-search-results');
+  const clearBtn = document.getElementById('docs-search-clear');
+  const kbdBadge = document.getElementById('docs-search-kbd');
+  const statusEl = document.getElementById('docs-search-status');
+  const searchRoot = document.getElementById('docs-search');
+  const contentRoot = document.querySelector('.docs-content');
+
+  if (!input || !resultsEl || !searchRoot || !contentRoot) return;
+
+  const isMac = /mac|iphone|ipad|ipod/i.test(
+    navigator.platform || navigator.userAgent || ''
+  );
+  if (kbdBadge) {
+    kbdBadge.textContent = isMac ? '⌘K' : 'Ctrl+K';
+  }
+
+  const MAX_QUERY_LEN = 120;
+  const MAX_TOKENS = 10;
+  const MAX_RESULTS = 15;
+  const SNIPPET_RADIUS = 56;
+  const HIGHLIGHT_DURATION_MS = 1800;
+
+  const normalizeText = (value) => (value || '').replace(/\s+/g, ' ').trim();
+
+  const buildDocsIndex = () => {
+    const sections = Array.from(contentRoot.querySelectorAll('.docs-section[id]'));
+    const entries = [];
+
+    sections.forEach((section) => {
+      const sectionId = section.id;
+      const primaryHeading = section.querySelector('h1, h2');
+      const sectionTitle = normalizeText(
+        primaryHeading ? primaryHeading.textContent : sectionId
+      );
+      const blocks = Array.from(section.querySelectorAll('h1, h2, h3, h4, p'));
+
+      blocks.forEach((el) => {
+        if (el.closest('.sr-only') || el.classList.contains('sr-only')) return;
+        const text = normalizeText(el.textContent);
+        if (!text) return;
+
+        const tag = el.tagName.toLowerCase();
+        const isHeading = tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4';
+        const level = isHeading ? parseInt(tag.charAt(1), 10) : 0;
+
+        entries.push({
+          el,
+          sectionId,
+          sectionTitle,
+          isHeading,
+          level,
+          text,
+          textLower: text.toLowerCase(),
+          sectionTitleLower: sectionTitle.toLowerCase(),
+          label: isHeading ? text : sectionTitle
+        });
+      });
+    });
+
+    return entries;
+  };
+
+  const indexEntries = buildDocsIndex();
+  const navLinks = Array.from(
+    document.querySelectorAll('.docs-nav-link[href^="#"]')
+  );
+
+  let currentResults = [];
+  let activeIndex = -1;
+  let isDropdownOpen = false;
+  let highlightTimer = null;
+  let highlightedEl = null;
+  let resizeRafId = null;
+
+  const isEditableTarget = (target) => {
+    if (!target || target.nodeType !== 1) return false;
+    const tag = target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return Boolean(target.isContentEditable);
+  };
+
+  const tokenize = (raw) => {
+    const cleaned = normalizeText(raw).slice(0, MAX_QUERY_LEN).toLowerCase();
+    if (!cleaned) return { phrase: '', tokens: [] };
+    const seen = new Set();
+    const tokens = [];
+    cleaned.split(' ').forEach((part) => {
+      if (part && !seen.has(part) && tokens.length < MAX_TOKENS) {
+        seen.add(part);
+        tokens.push(part);
+      }
+    });
+    return { phrase: cleaned, tokens };
+  };
+
+  const scoreEntry = (entry, phrase, tokens) => {
+    const text = entry.textLower;
+    let score = 0;
+    let matchedTokens = 0;
+
+    if (text.includes(phrase)) {
+      score += entry.isHeading
+        ? (text.startsWith(phrase) ? 120 : 100)
+        : 45;
+    }
+
+    tokens.forEach((tok) => {
+      if (text.includes(tok)) {
+        matchedTokens += 1;
+        score += entry.isHeading ? 22 : 10;
+      }
+    });
+
+    if (matchedTokens === 0 && !text.includes(phrase)) {
+      return 0;
+    }
+
+    if (matchedTokens === tokens.length) {
+      score += entry.isHeading ? 50 : 24;
+    }
+
+    if (entry.isHeading) {
+      score += Math.max(0, (5 - entry.level) * 6);
+    }
+
+    return score;
+  };
+
+  const searchIndex = (rawQuery) => {
+    const { phrase, tokens } = tokenize(rawQuery);
+    if (!phrase || !tokens.length) {
+      return { phrase: '', tokens: [], hits: [] };
+    }
+
+    const bestBySection = new Map();
+    const paragraphFallbackBySection = new Map();
+
+    indexEntries.forEach((entry) => {
+      const score = scoreEntry(entry, phrase, tokens);
+      if (score <= 0) return;
+
+      if (!entry.isHeading) {
+        const prevPara = paragraphFallbackBySection.get(entry.sectionId);
+        if (!prevPara || score > prevPara.score) {
+          paragraphFallbackBySection.set(entry.sectionId, { entry, score });
+        }
+      }
+
+      const existing = bestBySection.get(entry.sectionId);
+      if (!existing || score > existing.score) {
+        bestBySection.set(entry.sectionId, { entry, score });
+      }
+    });
+
+    const hits = Array.from(bestBySection.values())
+      .sort((a, b) => b.score - a.score || a.entry.sectionTitle.localeCompare(b.entry.sectionTitle))
+      .slice(0, MAX_RESULTS)
+      .map((item) => {
+        const paraHit = paragraphFallbackBySection.get(item.entry.sectionId);
+        const snippetEntry = item.entry.isHeading && paraHit
+          ? paraHit.entry
+          : item.entry;
+        return {
+          entry: item.entry,
+          snippetText: snippetEntry.text,
+          snippetIsHeading: snippetEntry.isHeading && !paraHit,
+          score: item.score
+        };
+      });
+
+    return { phrase, tokens, hits };
+  };
+
+  const buildHighlightedFragment = (text, tokens) => {
+    const frag = document.createDocumentFragment();
+    if (!text || !tokens.length) {
+      frag.appendChild(document.createTextNode(text || ''));
+      return frag;
+    }
+
+    const lower = text.toLowerCase();
+    const ranges = [];
+
+    tokens.forEach((tok) => {
+      let start = 0;
+      while (start < lower.length) {
+        const idx = lower.indexOf(tok, start);
+        if (idx === -1) break;
+        ranges.push([idx, idx + tok.length]);
+        start = idx + tok.length;
+      }
+    });
+
+    if (!ranges.length) {
+      frag.appendChild(document.createTextNode(text));
+      return frag;
+    }
+
+    ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+    const merged = [ranges[0]];
+    for (let i = 1; i < ranges.length; i += 1) {
+      const prev = merged[merged.length - 1];
+      const curr = ranges[i];
+      if (curr[0] <= prev[1]) {
+        prev[1] = Math.max(prev[1], curr[1]);
+      } else {
+        merged.push(curr);
+      }
+    }
+
+    let cursor = 0;
+    merged.forEach(([start, end]) => {
+      if (start > cursor) {
+        frag.appendChild(document.createTextNode(text.slice(cursor, start)));
+      }
+      const mark = document.createElement('mark');
+      mark.className = 'docs-search-mark';
+      mark.textContent = text.slice(start, end);
+      frag.appendChild(mark);
+      cursor = end;
+    });
+
+    if (cursor < text.length) {
+      frag.appendChild(document.createTextNode(text.slice(cursor)));
+    }
+
+    return frag;
+  };
+
+  const createSnippet = (text, phrase, tokens) => {
+    const lower = text.toLowerCase();
+    let matchIdx = lower.indexOf(phrase);
+    if (matchIdx === -1) {
+      for (let i = 0; i < tokens.length; i += 1) {
+        const idx = lower.indexOf(tokens[i]);
+        if (idx !== -1) {
+          matchIdx = idx;
+          break;
+        }
+      }
+    }
+
+    if (matchIdx === -1 || text.length <= SNIPPET_RADIUS * 2) {
+      return text;
+    }
+
+    const start = Math.max(0, matchIdx - SNIPPET_RADIUS);
+    const end = Math.min(text.length, matchIdx + phrase.length + SNIPPET_RADIUS);
+    const prefix = start > 0 ? '…' : '';
+    const suffix = end < text.length ? '…' : '';
+    return `${prefix}${text.slice(start, end).trim()}${suffix}`;
+  };
+
+  const updateControlsVisibility = () => {
+    const hasValue = input.value.length > 0;
+    if (clearBtn) clearBtn.hidden = !hasValue;
+    if (kbdBadge) kbdBadge.hidden = hasValue;
+  };
+
+  const syncResultsViewport = () => {
+    if (!isDropdownOpen) return;
+    const rect = resultsEl.getBoundingClientRect();
+    const available = Math.floor(window.innerHeight - rect.top - 24);
+    if (available > 120) {
+      resultsEl.style.maxHeight = `${Math.min(available, 352)}px`;
+    } else {
+      resultsEl.style.maxHeight = '';
+    }
+  };
+
+  const setActiveOption = (nextIdx) => {
+    const options = Array.from(
+      resultsEl.querySelectorAll('.docs-search-result-item')
+    );
+    if (!options.length) {
+      activeIndex = -1;
+      input.removeAttribute('aria-activedescendant');
+      return;
+    }
+
+    const clamped = ((nextIdx % options.length) + options.length) % options.length;
+    activeIndex = clamped;
+
+    options.forEach((opt, i) => {
+      const selected = i === activeIndex;
+      opt.classList.toggle('is-active', selected);
+      opt.setAttribute('aria-selected', String(selected));
+      if (selected) {
+        input.setAttribute('aria-activedescendant', opt.id);
+        opt.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  };
+
+  const closeResults = () => {
+    isDropdownOpen = false;
+    activeIndex = -1;
+    resultsEl.hidden = true;
+    resultsEl.style.maxHeight = '';
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  };
+
+  const announce = (message) => {
+    if (statusEl) {
+      statusEl.textContent = message;
+    }
+  };
+
+  const setActiveSidebarLink = (sectionId) => {
+    const hash = `#${sectionId}`;
+    navLinks.forEach((link) => {
+      link.classList.toggle('active', link.getAttribute('href') === hash);
+    });
+  };
+
+  const clearTargetHighlight = () => {
+    if (highlightTimer) {
+      clearTimeout(highlightTimer);
+      highlightTimer = null;
+    }
+    if (highlightedEl) {
+      highlightedEl.classList.remove('docs-search-target-highlight');
+      highlightedEl = null;
+    }
+  };
+
+  const jumpToResult = (hit) => {
+    if (!hit || !hit.entry || !hit.entry.el) return;
+
+    const target = hit.entry.el;
+    const sectionId = hit.entry.sectionId;
+    const prefersReducedMotion = window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    closeResults();
+    setActiveSidebarLink(sectionId);
+    window.dispatchEvent(new CustomEvent('docs-search-jump', {
+      detail: { sectionId }
+    }));
+
+    if (sectionId && window.history && typeof window.history.replaceState === 'function') {
+      try {
+        window.history.replaceState(null, '', `#${sectionId}`);
+      } catch (_) {}
+    }
+
+    target.scrollIntoView({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'center'
+    });
+
+    clearTargetHighlight();
+    target.classList.add('docs-search-target-highlight');
+    highlightedEl = target;
+
+    const hadTabIndex = target.hasAttribute('tabindex');
+    if (!hadTabIndex) {
+      target.setAttribute('tabindex', '-1');
+      target.addEventListener(
+        'blur',
+        () => {
+          target.removeAttribute('tabindex');
+        },
+        { once: true }
+      );
+    }
+    target.focus({ preventScroll: true });
+
+    highlightTimer = setTimeout(() => {
+      clearTargetHighlight();
+    }, HIGHLIGHT_DURATION_MS);
+  };
+
+  const renderEmptyState = () => {
+    const empty = document.createElement('div');
+    empty.className = 'docs-search-empty';
+    empty.setAttribute('role', 'status');
+
+    const iconNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(iconNS, 'svg');
+    svg.setAttribute('class', 'docs-search-empty-icon');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+
+    const circle = document.createElementNS(iconNS, 'circle');
+    circle.setAttribute('cx', '11');
+    circle.setAttribute('cy', '11');
+    circle.setAttribute('r', '8');
+    const line1 = document.createElementNS(iconNS, 'line');
+    line1.setAttribute('x1', '21');
+    line1.setAttribute('y1', '21');
+    line1.setAttribute('x2', '16.65');
+    line1.setAttribute('y2', '16.65');
+    const line2 = document.createElementNS(iconNS, 'line');
+    line2.setAttribute('x1', '8');
+    line2.setAttribute('y1', '11');
+    line2.setAttribute('x2', '14');
+    line2.setAttribute('y2', '11');
+    svg.appendChild(circle);
+    svg.appendChild(line1);
+    svg.appendChild(line2);
+
+    const title = document.createElement('div');
+    title.className = 'docs-search-empty-title';
+    title.textContent = 'No matching sections found';
+
+    const hint = document.createElement('div');
+    hint.className = 'docs-search-empty-hint';
+    hint.textContent = 'Try a different keyword or press Esc to close.';
+
+    empty.appendChild(svg);
+    empty.appendChild(title);
+    empty.appendChild(hint);
+    resultsEl.appendChild(empty);
+  };
+
+  const renderResults = (rawQuery) => {
+    const trimmed = normalizeText(rawQuery);
+    resultsEl.textContent = '';
+
+    if (!trimmed) {
+      currentResults = [];
+      closeResults();
+      announce('');
+      return;
+    }
+
+    const { phrase, tokens, hits } = searchIndex(trimmed);
+    currentResults = hits;
+    activeIndex = -1;
+    input.removeAttribute('aria-activedescendant');
+
+    if (!hits.length) {
+      renderEmptyState();
+      isDropdownOpen = true;
+      resultsEl.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+      syncResultsViewport();
+      announce('No matching sections found');
+      return;
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'docs-search-results-meta';
+    meta.textContent = hits.length === 1
+      ? '1 matching section'
+      : `${hits.length} matching sections`;
+    resultsEl.appendChild(meta);
+
+    hits.forEach((hit, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'docs-search-result-item';
+      btn.id = `docs-search-option-${idx}`;
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', 'false');
+
+      const header = document.createElement('div');
+      header.className = 'docs-search-result-header';
+
+      const title = document.createElement('span');
+      title.className = 'docs-search-result-title';
+      title.appendChild(
+        buildHighlightedFragment(hit.entry.label, tokens)
+      );
+
+      const tag = document.createElement('span');
+      tag.className = 'docs-search-result-tag';
+      tag.textContent = hit.entry.isHeading ? 'Section' : 'Paragraph';
+
+      header.appendChild(title);
+      header.appendChild(tag);
+      btn.appendChild(header);
+
+      if (!hit.snippetIsHeading) {
+        const snippet = document.createElement('span');
+        snippet.className = 'docs-search-result-snippet';
+        const snippetText = createSnippet(hit.snippetText, phrase, tokens);
+        snippet.appendChild(buildHighlightedFragment(snippetText, tokens));
+        btn.appendChild(snippet);
+      }
+
+      btn.addEventListener('mouseenter', () => {
+        setActiveOption(idx);
+      });
+      btn.addEventListener('click', () => {
+        jumpToResult(hit);
+      });
+
+      resultsEl.appendChild(btn);
+    });
+
+    isDropdownOpen = true;
+    resultsEl.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    setActiveOption(0);
+    syncResultsViewport();
+    announce(
+      hits.length === 1
+        ? '1 matching section found'
+        : `${hits.length} matching sections found`
+    );
+  };
+
+  const focusSearchInput = () => {
+    input.focus();
+    input.select();
+    if (normalizeText(input.value)) {
+      renderResults(input.value);
+    }
+  };
+
+  input.addEventListener('input', () => {
+    updateControlsVisibility();
+    renderResults(input.value);
+  });
+
+  input.addEventListener('focus', () => {
+    if (normalizeText(input.value) && !isDropdownOpen) {
+      renderResults(input.value);
+    }
+  });
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!isDropdownOpen && normalizeText(input.value)) {
+        renderResults(input.value);
+        return;
+      }
+      if (currentResults.length) {
+        setActiveOption(activeIndex + 1);
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (currentResults.length) {
+        setActiveOption(activeIndex - 1);
+      }
+    } else if (e.key === 'Enter') {
+      if (isDropdownOpen && currentResults.length) {
+        e.preventDefault();
+        const targetHit = currentResults[activeIndex >= 0 ? activeIndex : 0];
+        jumpToResult(targetHit);
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      if (isDropdownOpen) {
+        closeResults();
+      } else if (input.value) {
+        input.value = '';
+        updateControlsVisibility();
+        announce('Search cleared');
+      } else {
+        input.blur();
+      }
+    }
+  });
+
+  if (clearBtn) {
+    clearBtn.addEventListener('click', () => {
+      input.value = '';
+      currentResults = [];
+      updateControlsVisibility();
+      closeResults();
+      announce('Search cleared');
+      input.focus();
+    });
+  }
+
+  document.addEventListener('keydown', (e) => {
+    const isCtrlOrCmdK = (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      e.key.toLowerCase() === 'k';
+
+    if (isCtrlOrCmdK) {
+      e.preventDefault();
+      focusSearchInput();
+      return;
+    }
+
+    if (
+      e.key === '/' &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !isEditableTarget(e.target)
+    ) {
+      e.preventDefault();
+      focusSearchInput();
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!searchRoot.contains(e.target) && isDropdownOpen) {
+      closeResults();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (resizeRafId !== null) return;
+    resizeRafId = window.requestAnimationFrame(() => {
+      resizeRafId = null;
+      syncResultsViewport();
+    });
+  });
+
+  updateControlsVisibility();
 }
