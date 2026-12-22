@@ -178,8 +178,11 @@
     app-linked Windows test executable (`0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND`).
   - Browser state check: customized `Ctrl+Alt+W` toggled wrapping off; the
     prior `Alt+Z` left it off.
-- [ ] **Step 5: Push the feature branch and open an unmerged PR** targeting
+- [x] **Step 5: Push the feature branch and open an unmerged PR** targeting
   `main`; include exact build/check command results and report any manual
   verification not performed. Do not merge.
 
   Run: `git push -u origin feat/copilot-ide-power-suite`
+
+  Opened [PR #81](https://github.com/daxp472/Orbital-X/pull/81); it remains
+  open and unmerged.
