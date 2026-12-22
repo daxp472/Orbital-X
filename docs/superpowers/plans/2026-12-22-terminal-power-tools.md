@@ -49,17 +49,17 @@
   adjacent ratio menu with `50/50` and `1:2` actions.
 - Retain the current draggable resizer and clamp drag widths to 25–75%.
 
-- [ ] **Step 1: Implement ratio state and apply the width** to pane A and pane B
+- [x] **Step 1: Implement ratio state and apply the width** to pane A and pane B
   when split mode is enabled. Persist the selected ratio through
   `persistTerminalMeta()`.
-- [ ] **Step 2: Add ratio choices** to the terminal toolbar with semantic
+- [x] **Step 2: Add ratio choices** to the terminal toolbar with semantic
   buttons and keyboard-visible focus states.
-- [ ] **Step 3: Run the production build**
+- [x] **Step 3: Run the production build**
 
   Run: `npm run build`
   
   Expected: Vite build completes with zero errors.
-- [ ] **Step 4: Manually verify** both ratios, resizer interaction, toggling
+- [x] **Step 4: Manually verify** both ratios, resizer interaction, toggling
   split off/on, and saved ratio after restart.
 - [ ] **Step 5: Commit the split-ratio change** with only related terminal
   markup, controller, state, and styles.
@@ -93,20 +93,20 @@
 - On pane/session changes, refresh the active pane's search highlights/count;
   Previous and Next wrap within the active session.
 
-- [ ] **Step 1: Show the existing Clear button** in the toolbar, give it the
+- [x] **Step 1: Show the existing Clear button** in the toolbar, give it the
   Clear Scrollback accessible name, and ensure it clears only the active
   session's rendered buffer.
-- [ ] **Step 2: Add terminal-scoped registry entries** and unit tests for the
+- [x] **Step 2: Add terminal-scoped registry entries** and unit tests for the
   three defaults; wire split, search, and clear handlers to current custom
   bindings.
-- [ ] **Step 3: Scope terminal search and clear handlers** to terminal command
+- [x] **Step 3: Scope terminal search and clear handlers** to terminal command
   inputs and output panes. Keep the search bar's Escape, Enter, Previous, and
   Next behaviors.
-- [ ] **Step 4: Keep search navigation synchronized** with the active pane and
+- [x] **Step 4: Keep search navigation synchronized** with the active pane and
   re-render without highlights when search closes or the term is empty.
-- [ ] **Step 5: Style controls and match states** with the specified existing
+- [x] **Step 5: Style controls and match states** with the specified existing
   theme variables and visible focus indicators.
-- [ ] **Step 6: Run keybinding tests and the production build**
+- [x] **Step 6: Run keybinding tests and the production build**
 
   Run: `node --test tests/js/keybindings.test.js`
   
@@ -115,10 +115,16 @@
   Run: `npm run build`
   
   Expected: zero build errors.
-- [ ] **Step 7: Manually verify** literal search, zero and multiple matches,
+- [x] **Step 7: Manually verify** literal search, zero and multiple matches,
   next/previous wrap, closing search, Ctrl+F in editor vs terminal, Ctrl+Shift+K
   in each pane, clear while a process runs, and unchanged command history.
   Repeat toolbar/search appearance in all three themes.
+
+  Browser smoke verified the two split ratios and persisted layout, 25–75%
+  drag clamping, terminal-vs-editor Ctrl+F, live custom terminal bindings,
+  active-pane search refresh, literal zero/multiple matches and wraparound,
+  visible clear, and unchanged command history. The browser has no native
+  Tauri IPC, so clearing while a real shell command is running was not exercised.
 - [ ] **Step 8: Commit terminal search and clear behavior** with only directly
   related files.
 
@@ -138,12 +144,12 @@
 - Verify: `index.html`
 - Verify: `src/styles/components/chrome.css`
 
-- [ ] **Step 1: Run the required application build**
+- [x] **Step 1: Run the required application build**
 
   Run: `npm run build`
   
   Expected: zero errors.
-- [ ] **Step 2: Run the required Rust check**
+- [x] **Step 2: Run the required Rust check**
 
   Run: `cargo check --manifest-path src-tauri/Cargo.toml`
   

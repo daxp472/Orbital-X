@@ -140,7 +140,7 @@
   reload, Replace All displayed confirmation, and invalid size blocked IPC.
   Rust tests covered the backend filters; the native desktop end-to-end flow
   remains untested in this browser session.
-- [ ] **Step 9: Commit the search subsystem** with only its implementation,
+- [x] **Step 9: Commit the search subsystem** with only its implementation,
   tests, and directly related styles. Include the approved design and all three
   plan documents in this first feature commit.
 

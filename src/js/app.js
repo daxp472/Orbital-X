@@ -1112,16 +1112,21 @@ function initGlobalShortcuts() {
   };
 
   window.addEventListener('keydown', (e) => {
+    const keybindingsModal = document.getElementById('modal-keybindings');
+    if (keybindingsModal && keybindingsModal.style.display !== 'none') return;
     const combo = comboFromEvent(e);
     if (!combo) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (combo === 'Ctrl+L' && target?.closest('.terminal-pane')) return;
     const hit = getAllBindings().find(b => b.scope === 'app' && b.combo === combo);
     if (!hit) return;
     const fn = actions[hit.id];
     if (fn) {
       e.preventDefault();
+      e.stopPropagation();
       fn();
     }
-  });
+  }, true);
 }
 
 

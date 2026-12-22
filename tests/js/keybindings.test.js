@@ -70,6 +70,27 @@ test('editor and terminal shortcuts may share a combo', async () => {
   assert.equal(registry.setBinding('terminal.find', 'Ctrl+F'), true);
 });
 
+test('terminal shortcut defaults match their DOM keyboard events', async () => {
+  const registry = await loadRegistry('terminal-default-chords');
+  const shortcuts = [
+    ['terminal.find', 'Ctrl+F', { key: 'f', code: 'KeyF', ctrlKey: true }],
+    ['terminal.clearScrollback', 'Ctrl+Shift+K', { key: 'K', code: 'KeyK', ctrlKey: true, shiftKey: true }],
+    ['terminal.split', 'Ctrl+Shift+5', { key: '%', code: 'Digit5', ctrlKey: true, shiftKey: true }],
+  ];
+
+  for (const [id, combo, event] of shortcuts) {
+    const binding = registry.getBinding(id);
+    assert.equal(binding.scope, 'terminal');
+    assert.equal(binding.combo, combo);
+    assert.equal(registry.comboMatches(binding.combo, {
+      altKey: false,
+      metaKey: false,
+      shiftKey: false,
+      ...event,
+    }), true);
+  }
+});
+
 test('swap exchanges the selected shortcuts', async () => {
   const registry = await loadRegistry('swap-bindings');
 

@@ -52,21 +52,21 @@
 - Keep existing registry entries, including Chat (`Ctrl+L`), VFS (`Alt+Y` /
   `Alt+N`), mode (`Alt+M`), and Command Palette (`Ctrl+Shift+P`).
 
-- [ ] **Step 1: Write failing service tests** for legacy-key migration, a new
+- [x] **Step 1: Write failing service tests** for legacy-key migration, a new
   key taking precedence over the legacy key, same-scope conflict detection,
   app-global conflict detection across scopes, editor/terminal coexistence,
   swap, override-disable, reset-all, and a `localStorage.setItem` exception.
   Install a localStorage stub before dynamically importing the service so the
   migration path is exercised at module initialization.
-- [ ] **Step 2: Run the service tests and verify failure**
+- [x] **Step 2: Run the service tests and verify failure**
 
   Run: `node --test tests/js/keybindings.test.js`
   
   Expected: FAIL for the new storage key, scope rules, and operations.
-- [ ] **Step 3: Implement registry and persistence behavior** in
+- [x] **Step 3: Implement registry and persistence behavior** in
   `keybindings.js`. Do not swallow storage exceptions; propagate them to the UI
   caller.
-- [ ] **Step 4: Run service tests and verify they pass**
+- [x] **Step 4: Run service tests and verify they pass**
 
   Run: `node --test tests/js/keybindings.test.js`
   
@@ -94,17 +94,17 @@
   `rebindEditorCommands()`, and terminal handlers read terminal-scoped bindings
   only in terminal focus.
 
-- [ ] **Step 1: Implement the modal shell and list** with search/filtering,
+- [x] **Step 1: Implement the modal shell and list** with search/filtering,
   accessible labels, close/Escape behavior, reset-one, reset-all confirmation,
   and escaped command/combo text.
-- [ ] **Step 2: Implement recording and conflict resolution** with Swap and
+- [x] **Step 2: Implement recording and conflict resolution** with Swap and
   Override, reserved-chord feedback, Escape cancellation, and Tab trapping.
-- [ ] **Step 3: Wire Settings and menu entry points** while preserving the
+- [x] **Step 3: Wire Settings and menu entry points** while preserving the
   existing Settings reference and ensure reset/rebind updates app, editor, and
   terminal routing without reload.
-- [ ] **Step 4: Add modal styles** in `overlays.css` using only the specified
+- [x] **Step 4: Add modal styles** in `overlays.css` using only the specified
   Orbital Cobalt variables and `:focus-visible` states.
-- [ ] **Step 5: Run service tests and production build**
+- [x] **Step 5: Run service tests and production build**
 
   Run: `node --test tests/js/keybindings.test.js`
   
@@ -113,11 +113,11 @@
   Run: `npm run build`
   
   Expected: Vite build completes with zero errors.
-- [ ] **Step 6: Manually verify** opening from Settings and the menu, filtering,
+- [x] **Step 6: Manually verify** opening from Settings and the menu, filtering,
   recording normal and special keys, Escape, Tab, reserved chords, conflict
   warning, Swap, Override, reset-one, reset-all, migration, persistence across
   reload, and all three themes.
-- [ ] **Step 7: Commit the keybinding subsystem** with only its implementation,
+- [x] **Step 7: Commit the keybinding subsystem** with only its implementation,
   tests, wiring, and styles.
 
   Run:
@@ -134,17 +134,17 @@
 - Verify: `src/js/editor/monaco.js`
 - Verify: `src/js/components/keybindings.js`
 
-- [ ] **Step 1: Run all JS service tests**
+- [x] **Step 1: Run all JS service tests**
 
   Run: `node --test tests/js/keybindings.test.js`
   
   Expected: PASS.
-- [ ] **Step 2: Run the production build**
+- [x] **Step 2: Run the production build**
 
   Run: `npm run build`
   
   Expected: zero build errors.
-- [ ] **Step 3: Manually verify** editor bindings remain functional, global
+- [x] **Step 3: Manually verify** editor bindings remain functional, global
   actions do not fire twice, and custom commands remain correct after changing
   and resetting a binding. Terminal-specific bindings are added with the
   terminal power-tools plan.

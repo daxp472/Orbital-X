@@ -608,7 +608,7 @@ body.theme-light .settings-sidebar,
   background: transparent;
   flex-shrink: 0;
 }
-.terminal-split-resizer:hover { background: var(--accent-blue); }
+.terminal-split-resizer:hover { background: var(--color-primary); }
 
 /* VS Code & Antigravity Terminal Stream with Gutter Markers & Command Styling */
 .term-command-row {
@@ -783,13 +783,14 @@ body.theme-light .settings-sidebar,
 }
 .term-link:hover { color: var(--accent-blue); }
 .term-search-mark {
-  background: color-mix(in srgb, var(--accent-orange) 40%, transparent);
+  background: var(--bg-elevated);
   border-radius: 2px;
-  color: inherit;
+  color: var(--text-primary);
 }
 .term-search-mark.current {
-  background: color-mix(in srgb, var(--accent-orange) 80%, transparent);
-  color: #000;
+  background: var(--bg-hover);
+  outline: 1px solid var(--color-primary);
+  color: var(--text-primary);
 }
 .terminal-search-bar {
   display: flex;
@@ -797,18 +798,28 @@ body.theme-light .settings-sidebar,
   gap: 6px;
   padding: 4px 10px;
   border-top: 1px solid var(--border-color);
-  background: var(--bg-surface);
+  background: var(--bg-elevated);
   flex-shrink: 0;
 }
 .terminal-search-bar input {
   flex: 1;
-  background: var(--bg-input);
+  background: var(--bg-canvas);
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-xs);
+  border-radius: 4px;
   color: var(--text-primary);
   font-size: 12px;
   padding: 3px 8px;
   outline: none;
+}
+.terminal-search-bar input:focus-visible,
+.terminal-search-bar button:focus-visible,
+#btn-clear-terminal:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.terminal-search-bar button:hover,
+#btn-clear-terminal:hover {
+  background: var(--bg-hover);
 }
 .terminal-rename-input { z-index: 5; }
 
