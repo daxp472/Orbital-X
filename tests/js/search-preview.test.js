@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyByteRangeReplacements } from '../../src/js/utils/search-preview.js';
+import * as searchPreview from '../../src/js/utils/search-preview.js';
+
+const { applyByteRangeReplacements } = searchPreview;
 
 test('applies multiple byte-range replacements from right to left', () => {
   const content = 'foo foo';
@@ -30,4 +32,15 @@ test('rejects overlapping and out-of-range byte patches', () => {
   assert.throws(() => applyByteRangeReplacements('abc', [
     { start: 1, end: 4, replacement: 'x' },
   ]), /range|bounds/i);
+});
+
+test('rejects a preview snapshot that changed after backend search', async () => {
+  assert.equal(typeof searchPreview.matchesSearchSnapshot, 'function');
+  const matches = [{
+    snapshot_hash: 'a6a2635719e5611e669957e3f87f7346ac8f135b39713097e9bcc6be16a65983',
+  }];
+
+  assert.equal(await searchPreview.matchesSearchSnapshot('café foo foo\n', matches), true);
+  assert.equal(await searchPreview.matchesSearchSnapshot('café bar foo\n', matches), false);
+  assert.equal(await searchPreview.matchesSearchSnapshot('café foo foo\n', [{}, ...matches]), false);
 });

@@ -3,11 +3,13 @@ import test from 'node:test';
 
 const storage = new Map();
 let storageFailure = null;
+let storageReadFailure = null;
 
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: {
     getItem(key) {
+      if (storageReadFailure) throw storageReadFailure;
       return storage.has(key) ? storage.get(key) : null;
     },
     setItem(key, value) {
@@ -20,9 +22,11 @@ Object.defineProperty(globalThis, 'localStorage', {
   },
 });
 
-async function loadRegistry(id, initial = {}) {
+async function loadRegistry(id, initial = {}, failures = {}) {
   storage.clear();
   storageFailure = null;
+  storageReadFailure = failures.read || null;
+  storageFailure = failures.write || null;
   for (const [key, value] of Object.entries(initial)) {
     storage.set(key, value);
   }
@@ -48,6 +52,48 @@ test('new storage overrides take precedence over legacy overrides', async () => 
   });
 
   assert.equal(registry.getBinding('editor.find').combo, 'Alt+N');
+});
+
+test('malformed keybinding data falls back to defaults and exposes a warning', async () => {
+  const registry = await loadRegistry('malformed-keybindings', {
+    orbital_keybindings: JSON.stringify({
+      'editor.find': 'Ctrl+NotAKey',
+      'app.save': 'Alt+F',
+    }),
+  });
+
+  assert.equal(registry.getBinding('editor.find').combo, 'Ctrl+F');
+  assert.equal(registry.getBinding('app.save').combo, 'Alt+F');
+  assert.match(registry.getKeybindingStorageWarning(), /invalid|malformed/i);
+});
+
+test('invalid JSON falls back to defaults with a visible recovery warning', async () => {
+  const registry = await loadRegistry('invalid-keybindings-json', {
+    orbital_keybindings: '{not-json',
+  });
+
+  assert.equal(registry.getBinding('editor.find').combo, 'Ctrl+F');
+  assert.match(registry.getKeybindingStorageWarning(), /malformed|defaults/i);
+});
+
+test('unreadable storage does not abort service initialization and is reported', async () => {
+  const registry = await loadRegistry('unreadable-keybindings', {}, {
+    read: new Error('storage blocked'),
+  });
+
+  assert.equal(registry.getBinding('editor.find').combo, 'Ctrl+F');
+  assert.match(registry.getKeybindingStorageWarning(), /storage blocked/i);
+});
+
+test('failed legacy migration preserves loaded shortcuts and reports the failure', async () => {
+  const registry = await loadRegistry('failed-legacy-migration', {
+    orbital_custom_keybindings: JSON.stringify({ 'editor.find': 'Alt+F' }),
+  }, {
+    write: new Error('migration denied'),
+  });
+
+  assert.equal(registry.getBinding('editor.find').combo, 'Alt+F');
+  assert.match(registry.getKeybindingStorageWarning(), /migration denied/i);
 });
 
 test('reports conflicts within the same contextual scope', async () => {
@@ -89,6 +135,55 @@ test('terminal shortcut defaults match their DOM keyboard events', async () => {
       ...event,
     }), true);
   }
+});
+
+test('editor bindings map their current customized combo to Monaco keys', async () => {
+  const registry = await loadRegistry('editor-combo-mapping');
+  const monaco = {
+    KeyMod: { CtrlCmd: 1, Shift: 2, Alt: 4 },
+    KeyCode: { KeyQ: 17, KeyY: 25, F12: 112 },
+  };
+
+  assert.deepEqual(
+    registry.comboToMonaco(monaco, registry.getBinding('editor.gotoDefinition').combo),
+    [0, 112],
+  );
+  assert.equal(registry.setBinding('editor.inlineQuickEdit', 'Ctrl+Alt+Q'), true);
+  assert.deepEqual(
+    registry.comboToMonaco(monaco, registry.getBinding('editor.inlineQuickEdit').combo),
+    [5, 17],
+  );
+  assert.equal(registry.setBinding('editor.acceptDiff', 'Alt+Q'), true);
+  assert.deepEqual(
+    registry.comboToMonaco(monaco, registry.getBinding('editor.acceptDiff').combo),
+    [4, 17],
+  );
+});
+
+test('editor bindings can be disposed and registered again after a combo changes', async () => {
+  const registry = await loadRegistry('editor-binding-disposal');
+  const monaco = {
+    KeyMod: { CtrlCmd: 1, Shift: 2, Alt: 4 },
+    KeyCode: { KeyZ: 90, KeyW: 87 },
+  };
+  const actions = new Map();
+  const editor = {
+    addAction(action) {
+      actions.set(action.id, action);
+      return { dispose: () => actions.delete(action.id) };
+    },
+  };
+
+  assert.equal(typeof registry.addMonacoBinding, 'function');
+  const previous = registry.addMonacoBinding(editor, monaco, 'editor.wordWrap', () => {});
+  assert.equal(actions.get('orbital.keybinding.editor.wordWrap').keybindings[0], 4 | 90);
+
+  assert.equal(registry.setBinding('editor.wordWrap', 'Ctrl+Alt+W'), true);
+  previous.dispose();
+  const current = registry.addMonacoBinding(editor, monaco, 'editor.wordWrap', () => {});
+  assert.equal(actions.get('orbital.keybinding.editor.wordWrap').keybindings[0], 1 | 4 | 87);
+  assert.equal(actions.size, 1);
+  current.dispose();
 });
 
 test('swap exchanges the selected shortcuts', async () => {

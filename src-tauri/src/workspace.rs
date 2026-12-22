@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1441,6 +1442,10 @@ impl WorkspaceService {
             if let Ok(bytes) = fs::read(path) {
                 if bytes.iter().take(1024).any(|&b| b == 0) { continue; }
                 let Ok(text) = std::str::from_utf8(&bytes) else { continue };
+                let snapshot_hash = Sha256::digest(&bytes)
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
                 let replacement = replace_with.unwrap_or("");
                 let mut line_start = 0;
                 for (idx, raw_line) in text.split_inclusive('\n').enumerate() {
@@ -1463,6 +1468,7 @@ impl WorkspaceService {
                             "line": idx + 1,
                             "snippet": line.trim().chars().take(400).collect::<String>(),
                             "match_text": found.as_str(),
+                            "snapshot_hash": snapshot_hash,
                             "start": line_start + found.start(),
                             "end": line_start + found.end(),
                             "before_line": line,
@@ -1956,6 +1962,10 @@ mod tests {
         assert_eq!(results.len(), 2);
         assert_eq!(results[0]["start"], 6);
         assert_eq!(results[0]["end"], 9);
+        assert_eq!(
+            results[0]["snapshot_hash"],
+            "a6a2635719e5611e669957e3f87f7346ac8f135b39713097e9bcc6be16a65983"
+        );
         assert_eq!(results[0]["before_line"], "café foo foo");
         assert_eq!(results[0]["after_line"], "café bar foo");
         assert_eq!(results[1]["start"], 10);

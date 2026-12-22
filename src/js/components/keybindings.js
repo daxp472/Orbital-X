@@ -8,6 +8,8 @@ import {
   swapBindings,
   overrideBinding,
   comboFromEvent,
+  getKeybindingStorageWarning,
+  isValidCombo,
   isReservedCombo,
 } from '../services/keybindings.js';
 import { showConfirmDialog } from '../services/dialogs.js';
@@ -193,6 +195,10 @@ async function handleRecordedCombo(event) {
   event.preventDefault();
   event.stopPropagation();
   const bindingId = recordingId;
+  if (!isValidCombo(combo)) {
+    setStatus(`${combo} is not a supported shortcut. Choose another key combination.`, 'error');
+    return;
+  }
   if (isReservedCombo(combo)) {
     setStatus(`${combo} is reserved by the operating system or webview. Choose another shortcut.`, 'error');
     return;
@@ -377,7 +383,8 @@ export function openKeybindingsModal(bindingId) {
   stopRecording();
   searchInput.value = '';
   scopeFilter.value = 'all';
-  setStatus('');
+  const storageWarning = getKeybindingStorageWarning();
+  setStatus(storageWarning || '', storageWarning ? 'error' : 'info');
   renderBindings();
   modal.style.display = 'flex';
 

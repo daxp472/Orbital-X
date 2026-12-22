@@ -7,7 +7,7 @@
 
 import { invoke } from '../services/tauri.js';
 import { showToast } from '../services/notifications.js';
-import { applyByteRangeReplacements } from '../utils/search-preview.js';
+import { applyByteRangeReplacements, matchesSearchSnapshot } from '../utils/search-preview.js';
 
 const HISTORY_KEY = 'orbital_search_history';
 const HISTORY_LIMIT = 20;
@@ -164,6 +164,9 @@ async function runSearch() {
       try {
         const fileData = await invoke('read_file', { path: file });
         if (fileData.is_binary) throw new Error('File is binary and cannot be replaced.');
+        if (!await matchesSearchSnapshot(fileData.content, searchState.byFile.get(file) || [])) {
+          throw new Error('File changed while search results were collected; run Search again before replacing matches.');
+        }
         return { file, content: fileData.content };
       } catch (error) {
         return { file, error: String(error) };

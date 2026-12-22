@@ -18,7 +18,7 @@ import tsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker'
 import { state, notify } from '../state/store.js';
 import { invoke } from '../services/tauri.js';
 import { showToast } from '../services/notifications.js';
-import { getBinding, comboToMonaco } from '../services/keybindings.js';
+import { getBinding, comboMatches, addMonacoBinding } from '../services/keybindings.js';
 
 // Setup Monaco Workers
 self.MonacoEnvironment = {
@@ -1547,16 +1547,8 @@ function chord(k1, k2) { return monaco.KeyMod.chord(k1, k2); }
 const editorCommandDisposables = new WeakMap();
 
 /** Combos from the keybinding service (custom overrides live). */
-function bcombo(id) {
-  return getBinding(id)?.combo || null;
-}
-
 function addBound(ed, disposables, bindingId, run) {
-  const combo = bcombo(bindingId);
-  if (!combo) return;
-  const mapped = comboToMonaco(monaco, combo);
-  if (!mapped) return;
-  const d = ed.addCommand(mapped[0] | mapped[1], run);
+  const d = addMonacoBinding(ed, monaco, bindingId, run);
   if (d) disposables.push(d);
 }
 
@@ -1572,7 +1564,9 @@ function bindEditorCommands(ed) {
   };
 
   addBound(ed, disposables, 'editor.find', () => triggerFindWidget());
+  addBound(ed, disposables, 'editor.inlineQuickEdit', () => openInlineQuickEdit());
   addBound(ed, disposables, 'app.save', () => saveActiveFile());
+  addBound(ed, disposables, 'app.openFolder', () => import('../app.js').then((m) => m.handleOpenFolder()));
   addBound(ed, disposables, 'editor.gotoLine', () => triggerGotoLine());
   addBound(ed, disposables, 'editor.gotoDefinition', () => triggerGotoDefinition());
   addBound(ed, disposables, 'editor.selectHighlights', () => triggerSelectHighlights());
@@ -1608,6 +1602,7 @@ function bindEditorCommands(ed) {
 
   addBound(ed, disposables, 'editor.symbolInFile', run('editor.action.quickOutline'));
   addBound(ed, disposables, 'editor.symbolInWorkspace', () => openWorkspaceSymbolSearch());
+  addBound(ed, disposables, 'editor.wordWrap', toggleWordWrap);
 
   // Part J — AI code actions (context menu + keybindings)
   const aiActions = [
@@ -1621,7 +1616,6 @@ function bindEditorCommands(ed) {
     label: 'Orbital AI: Inline Quick Edit',
     contextMenuGroupId: 'navigation',
     contextMenuOrder: -1,
-    keybindings: [C2 | K2.KeyK],
     run: (e) => openInlineQuickEdit(e),
   });
   ed.addAction({
@@ -1671,7 +1665,6 @@ function bindEditorCommands(ed) {
   ed.addAction({
     id: 'orbital.openFolder',
     label: 'Open Workspace Folder',
-    keybindings: [C2 | K2.KeyO],
     run: () => {
       import('../app.js').then(m => m.handleOpenFolder());
     },
@@ -1679,7 +1672,6 @@ function bindEditorCommands(ed) {
   ed.addAction({
     id: 'orbital.toggleWordWrap',
     label: 'Toggle Word Wrap',
-    keybindings: [A2 | K2.KeyZ],
     run: () => toggleWordWrap(),
   });
   ed.addAction({
@@ -4343,20 +4335,23 @@ function ensureVfsReviewBar() {
     rejectAllVfsFiles();
   });
 
-  // Alt+Y (Accept active file diff) & Alt+N (Reject active file diff)
+  // VFS review actions use the same editable, editor-scoped registry as Monaco.
   if (!window.__oxVfsAltKeysBound) {
     window.__oxVfsAltKeysBound = true;
     window.addEventListener('keydown', (e) => {
-      if (!e.altKey || e.ctrlKey || e.metaKey || pendingVfsReviews.size === 0) return;
-      const k = e.key.toLowerCase();
-      if (k !== 'y' && k !== 'n') return;
+      const keybindingsModal = document.getElementById('modal-keybindings');
+      if (keybindingsModal && keybindingsModal.style.display !== 'none') return;
+      if (!editorFor(getActivePanel())?.hasTextFocus() || pendingVfsReviews.size === 0) return;
+      const accept = comboMatches(getBinding('editor.acceptDiff')?.combo, e);
+      const reject = comboMatches(getBinding('editor.rejectDiff')?.combo, e);
+      if (!accept && !reject) return;
       e.preventDefault();
       const activePath = getActiveTabPath();
       const target = (activePath && findReviewKey(activePath)) || pendingVfsReviews.keys().next().value;
       if (!target) return;
-      if (k === 'y') acceptVfsFile(target);
+      if (accept) acceptVfsFile(target);
       else rejectVfsFile(target);
-    });
+    }, true);
   }
 
   vfsReviewBarElement = bar;

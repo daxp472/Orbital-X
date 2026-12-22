@@ -7,6 +7,30 @@
 
 const CUSTOM_KEY = 'orbital_keybindings';
 const LEGACY_CUSTOM_KEY = 'orbital_custom_keybindings';
+const MODIFIER_ORDER = ['Ctrl', 'Shift', 'Alt'];
+const VALID_KEY_NAMES = new Set([
+  ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+  '`', ',', '.', '/', '\\', '[', ']', '-', '=',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'Backspace', 'Delete', 'End', 'Enter', 'Escape', 'Home', 'Insert',
+  'PageDown', 'PageUp', 'Space', 'Tab',
+  ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`),
+]);
+
+export function isValidCombo(combo) {
+  if (typeof combo !== 'string' || !combo) return false;
+  const parts = combo.split('+');
+  const key = parts.pop();
+  if (!VALID_KEY_NAMES.has(key)) return false;
+
+  let previousModifier = -1;
+  for (const modifier of parts) {
+    const modifierIndex = MODIFIER_ORDER.indexOf(modifier);
+    if (modifierIndex <= previousModifier) return false;
+    previousModifier = modifierIndex;
+  }
+  return true;
+}
 
 /** id → { title, scope: 'app' | 'editor' | 'terminal', combo, group } */
 export const DEFAULT_BINDINGS = {
@@ -48,41 +72,73 @@ export const DEFAULT_BINDINGS = {
 };
 
 function parseOverrides(raw) {
-  if (raw === null) return Object.create(null);
+  if (raw === null) return { overrides: Object.create(null), warning: null };
   let parsed;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return Object.create(null);
+    return {
+      overrides: Object.create(null),
+      warning: 'Saved keyboard shortcuts were malformed; defaults were restored.',
+    };
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return Object.create(null);
+    return {
+      overrides: Object.create(null),
+      warning: 'Saved keyboard shortcuts were malformed; defaults were restored.',
+    };
   }
 
   const overrides = Object.create(null);
+  let ignoredInvalid = false;
   for (const [id, combo] of Object.entries(parsed)) {
-    if (!DEFAULT_BINDINGS[id]) continue;
-    if (combo === null || (typeof combo === 'string' && combo.trim())) {
-      overrides[id] = combo;
+    if (!Object.prototype.hasOwnProperty.call(DEFAULT_BINDINGS, id)) {
+      ignoredInvalid = true;
+      continue;
     }
+    if (combo === null || isValidCombo(combo)) overrides[id] = combo;
+    else ignoredInvalid = true;
   }
-  return overrides;
+  return {
+    overrides,
+    warning: ignoredInvalid ? 'Some invalid saved keyboard shortcuts were ignored.' : null,
+  };
 }
 
-let custom;
-const storedOverrides = localStorage.getItem(CUSTOM_KEY);
-if (storedOverrides !== null) {
-  custom = parseOverrides(storedOverrides);
-} else {
-  custom = parseOverrides(localStorage.getItem(LEGACY_CUSTOM_KEY));
-  if (Object.keys(custom).length > 0) {
-    localStorage.setItem(CUSTOM_KEY, JSON.stringify(custom));
+let custom = Object.create(null);
+let storageWarning = null;
+try {
+  const storedOverrides = localStorage.getItem(CUSTOM_KEY);
+  if (storedOverrides !== null) {
+    const parsed = parseOverrides(storedOverrides);
+    custom = parsed.overrides;
+    storageWarning = parsed.warning;
+  } else {
+    const parsed = parseOverrides(localStorage.getItem(LEGACY_CUSTOM_KEY));
+    custom = parsed.overrides;
+    storageWarning = parsed.warning;
+    if (Object.keys(custom).length > 0) {
+      try {
+        localStorage.setItem(CUSTOM_KEY, JSON.stringify(custom));
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        storageWarning = `Shortcuts loaded from legacy storage but could not be migrated: ${detail}`;
+      }
+    }
   }
+} catch (error) {
+  const detail = error instanceof Error ? error.message : String(error);
+  storageWarning = `Keyboard shortcuts could not be loaded from storage: ${detail}`;
 }
 
 function persistOverrides(nextOverrides) {
   localStorage.setItem(CUSTOM_KEY, JSON.stringify(nextOverrides));
   custom = nextOverrides;
+  storageWarning = null;
+}
+
+function hasDefaultBinding(id) {
+  return Object.prototype.hasOwnProperty.call(DEFAULT_BINDINGS, id);
 }
 
 function getBindingFrom(id, overrides) {
@@ -100,7 +156,7 @@ function getBindingFrom(id, overrides) {
 }
 
 function conflictIn(excludeId, combo, overrides) {
-  if (!combo || !DEFAULT_BINDINGS[excludeId]) return null;
+  if (!combo || !hasDefaultBinding(excludeId)) return null;
   const targetScope = DEFAULT_BINDINGS[excludeId].scope;
   for (const id of Object.keys(DEFAULT_BINDINGS)) {
     if (id === excludeId) continue;
@@ -125,13 +181,17 @@ export function getAllBindings() {
   return Object.keys(DEFAULT_BINDINGS).map(getBinding);
 }
 
+export function getKeybindingStorageWarning() {
+  return storageWarning;
+}
+
 export function setBinding(id, combo) {
-  if (!DEFAULT_BINDINGS[id]) return false;
+  if (!hasDefaultBinding(id)) return false;
   const next = { ...custom };
   if (!combo) {
     delete next[id];
   } else {
-    if (typeof combo !== 'string' || findConflict(id, combo)) return false;
+    if (!isValidCombo(combo) || findConflict(id, combo)) return false;
     next[id] = combo;
   }
   persistOverrides(next);
@@ -139,7 +199,7 @@ export function setBinding(id, combo) {
 }
 
 export function resetBinding(id) {
-  if (!DEFAULT_BINDINGS[id]) return false;
+  if (!hasDefaultBinding(id)) return false;
   const next = { ...custom };
   delete next[id];
   if (conflictIn(id, DEFAULT_BINDINGS[id].combo, next)) return false;
@@ -152,7 +212,7 @@ export function resetAllBindings() {
 }
 
 export function swapBindings(id, conflictId) {
-  if (!DEFAULT_BINDINGS[id] || !DEFAULT_BINDINGS[conflictId] || id === conflictId) {
+  if (!hasDefaultBinding(id) || !hasDefaultBinding(conflictId) || id === conflictId) {
     return false;
   }
   const current = getBinding(id);
@@ -176,8 +236,8 @@ export function swapBindings(id, conflictId) {
 
 export function overrideBinding(id, conflictId, combo) {
   if (
-    !DEFAULT_BINDINGS[id] ||
-    !DEFAULT_BINDINGS[conflictId] ||
+    !hasDefaultBinding(id) ||
+    !hasDefaultBinding(conflictId) ||
     id === conflictId ||
     conflictIn(id, combo, custom) !== conflictId
   ) {
@@ -242,6 +302,7 @@ export function comboFromEvent(e) {
   else if (code === 'BracketRight') key = ']';
   else if (code === 'Minus') key = '-';
   else if (code === 'Equal') key = '=';
+  else if (e.key === ' ') key = 'Space';
   else key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
 
   parts.push(key);
@@ -278,10 +339,28 @@ export function comboToMonaco(monaco, combo) {
     '`': K.Backquote, ',': K.Comma, '.': K.Period, '/': K.Slash, '\\': K.Backslash,
     '[': K.BracketLeft, ']': K.BracketRight, '-': K.Minus, '=': K.Equal,
     'F1': K.F1, 'F2': K.F2, 'F3': K.F3, 'F4': K.F4, 'F5': K.F5, 'F6': K.F6, 'F7': K.F7, 'F8': K.F8,
-    'Up': K.ArrowUp, 'Down': K.ArrowDown, 'Left': K.ArrowLeft, 'Right': K.ArrowRight,
+    'F9': K.F9, 'F10': K.F10, 'F11': K.F11, 'F12': K.F12,
+    'ArrowUp': K.ArrowUp, 'ArrowDown': K.ArrowDown, 'ArrowLeft': K.ArrowLeft, 'ArrowRight': K.ArrowRight,
+    'Backspace': K.Backspace, 'Delete': K.Delete, 'End': K.End, 'Enter': K.Enter,
+    'Escape': K.Escape, 'Home': K.Home, 'Insert': K.Insert,
+    'PageDown': K.PageDown, 'PageUp': K.PageUp, 'Space': K.Space, 'Tab': K.Tab,
   };
 
   const code = keyMap[keyName];
   if (code === undefined) return null;
   return [mods, code];
+}
+
+export function addMonacoBinding(editor, monaco, bindingId, run) {
+  const binding = getBinding(bindingId);
+  if (!binding?.combo) return null;
+  const mapped = comboToMonaco(monaco, binding.combo);
+  if (!mapped) return null;
+
+  return editor.addAction({
+    id: `orbital.keybinding.${bindingId}`,
+    label: binding.title,
+    keybindings: [mapped[0] | mapped[1]],
+    run,
+  });
 }

@@ -61,7 +61,7 @@
   Expected: Vite build completes with zero errors.
 - [x] **Step 4: Manually verify** both ratios, resizer interaction, toggling
   split off/on, and saved ratio after restart.
-- [ ] **Step 5: Commit the split-ratio change** with only related terminal
+- [x] **Step 5: Commit the split-ratio change** with only related terminal
   markup, controller, state, and styles.
 
   Run:
@@ -125,8 +125,12 @@
   active-pane search refresh, literal zero/multiple matches and wraparound,
   visible clear, and unchanged command history. The browser has no native
   Tauri IPC, so clearing while a real shell command is running was not exercised.
-- [ ] **Step 8: Commit terminal search and clear behavior** with only directly
+- [x] **Step 8: Commit terminal search and clear behavior** with only directly
   related files.
+
+  The split-ratio and search/clear work were committed together as
+  `725305f` because the changes share the terminal controller, markup, and
+  styles.
 
   Run:
 
@@ -154,11 +158,26 @@
   Run: `cargo check --manifest-path src-tauri/Cargo.toml`
   
   Expected: zero errors.
-- [ ] **Step 3: Review the final diff** for unrelated changes, escaped dynamic
+- [x] **Step 3: Review the final diff** for unrelated changes, escaped dynamic
   content, accidental release MSI staging, and all acceptance criteria.
-- [ ] **Step 4: Inspect** `.github/pull_request_template.md` and
+
+  Final review found and fixed stale Monaco shortcuts after rebinding: editor
+  actions now return disposables so the previous chord is removed. Workspace
+  replacement now verifies that search results still match the file snapshot,
+  and malformed shortcut storage is reported rather than silently ignored.
+- [x] **Step 4: Inspect** `.github/pull_request_template.md` and
   `.github/PULL_REQUEST_TEMPLATE/`; use the applicable template verbatim in
   structure and include `Closes #25, Closes #32, Closes #34`.
+
+  Final verification:
+  - `node --test tests/js/keybindings.test.js tests/js/search-preview.test.js tests/js/terminal-layout.test.js` — 24 passed.
+  - `npm run build` — passed.
+  - `cargo check --manifest-path src-tauri/Cargo.toml` — passed.
+  - `cargo test --manifest-path src-tauri/Cargo.toml --test workspace_search` — 29 passed.
+  - Full `cargo test --manifest-path src-tauri/Cargo.toml` could not launch the
+    app-linked Windows test executable (`0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND`).
+  - Browser state check: customized `Ctrl+Alt+W` toggled wrapping off; the
+    prior `Alt+Z` left it off.
 - [ ] **Step 5: Push the feature branch and open an unmerged PR** targeting
   `main`; include exact build/check command results and report any manual
   verification not performed. Do not merge.

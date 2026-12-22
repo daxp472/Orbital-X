@@ -1,6 +1,23 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
+export async function matchesSearchSnapshot(content, matches) {
+  if (typeof content !== 'string' || !Array.isArray(matches)) return false;
+  if (matches.length === 0) return true;
+
+  const hashes = new Set(matches.map((match) => match?.snapshot_hash));
+  if (hashes.size !== 1) return false;
+  const [expected] = hashes;
+  if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected)) return false;
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Secure hashing is unavailable; rerun search before replacing matches.');
+  }
+
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', encoder.encode(content));
+  const actual = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return actual === expected;
+}
+
 export function applyByteRangeReplacements(content, patches) {
   if (typeof content !== 'string') {
     throw new TypeError('Content must be a string');
