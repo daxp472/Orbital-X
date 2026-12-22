@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1309,10 +1310,32 @@ impl WorkspaceService {
 
     /// Glob pattern (comma-separated list, `*` within a segment, `**` across
     /// segments, `?` single char) → matcher closure for include/exclude sets.
-    fn glob_matcher(patterns: &str) -> Option<Vec<regex::Regex>> {
+    fn glob_matcher(patterns: &str, strip_negation: bool) -> Result<Option<Vec<regex::Regex>>, String> {
         let mut out = Vec::new();
-        for pat in patterns.split(',').map(|p| p.trim()).filter(|p| !p.is_empty()) {
-            let mut re = String::from("^");
+        for raw in patterns.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            let pat = if strip_negation {
+                raw.strip_prefix('!').unwrap_or(raw).trim()
+            } else {
+                raw
+            };
+            if pat.is_empty() {
+                return Err(format!("Invalid glob pattern '{}': missing pattern", raw));
+            }
+
+            let directory_pattern = pat.ends_with('/');
+            let pat = pat.trim_end_matches('/');
+            if pat.is_empty() {
+                return Err(format!("Invalid glob pattern '{}': missing path", raw));
+            }
+            let bare_pattern = !pat.contains('/');
+            let directory_name = bare_pattern
+                && !pat.contains('*')
+                && !pat.contains('?');
+            let mut re = if bare_pattern {
+                String::from("(?:^|.*/)")
+            } else {
+                String::from("^")
+            };
             let mut chars = pat.chars().peekable();
             while let Some(c) = chars.next() {
                 match c {
@@ -1331,13 +1354,16 @@ impl WorkspaceService {
                     }
                 }
             }
+            if directory_pattern || directory_name {
+                re.push_str("(?:/.*)?");
+            }
             re.push('$');
             match regex::RegexBuilder::new(&re).case_insensitive(true).build() {
                 Ok(r) => out.push(r),
-                Err(_) => return None,
+                Err(e) => return Err(format!("Invalid glob pattern '{}': {}", raw, e)),
             }
         }
-        if out.is_empty() { None } else { Some(out) }
+        Ok(if out.is_empty() { None } else { Some(out) })
     }
 
     /// Find & Replace backend: regex or literal search with case/whole-word
@@ -1350,9 +1376,16 @@ impl WorkspaceService {
         whole_word: bool,
         include: Option<&str>,
         exclude: Option<&str>,
+        max_file_size_kb: Option<u64>,
         max_results: usize,
+        replace_with: Option<&str>,
     ) -> Result<Vec<serde_json::Value>, String> {
         let root = self.root.as_ref().ok_or("No workspace open")?;
+        let max_file_size_kb = max_file_size_kb.unwrap_or(500);
+        if max_file_size_kb == 0 {
+            return Err("Maximum file size must be greater than 0 KB".to_string());
+        }
+        let max_file_size_bytes = max_file_size_kb.saturating_mul(1024);
 
         // Build the line matcher
         let pattern = if is_regex {
@@ -1361,7 +1394,7 @@ impl WorkspaceService {
             regex::escape(query)
         };
         let pattern = if whole_word {
-            format!(r"(?:{})", pattern)
+            format!(r"\b(?:{})\b", pattern)
         } else {
             pattern
         };
@@ -1370,8 +1403,14 @@ impl WorkspaceService {
             .build()
             .map_err(|e| format!("Invalid search pattern: {}", e))?;
 
-        let include_res = include.and_then(Self::glob_matcher);
-        let exclude_res = exclude.and_then(Self::glob_matcher);
+        let include_res = match include {
+            Some(patterns) => Self::glob_matcher(patterns, false)?,
+            None => None,
+        };
+        let exclude_res = match exclude {
+            Some(patterns) => Self::glob_matcher(patterns, true)?,
+            None => None,
+        };
         let path_allowed = |rel: &str| -> bool {
             if let Some(exs) = &exclude_res {
                 if exs.iter().any(|re| re.is_match(rel)) { return false; }
@@ -1396,23 +1435,48 @@ impl WorkspaceService {
             }
             if entry.file_type().is_symlink() { continue; }
             if let Ok(meta) = entry.metadata() {
-                if meta.len() > 500 * 1024 { continue; }
+                if meta.len() > max_file_size_bytes { continue; }
             }
             let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/");
             if !path_allowed(&rel) { continue; }
             if let Ok(bytes) = fs::read(path) {
                 if bytes.iter().take(1024).any(|&b| b == 0) { continue; }
-                let text = String::from_utf8_lossy(&bytes);
-                for (idx, line) in text.lines().enumerate() {
-                    if matcher.is_match(line) {
+                let Ok(text) = std::str::from_utf8(&bytes) else { continue };
+                let snapshot_hash = Sha256::digest(&bytes)
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
+                let replacement = replace_with.unwrap_or("");
+                let mut line_start = 0;
+                for (idx, raw_line) in text.split_inclusive('\n').enumerate() {
+                    if matches_out.len() >= max_results { break; }
+                    let without_newline = raw_line.strip_suffix('\n').unwrap_or(raw_line);
+                    let line = without_newline.strip_suffix('\r').unwrap_or(without_newline);
+                    for found in matcher.find_iter(line) {
+                        let after_line = if replace_with.is_some() {
+                            format!(
+                                "{}{}{}",
+                                &line[..found.start()],
+                                replacement,
+                                &line[found.end()..]
+                            )
+                        } else {
+                            line.to_string()
+                        };
                         matches_out.push(serde_json::json!({
                             "file": rel,
                             "line": idx + 1,
                             "snippet": line.trim().chars().take(400).collect::<String>(),
-                            "match_text": matcher.find(line).map(|m| m.as_str().to_string()).unwrap_or_default(),
+                            "match_text": found.as_str(),
+                            "snapshot_hash": snapshot_hash,
+                            "start": line_start + found.start(),
+                            "end": line_start + found.end(),
+                            "before_line": line,
+                            "after_line": after_line,
                         }));
                         if matches_out.len() >= max_results { break; }
                     }
+                    line_start += raw_line.len();
                 }
             }
         }
@@ -1840,6 +1904,138 @@ mod tests {
     }
 
     use super::*;
+
+    fn search_test_workspace(name: &str) -> (WorkspaceService, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "orbital_search_{}_{}",
+            name,
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let mut ws = WorkspaceService::new();
+        ws.set_root(&root.to_string_lossy()).unwrap();
+        (ws, root)
+    }
+
+    #[test]
+    fn search_advanced_skips_oversize_and_honors_glob_exclusions() {
+        let (ws, root) = search_test_workspace("filters");
+        fs::create_dir_all(root.join("excluded/nested")).unwrap();
+        fs::write(root.join("small.txt"), "needle").unwrap();
+        fs::write(root.join("excluded/nested/hidden.txt"), "needle").unwrap();
+        fs::write(root.join("large.txt"), format!("needle{}", "x".repeat(1024))).unwrap();
+
+        let results = ws.search_files_advanced(
+            "needle",
+            false,
+            true,
+            false,
+            None,
+            Some("!excluded, !large.txt"),
+            Some(1),
+            200,
+            Some("found"),
+        ).unwrap();
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["file"], "small.txt");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn search_advanced_returns_each_match_with_utf8_byte_offsets_and_literal_preview() {
+        let (ws, root) = search_test_workspace("offsets");
+        fs::write(root.join("unicode.txt"), "café foo foo\n").unwrap();
+
+        let results = ws.search_files_advanced(
+            "foo",
+            false,
+            true,
+            false,
+            None,
+            None,
+            Some(500),
+            200,
+            Some("bar"),
+        ).unwrap();
+
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["start"], 6);
+        assert_eq!(results[0]["end"], 9);
+        assert_eq!(
+            results[0]["snapshot_hash"],
+            "a6a2635719e5611e669957e3f87f7346ac8f135b39713097e9bcc6be16a65983"
+        );
+        assert_eq!(results[0]["before_line"], "café foo foo");
+        assert_eq!(results[0]["after_line"], "café bar foo");
+        assert_eq!(results[1]["start"], 10);
+        assert_eq!(results[1]["end"], 13);
+        assert_eq!(results[1]["after_line"], "café foo bar");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn search_advanced_whole_word_matches_only_word_boundaries() {
+        let (ws, root) = search_test_workspace("whole-word");
+        fs::write(root.join("words.txt"), "foo foobar barfoo").unwrap();
+
+        let results = ws.search_files_advanced(
+            "foo",
+            false,
+            true,
+            true,
+            None,
+            None,
+            Some(500),
+            200,
+            None,
+        ).unwrap();
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["before_line"], "foo foobar barfoo");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn search_advanced_rejects_invalid_regex_glob_and_size() {
+        let (ws, root) = search_test_workspace("invalid");
+
+        assert!(ws.search_files_advanced(
+            "[",
+            true,
+            true,
+            false,
+            None,
+            None,
+            Some(500),
+            200,
+            Some("x"),
+        ).is_err());
+        assert!(ws.search_files_advanced(
+            "x",
+            false,
+            true,
+            false,
+            None,
+            Some("!"),
+            Some(500),
+            200,
+            Some("y"),
+        ).is_err());
+        assert!(ws.search_files_advanced(
+            "x",
+            false,
+            true,
+            false,
+            None,
+            None,
+            Some(0),
+            200,
+            Some("y"),
+        ).is_err());
+
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn test_time_travel_turn_snapshots() {

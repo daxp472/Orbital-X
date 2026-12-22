@@ -91,6 +91,7 @@ function openMenu(menuId, triggerBtn) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `menubar-dropdown-item ${item.disabled ? 'disabled' : ''}`;
+    if (item.id) btn.id = item.id;
     
     const labelSpan = document.createElement('span');
     labelSpan.className = 'item-label';
@@ -659,6 +660,11 @@ Date: ${new Date().toISOString()}`;
           action: () => {
             document.getElementById('modal-shortcuts-help')?.classList.remove('hidden');
           }
+        },
+        {
+          id: 'menu-keybindings',
+          label: 'Customize Keyboard Shortcuts...',
+          action: () => import('./keybindings.js').then(m => m.openKeybindingsModal())
         },
         {
           label: 'Welcome Screen',

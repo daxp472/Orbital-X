@@ -44,3 +44,4 @@ $RECYCLE.BIN/
 
 # Agent harness caches
 .claude/
+.worktrees/

@@ -105,6 +105,7 @@ export const state = {
   terminal: {
     profiles: [],
     splitMode: false,
+    splitRatio: 0.5,
     defaultShell: 'cmd',
   },
 

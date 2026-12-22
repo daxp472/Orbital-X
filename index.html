@@ -614,12 +614,16 @@
               </button>
 
               <!-- Split Terminal -->
-              <button class="icon-btn" id="btn-split-terminal" title="Split Terminal">
+              <button class="icon-btn" id="btn-split-terminal" aria-label="Split terminal" title="Split Terminal">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
                   <line x1="12" y1="3" x2="12" y2="21"></line>
                 </svg>
               </button>
+              <select class="terminal-split-ratio" id="terminal-split-ratio" aria-label="Terminal split ratio" title="Terminal split ratio">
+                <option value="0.5">50/50</option>
+                <option value="0.3333333333333333">1:2</option>
+              </select>
 
               <!-- Kill Terminal Instance (Trash Icon) -->
               <button class="icon-btn" id="btn-kill-terminal" title="Kill Terminal Instance">
@@ -629,8 +633,8 @@
                 </svg>
               </button>
 
-              <!-- Clear output (hidden fallback accessible via Ctrl+K) -->
-              <button class="icon-btn" id="btn-clear-terminal" title="Clear Terminal (Ctrl+K)" style="display: none;">
+              <!-- Clear visible terminal scrollback without closing the session -->
+              <button class="icon-btn" id="btn-clear-terminal" aria-label="Clear terminal scrollback" title="Clear Scrollback (Ctrl+Shift+K)">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="3 6 5 6 21 6"></polyline>
                   <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
@@ -2906,6 +2910,32 @@
         <button class="btn btn-primary" id="btn-submit-create-skill">Save & Enable Skill</button>
       </div>
     </div>
+  </div>
+
+  <div class="modal-backdrop" id="modal-keybindings" style="display: none;">
+    <section class="modal-container keybindings-modal" role="dialog" aria-modal="true" aria-labelledby="keybindings-modal-title">
+      <header class="modal-header">
+        <div>
+          <span id="keybindings-modal-title">Keyboard Shortcuts</span>
+          <p class="keybindings-modal-subtitle">Record shortcuts, resolve conflicts, and restore defaults.</p>
+        </div>
+        <button class="icon-btn" id="keybindings-close" type="button" aria-label="Close keyboard shortcuts">✕</button>
+      </header>
+      <div class="modal-body keybindings-modal-body">
+        <div class="keybindings-toolbar">
+          <input id="keybindings-search" type="search" class="input-text" placeholder="Filter shortcuts…" aria-label="Filter keyboard shortcuts" autocomplete="off" />
+          <select id="keybindings-scope" class="input-text" aria-label="Shortcut scope">
+            <option value="all">All scopes</option>
+            <option value="app">Global App</option>
+            <option value="editor">Editor</option>
+            <option value="terminal">Terminal</option>
+          </select>
+          <button class="btn btn-secondary btn-sm" id="keybindings-reset-all" type="button">Reset All</button>
+        </div>
+        <div id="keybindings-status" class="keybindings-status" role="status" aria-live="polite"></div>
+        <div id="keybindings-list" class="keybindings-list" aria-label="Keyboard shortcuts"></div>
+      </div>
+    </section>
   </div>
 
   <!-- Modal: Global Keyboard Shortcuts Help Overlay -->

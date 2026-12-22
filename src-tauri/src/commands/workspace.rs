@@ -207,6 +207,8 @@ pub fn search_workspace_advanced(
     whole_word: Option<bool>,
     include: Option<String>,
     exclude: Option<String>,
+    max_file_size_kb: Option<u64>,
+    replace_with: Option<String>,
     max_results: Option<usize>,
     state: State<'_, AppState>,
 ) -> Result<Vec<serde_json::Value>, String> {
@@ -218,7 +220,9 @@ pub fn search_workspace_advanced(
         whole_word.unwrap_or(false),
         include.as_deref(),
         exclude.as_deref(),
+        Some(max_file_size_kb.unwrap_or(500)),
         max_results.unwrap_or(200).min(500),
+        replace_with.as_deref(),
     )
 }
 

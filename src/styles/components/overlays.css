@@ -3954,3 +3954,187 @@ body,
   outline: 2px solid var(--accent-cyan);
   outline-offset: -2px;
 }
+
+/* Keyboard shortcut customizer */
+.keybindings-modal {
+  width: min(820px, 94vw);
+  max-height: 86vh;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.keybindings-modal .modal-header {
+  background: var(--bg-elevated);
+  border-color: var(--border-color);
+  color: var(--text-primary);
+}
+
+.keybindings-modal-subtitle {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.keybindings-modal-body {
+  min-height: 0;
+}
+
+.keybindings-toolbar {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(120px, 170px) auto;
+  gap: 8px;
+}
+
+.keybindings-toolbar input,
+.keybindings-toolbar select {
+  min-width: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+}
+
+.keybindings-modal .btn {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-color: var(--border-color);
+}
+
+.keybindings-modal .btn:hover {
+  background: var(--bg-hover);
+}
+
+.keybindings-status {
+  min-height: 18px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.keybindings-status[data-kind="error"] {
+  color: var(--text-primary);
+  border-left: 2px solid var(--color-primary);
+  padding-left: 8px;
+}
+
+.keybindings-status[data-kind="success"] {
+  color: var(--color-primary);
+}
+
+.keybindings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow: auto;
+}
+
+.keybindings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(100px, 180px) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+
+.keybindings-row:hover {
+  background: var(--bg-hover);
+}
+
+.keybindings-description {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.keybindings-description strong {
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.keybindings-scope {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.keybindings-combo {
+  justify-self: start;
+  padding: 4px 7px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: monospace;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.keybindings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.keybindings-recording,
+.keybindings-conflict {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
+.keybindings-conflict {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid var(--color-primary);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+}
+
+.keybindings-conflict span {
+  flex: 1 1 220px;
+}
+
+.keybindings-empty {
+  margin: 0;
+  padding: 20px;
+  border: 1px dashed var(--border-color);
+  border-radius: 8px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.keybindings-modal :is(button, input, select):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+@media (max-width: 620px) {
+  .keybindings-toolbar {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .keybindings-toolbar input {
+    grid-column: 1 / -1;
+  }
+
+  .keybindings-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .keybindings-combo {
+    grid-column: 1;
+  }
+
+  .keybindings-actions {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}

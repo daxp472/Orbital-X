@@ -18,6 +18,13 @@
 import { invoke } from '../services/tauri.js';
 import { state } from '../state/store.js';
 import { showToast } from '../services/notifications.js';
+import { comboMatches, getBinding } from '../services/keybindings.js';
+import {
+  clampTerminalSplitRatio,
+  DEFAULT_TERMINAL_SPLIT_RATIO,
+  NARROW_TERMINAL_SPLIT_RATIO,
+  normalizeTerminalSplitRatio,
+} from '../utils/terminal-layout.js';
 
 const STORAGE_KEY_CMD_HISTORY = 'orbital_cmd_history';
 const MAX_CMD_HISTORY = 50;
@@ -55,6 +62,7 @@ function loadTerminalSettings() {
   state.terminal = state.terminal || {
     profiles: [],
     splitMode: false,
+    splitRatio: DEFAULT_TERMINAL_SPLIT_RATIO,
     defaultShell: isWindows() ? 'powershell' : 'sh',
   };
   if (!Array.isArray(state.terminal.profiles) || state.terminal.profiles.length === 0) {
@@ -72,6 +80,7 @@ function loadTerminalSettings() {
       state.terminal = { ...state.terminal, ...savedMeta };
     }
   } catch (e) { /* defaults */ }
+  state.terminal.splitRatio = normalizeTerminalSplitRatio(state.terminal.splitRatio);
 }
 
 function persistTerminalMeta() {
@@ -79,6 +88,7 @@ function persistTerminalMeta() {
     localStorage.setItem('orbital_terminal_meta', JSON.stringify({
       profiles: state.terminal.profiles,
       splitMode: state.terminal.splitMode,
+      splitRatio: state.terminal.splitRatio,
       defaultShell: state.terminal.defaultShell,
     }));
   } catch (e) { /* quota */ }
@@ -432,6 +442,7 @@ export function initTerminal() {
   const collapseBtn = document.getElementById('btn-collapse-panel');
   const newTerminalBtn = document.getElementById('btn-new-terminal');
   const splitTerminalBtn = document.getElementById('btn-split-terminal');
+  const splitRatioSelect = document.getElementById('terminal-split-ratio');
   const sidebarNewBtn = document.getElementById('btn-sidebar-new-terminal');
   const bottomPanel = document.getElementById('bottom-panel');
 
@@ -470,6 +481,7 @@ export function initTerminal() {
 
   // Build the terminal DOM into #terminal-mount FIRST before wiring event listeners!
   buildTerminalDom();
+  restoreTerminalSplitState();
 
   // Per-pane inline prompt wiring — each pane owns its own input + run button
   wireInlinePrompt('A');
@@ -479,13 +491,19 @@ export function initTerminal() {
     bottomPanel?.classList.remove('collapsed');
     openProfileMenu(e, 'A');
   });
-  splitTerminalBtn?.addEventListener('click', toggleTerminalSplit);
+  splitTerminalBtn?.addEventListener('click', () => toggleTerminalSplit());
+  if (splitRatioSelect) {
+    splitRatioSelect.value = String(state.terminal.splitRatio);
+    splitRatioSelect.addEventListener('change', () => {
+      setTerminalSplitRatio(Number(splitRatioSelect.value));
+    });
+  }
   sidebarNewBtn?.addEventListener('click', (e) => {
     bottomPanel?.classList.remove('collapsed');
     openProfileMenu(e, 'A');
   });
 
-  clearBtn?.addEventListener('click', clearActiveTerminal);
+  clearBtn?.addEventListener('click', () => clearActiveTerminal());
 
   const shellBadge = document.getElementById('terminal-shell-badge');
   shellBadge?.addEventListener('click', (e) => {
@@ -595,9 +613,6 @@ function wireInlinePrompt(pane) {
     } else if (e.key === 'r' && e.ctrlKey) {
       e.preventDefault();
       openHistoryPicker(input);
-    } else if (e.key === 'f' && e.ctrlKey && !e.shiftKey) {
-      e.preventDefault();
-      openTerminalSearch();
     } else if (e.key === 'Tab') {
       e.preventDefault();
       await handleTabCompletion(input);
@@ -606,9 +621,6 @@ function wireInlinePrompt(pane) {
       sendInterruptSignal();
       input.value = '';
       updateSyntaxMirror();
-    } else if (e.ctrlKey && (e.key === 'l' || e.key === 'L')) {
-      e.preventDefault();
-      clearActiveTerminal();
     }
   });
 
@@ -677,16 +689,17 @@ function buildTerminalDom() {
       </div>
     </div>
     <div class="terminal-search-bar" id="terminal-search-bar" style="display: none;">
-      <input type="text" id="terminal-search-input" placeholder="Find in terminal…" />
-      <button class="btn btn-secondary btn-sm" id="terminal-search-prev" title="Previous match">↑</button>
-      <span class="btn btn-secondary btn-sm" id="terminal-search-count" style="pointer-events: none;">0/0</span>
-      <button class="btn btn-secondary btn-sm" id="terminal-search-next" title="Next match">↓</button>
-      <button class="btn btn-secondary btn-sm" id="terminal-search-clear" title="Close search">✕</button>
+      <input type="text" id="terminal-search-input" placeholder="Find in terminal…" aria-label="Search terminal output" />
+      <button class="btn btn-secondary btn-sm" id="terminal-search-prev" title="Previous match" aria-label="Previous terminal match">↑</button>
+      <span class="btn btn-secondary btn-sm" id="terminal-search-count" aria-live="polite" style="pointer-events: none;">0/0</span>
+      <button class="btn btn-secondary btn-sm" id="terminal-search-next" title="Next match" aria-label="Next terminal match">↓</button>
+      <button class="btn btn-secondary btn-sm" id="terminal-search-clear" title="Close search" aria-label="Close terminal search">✕</button>
     </div>
   `;
 
   wireSplitResizer();
   wireTerminalSearch();
+  wireTerminalShortcuts();
 }
 
 function wireSplitResizer() {
@@ -697,10 +710,8 @@ function wireSplitResizer() {
     const wrap = document.getElementById('terminal-pane-wrap');
     const move = (ev) => {
       const rect = wrap.getBoundingClientRect();
-      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
-      const clamped = Math.max(25, Math.min(75, pct));
-      document.getElementById('terminal-pane-A').style.flex = `0 0 ${clamped}%`;
-      document.getElementById('terminal-pane-B').style.flex = `0 0 ${100 - clamped}%`;
+      const ratio = clampTerminalSplitRatio((ev.clientX - rect.left) / rect.width);
+      applyTerminalSplitRatio(ratio);
     };
     const up = () => {
       window.removeEventListener('mousemove', move);
@@ -713,13 +724,35 @@ function wireSplitResizer() {
 
 // --- E3: split --------------------------------------------------------------
 
-export function toggleTerminalSplit() {
+export function setTerminalSplitRatio(ratio) {
+  if (ratio !== DEFAULT_TERMINAL_SPLIT_RATIO && ratio !== NARROW_TERMINAL_SPLIT_RATIO) {
+    return false;
+  }
+  state.terminal.splitRatio = ratio;
+  const ratioSelect = document.getElementById('terminal-split-ratio');
+  if (ratioSelect) ratioSelect.value = String(ratio);
+  if (state.terminal.splitMode) applyTerminalSplitRatio(ratio);
+  persistTerminalMeta();
+  return true;
+}
+
+function applyTerminalSplitRatio(ratio = state.terminal.splitRatio) {
+  const paneA = document.getElementById('terminal-pane-A');
+  const paneB = document.getElementById('terminal-pane-B');
+  if (!paneA || !paneB) return;
+  paneA.style.flex = `0 0 ${ratio * 100}%`;
+  paneB.style.flex = `0 0 ${(1 - ratio) * 100}%`;
+}
+
+export function toggleTerminalSplit(ratio = state.terminal.splitRatio) {
+  if (!setTerminalSplitRatio(ratio)) return false;
   state.terminal.splitMode = !state.terminal.splitMode;
   persistTerminalMeta();
   if (state.terminal.splitMode) {
     const paneB = document.getElementById('terminal-pane-B');
     document.getElementById('terminal-split-resizer').style.display = '';
     if (paneB) paneB.style.display = 'flex';
+    applyTerminalSplitRatio();
     if (!terminalInstances.some(t => t.pane === 'B')) {
       const nextId = nextTerminalId();
       const shell = getActiveSession()?.shell || defaultShellPath();
@@ -729,7 +762,13 @@ export function toggleTerminalSplit() {
     }
     activeTerminalId = terminalInstances.find(t => t.pane === 'B').id;
   } else {
-    document.getElementById('terminal-pane-B').style.display = 'none';
+    const paneA = document.getElementById('terminal-pane-A');
+    const paneB = document.getElementById('terminal-pane-B');
+    if (paneA) paneA.style.flex = '1';
+    if (paneB) {
+      paneB.style.flex = '1';
+      paneB.style.display = 'none';
+    }
     document.getElementById('terminal-split-resizer').style.display = 'none';
     // Close pane-B sessions (VS Code closes the split's terminals)
     for (const t of terminalInstances.filter(x => x.pane === 'B')) {
@@ -740,6 +779,23 @@ export function toggleTerminalSplit() {
     if (firstA) activeTerminalId = firstA.id;
   }
   renderPanes();
+  return true;
+}
+
+function restoreTerminalSplitState() {
+  if (!state.terminal.splitMode) return;
+  const paneB = document.getElementById('terminal-pane-B');
+  const resizer = document.getElementById('terminal-split-resizer');
+  if (paneB) paneB.style.display = 'flex';
+  if (resizer) resizer.style.display = '';
+  applyTerminalSplitRatio();
+
+  if (!terminalInstances.some((session) => session.pane === 'B')) {
+    const shell = getActiveSession()?.shell || defaultShellPath();
+    const session = new TerminalSession(nextTerminalId(), shell, 'B');
+    terminalInstances.push(session);
+    session.startBackendShell();
+  }
 }
 
 function defaultShellPath() {
@@ -896,8 +952,8 @@ export async function closeTerminalInstance(id, event) {
   renderPanes();
 }
 
-function clearActiveTerminal() {
-  const active = getActiveSession();
+function clearActiveTerminal(pane) {
+  const active = pane ? activeInPane(pane) : getActiveSession();
   if (active) active.buffer = '';
   renderPanes();
 }
@@ -912,6 +968,10 @@ export function renderPanes() {
   renderCwdBreadcrumb('A');
   renderCwdBreadcrumb('B');
   updatePromptDisplay();
+  const searchBar = document.getElementById('terminal-search-bar');
+  if (searchBar && searchBar.style.display !== 'none') {
+    runTerminalSearch(termSearchTerm, true);
+  }
 
   const active = getActiveSession();
   const badgeName = document.getElementById('terminal-active-name');
@@ -1490,6 +1550,7 @@ function showTerminalContextMenu(x, y) {
 let termSearchMatches = [];
 let termSearchIndex = -1;
 let termSearchTerm = '';
+let termSearchSessionId = null;
 
 function wireTerminalSearch() {
   const bar = document.getElementById('terminal-search-bar');
@@ -1508,9 +1569,54 @@ function wireTerminalSearch() {
   bar?.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTerminalSearch(); });
 }
 
-export function openTerminalSearch() {
+function wireTerminalShortcuts() {
+  const paneWrap = document.getElementById('terminal-pane-wrap');
+  paneWrap?.addEventListener('focusin', (event) => {
+    const paneElement = event.target instanceof Element
+      ? event.target.closest('.terminal-pane')
+      : null;
+    if (!paneElement) return;
+    const pane = paneElement.id === 'terminal-pane-B' ? 'B' : 'A';
+    const session = activeInPane(pane);
+    if (!session || activeTerminalId === session.id) return;
+    activeTerminalId = session.id;
+    renderPanes();
+  });
+  paneWrap?.addEventListener('keydown', (event) => {
+    const paneElement = event.target instanceof Element
+      ? event.target.closest('.terminal-pane')
+      : null;
+    if (!paneElement) return;
+    const pane = paneElement.id === 'terminal-pane-B' ? 'B' : 'A';
+    const paneSession = activeInPane(pane);
+    if (paneSession) activeTerminalId = paneSession.id;
+
+    if (comboMatches(getBinding('terminal.find')?.combo, event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      openTerminalSearch(pane);
+    } else if (
+      comboMatches(getBinding('terminal.clearScrollback')?.combo, event) ||
+      comboMatches('Ctrl+L', event)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      clearActiveTerminal(pane);
+    } else if (comboMatches(getBinding('terminal.split')?.combo, event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleTerminalSplit();
+    }
+  });
+}
+
+export function openTerminalSearch(pane) {
   const bar = document.getElementById('terminal-search-bar');
   if (!bar) return;
+  if (pane) {
+    const session = activeInPane(pane);
+    if (session) activeTerminalId = session.id;
+  }
   bar.style.display = 'flex';
   const input = document.getElementById('terminal-search-input');
   input?.focus();
@@ -1523,6 +1629,9 @@ function closeTerminalSearch() {
   termSearchMatches = [];
   termSearchIndex = -1;
   termSearchTerm = '';
+  termSearchSessionId = null;
+  const count = document.getElementById('terminal-search-count');
+  if (count) count.textContent = '0/0';
   // Re-render buffer without highlights
   const active = getActiveSession();
   if (active) {
@@ -1531,14 +1640,18 @@ function closeTerminalSearch() {
   focusActiveTerminalInput()?.focus();
 }
 
-function runTerminalSearch(term) {
+function runTerminalSearch(term, preserveIndex = false) {
   termSearchTerm = term;
+  const active = getActiveSession();
+  const keepCurrent = preserveIndex && active?.id === termSearchSessionId;
+  const previousIndex = keepCurrent ? termSearchIndex : -1;
   termSearchMatches = [];
   termSearchIndex = -1;
-  const active = getActiveSession();
+  termSearchSessionId = active?.id ?? null;
   const countEl = document.getElementById('terminal-search-count');
   if (!active || !term) {
     if (countEl) countEl.textContent = '0/0';
+    if (active) renderBufferFor(active, active.pane);
     return;
   }
   const el = document.getElementById(`terminal-history-${active.pane}`) || document.getElementById(`terminal-stdout-${active.pane}`);
@@ -1556,10 +1669,10 @@ function runTerminalSearch(term) {
   });
   termSearchMatches = new Array(count).fill(0).map((_, i) => i);
   el.innerHTML = marked;
-  if (countEl) countEl.textContent = count > 0 ? `1/${count}` : '0/0';
+  termSearchIndex = count > 0 ? Math.min(Math.max(previousIndex, 0), count - 1) : -1;
+  if (countEl) countEl.textContent = count > 0 ? `${termSearchIndex + 1}/${count}` : '0/0';
   if (count > 0) {
-    termSearchIndex = 0;
-    scrollToMatch(0, el);
+    scrollToMatch(termSearchIndex, el);
   }
 }
 
