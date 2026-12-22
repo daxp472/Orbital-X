@@ -23,11 +23,12 @@ import { initUnifiedContextMenu } from './services/context-menu.js';
 import { initDebug } from './components/debug.js';
 import { initDeveloperMenu } from './components/developer-menu.js';
 import { initMenubar } from './components/menubar.js';
+import { initKeybindings } from './components/keybindings.js';
 import { initTelemetryHUD } from './components/telemetry-hud.js';
 import { initReviewChangesBar } from './services/changed-files.js';
 import { initTimeTravel } from './components/time-travel.js';
 import { checkForUpdatesManually, checkOnStartupOrWorkspace, CURRENT_VERSION } from './components/updater.js';
-import { getAllBindings, comboFromEvent } from './services/keybindings.js';
+import { getAllBindings, findConflict, comboFromEvent } from './services/keybindings.js';
 import { FocusTrap } from './utils/focus-trap.js';
 
 let shortcutsFocusTrap = null;
@@ -257,6 +258,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initUsageDashboard();
   initMemory();
   initSettings();
+  initKeybindings();
   initOnboarding();
   initModelPicker();
   initSourceControl();
@@ -1109,23 +1111,10 @@ function initGlobalShortcuts() {
     'app.shortcuts': () => document.getElementById('menu-help')?.click(),
   };
 
-  let appBindings = [];
-  try {
-    appBindings = (typeof getAllBindings === 'function' ? getAllBindings() : []).filter(b => b.scope === 'app');
-  } catch (err) {
-    console.error('Failed to load keybindings in initGlobalShortcuts:', err);
-  }
-
   window.addEventListener('keydown', (e) => {
-    // Guaranteed Ctrl+O handler anywhere in the app
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'o' || e.key === 'O' || e.code === 'KeyO')) {
-      e.preventDefault();
-      handleOpenFolder();
-      return;
-    }
     const combo = comboFromEvent(e);
     if (!combo) return;
-    const hit = appBindings.find(b => b.combo === combo);
+    const hit = getAllBindings().find(b => b.scope === 'app' && b.combo === combo);
     if (!hit) return;
     const fn = actions[hit.id];
     if (fn) {
@@ -2444,13 +2433,14 @@ window.addEventListener('keydown', (e) => {
 function initProductionHardening() {
   // P4: shortcut conflict scan
   import('./services/keybindings.js').then(({ getAllBindings }) => {
-    const seen = new Map();
+    const logged = new Set();
     for (const b of getAllBindings()) {
-      if (seen.has(b.combo)) {
-        console.warn(`[keybindings] conflict: "${b.combo}" bound to both "${seen.get(b.combo)}" and "${b.id}"`);
-      } else {
-        seen.set(b.combo, b.id);
-      }
+      const conflictId = findConflict(b.id, b.combo);
+      if (!conflictId) continue;
+      const pair = [b.id, conflictId].sort().join(':');
+      if (logged.has(pair)) continue;
+      logged.add(pair);
+      console.warn(`[keybindings] conflict: "${b.combo}" bound to both "${b.id}" and "${conflictId}"`);
     }
   });
 

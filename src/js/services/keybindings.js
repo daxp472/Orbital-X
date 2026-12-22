@@ -1,15 +1,14 @@
 // ==========================================================================
 // Orbital X — Keybinding Service (keybindings.js)
 //
-// G4: editable keyboard shortcuts. A registry of default combos per action,
-// user overrides persisted to localStorage (orbital_custom_keybindings),
-// conflict detection, and helpers to map combos back onto DOM keydown
-// events and Monaco KeyMod/KeyCode pairs.
+// Editable keyboard shortcuts, persisted overrides, conflict detection, and
+// helpers to map combos onto DOM events and Monaco KeyMod/KeyCode pairs.
 // ==========================================================================
 
-const CUSTOM_KEY = 'orbital_custom_keybindings';
+const CUSTOM_KEY = 'orbital_keybindings';
+const LEGACY_CUSTOM_KEY = 'orbital_custom_keybindings';
 
-/** id → { title, scope: 'app' | 'editor', combo, group } */
+/** id → { title, scope: 'app' | 'editor' | 'terminal', combo, group } */
 export const DEFAULT_BINDINGS = {
   'app.save':              { title: 'Save File', scope: 'app', combo: 'Ctrl+S', group: 'File' },
   'app.openFolder':        { title: 'Open Workspace Folder', scope: 'app', combo: 'Ctrl+O', group: 'File' },
@@ -33,6 +32,10 @@ export const DEFAULT_BINDINGS = {
   'app.settings':          { title: 'Open Settings', scope: 'app', combo: 'Ctrl+,', group: 'Tools' },
   'app.shortcuts':         { title: 'Keyboard Shortcuts Reference', scope: 'app', combo: 'F1', group: 'Tools' },
 
+  'terminal.find':         { title: 'Search Terminal Output', scope: 'terminal', combo: 'Ctrl+F', group: 'Terminal' },
+  'terminal.clearScrollback': { title: 'Clear Terminal Scrollback', scope: 'terminal', combo: 'Ctrl+Shift+K', group: 'Terminal' },
+  'terminal.split':        { title: 'Split Terminal', scope: 'terminal', combo: 'Ctrl+Shift+5', group: 'Terminal' },
+
   'editor.find':           { title: 'Find in File', scope: 'editor', combo: 'Ctrl+F', group: 'Editor' },
   'editor.gotoLine':       { title: 'Go to Line…', scope: 'editor', combo: 'Ctrl+G', group: 'Editor' },
   'editor.gotoDefinition': { title: 'Go to Definition', scope: 'editor', combo: 'F12', group: 'Editor' },
@@ -44,15 +47,78 @@ export const DEFAULT_BINDINGS = {
   'editor.wordWrap':       { title: 'Toggle Word Wrap (editor setting)', scope: 'editor', combo: 'Alt+Z', group: 'Editor' },
 };
 
-let custom = {};
-try {
-  custom = JSON.parse(localStorage.getItem(CUSTOM_KEY) || '{}') || {};
-} catch (e) { custom = {}; }
+function parseOverrides(raw) {
+  if (raw === null) return Object.create(null);
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return Object.create(null);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return Object.create(null);
+  }
 
-export function getBinding(id) {
+  const overrides = Object.create(null);
+  for (const [id, combo] of Object.entries(parsed)) {
+    if (!DEFAULT_BINDINGS[id]) continue;
+    if (combo === null || (typeof combo === 'string' && combo.trim())) {
+      overrides[id] = combo;
+    }
+  }
+  return overrides;
+}
+
+let custom;
+const storedOverrides = localStorage.getItem(CUSTOM_KEY);
+if (storedOverrides !== null) {
+  custom = parseOverrides(storedOverrides);
+} else {
+  custom = parseOverrides(localStorage.getItem(LEGACY_CUSTOM_KEY));
+  if (Object.keys(custom).length > 0) {
+    localStorage.setItem(CUSTOM_KEY, JSON.stringify(custom));
+  }
+}
+
+function persistOverrides(nextOverrides) {
+  localStorage.setItem(CUSTOM_KEY, JSON.stringify(nextOverrides));
+  custom = nextOverrides;
+}
+
+function getBindingFrom(id, overrides) {
   const def = DEFAULT_BINDINGS[id];
   if (!def) return null;
-  return { id, ...def, combo: custom[id] || def.combo, isCustom: !!custom[id] };
+  const hasOverride = Object.prototype.hasOwnProperty.call(overrides, id);
+  const combo = hasOverride ? overrides[id] : def.combo;
+  return {
+    id,
+    ...def,
+    combo,
+    isCustom: hasOverride,
+    isDisabled: hasOverride && combo === null,
+  };
+}
+
+function conflictIn(excludeId, combo, overrides) {
+  if (!combo || !DEFAULT_BINDINGS[excludeId]) return null;
+  const targetScope = DEFAULT_BINDINGS[excludeId].scope;
+  for (const id of Object.keys(DEFAULT_BINDINGS)) {
+    if (id === excludeId) continue;
+    const binding = getBindingFrom(id, overrides);
+    if (binding.combo !== combo) continue;
+    if (
+      targetScope === 'app' ||
+      binding.scope === 'app' ||
+      targetScope === binding.scope
+    ) {
+      return id;
+    }
+  }
+  return null;
+}
+
+export function getBinding(id) {
+  return getBindingFrom(id, custom);
 }
 
 export function getAllBindings() {
@@ -61,31 +127,95 @@ export function getAllBindings() {
 
 export function setBinding(id, combo) {
   if (!DEFAULT_BINDINGS[id]) return false;
-  if (!combo) { delete custom[id]; }
-  else {
-    if (findConflict(id, combo)) return false;
-    custom[id] = combo;
+  const next = { ...custom };
+  if (!combo) {
+    delete next[id];
+  } else {
+    if (typeof combo !== 'string' || findConflict(id, combo)) return false;
+    next[id] = combo;
   }
-  try {
-    localStorage.setItem(CUSTOM_KEY, JSON.stringify(custom));
-  } catch (e) { /* quota */ }
+  persistOverrides(next);
   return true;
 }
 
 export function resetBinding(id) {
-  delete custom[id];
-  try {
-    localStorage.setItem(CUSTOM_KEY, JSON.stringify(custom));
-  } catch (e) { /* quota */ }
+  if (!DEFAULT_BINDINGS[id]) return false;
+  const next = { ...custom };
+  delete next[id];
+  if (conflictIn(id, DEFAULT_BINDINGS[id].combo, next)) return false;
+  persistOverrides(next);
+  return true;
+}
+
+export function resetAllBindings() {
+  persistOverrides(Object.create(null));
+}
+
+export function swapBindings(id, conflictId) {
+  if (!DEFAULT_BINDINGS[id] || !DEFAULT_BINDINGS[conflictId] || id === conflictId) {
+    return false;
+  }
+  const current = getBinding(id);
+  const conflict = getBinding(conflictId);
+  if (!current.combo || !conflict.combo) return false;
+
+  const next = {
+    ...custom,
+    [id]: conflict.combo,
+    [conflictId]: current.combo,
+  };
+  if (
+    conflictIn(id, conflict.combo, next) ||
+    conflictIn(conflictId, current.combo, next)
+  ) {
+    return false;
+  }
+  persistOverrides(next);
+  return true;
+}
+
+export function overrideBinding(id, conflictId, combo) {
+  if (
+    !DEFAULT_BINDINGS[id] ||
+    !DEFAULT_BINDINGS[conflictId] ||
+    id === conflictId ||
+    conflictIn(id, combo, custom) !== conflictId
+  ) {
+    return false;
+  }
+
+  const next = { ...custom, [id]: combo, [conflictId]: null };
+  if (conflictIn(id, combo, next)) return false;
+  persistOverrides(next);
+  return true;
 }
 
 /** Returns the other action id using the same combo, or null. */
 export function findConflict(excludeId, combo) {
-  if (!combo) return null;
-  for (const b of getAllBindings()) {
-    if (b.id !== excludeId && b.combo === combo) return b.id;
+  return conflictIn(excludeId, combo, custom);
+}
+
+export function isReservedCombo(combo, platform) {
+  if (!combo) return false;
+  const currentPlatform = String(
+    platform || (typeof navigator === 'undefined' ? '' : navigator.platform),
+  ).toLowerCase();
+  const webviewReserved = new Set([
+    'Ctrl+W',
+    'Ctrl+R',
+    'Ctrl+Shift+R',
+    'Ctrl+T',
+    'Ctrl+N',
+    'Ctrl+Shift+N',
+  ]);
+  if (webviewReserved.has(combo)) return true;
+  if (currentPlatform.includes('win')) {
+    return ['Alt+F4', 'Alt+Tab', 'Ctrl+Alt+Delete'].includes(combo);
   }
-  return null;
+  if (currentPlatform.includes('mac') || currentPlatform.includes('darwin')) {
+    return ['Ctrl+Q', 'Ctrl+Space'].includes(combo);
+  }
+  return ['Alt+F4', 'Ctrl+Alt+Delete'].includes(combo);
 }
 
 // ---------------------------------------------------------------------------

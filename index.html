@@ -2908,6 +2908,32 @@
     </div>
   </div>
 
+  <div class="modal-backdrop" id="modal-keybindings" style="display: none;">
+    <section class="modal-container keybindings-modal" role="dialog" aria-modal="true" aria-labelledby="keybindings-modal-title">
+      <header class="modal-header">
+        <div>
+          <span id="keybindings-modal-title">Keyboard Shortcuts</span>
+          <p class="keybindings-modal-subtitle">Record shortcuts, resolve conflicts, and restore defaults.</p>
+        </div>
+        <button class="icon-btn" id="keybindings-close" type="button" aria-label="Close keyboard shortcuts">✕</button>
+      </header>
+      <div class="modal-body keybindings-modal-body">
+        <div class="keybindings-toolbar">
+          <input id="keybindings-search" type="search" class="input-text" placeholder="Filter shortcuts…" aria-label="Filter keyboard shortcuts" autocomplete="off" />
+          <select id="keybindings-scope" class="input-text" aria-label="Shortcut scope">
+            <option value="all">All scopes</option>
+            <option value="app">Global App</option>
+            <option value="editor">Editor</option>
+            <option value="terminal">Terminal</option>
+          </select>
+          <button class="btn btn-secondary btn-sm" id="keybindings-reset-all" type="button">Reset All</button>
+        </div>
+        <div id="keybindings-status" class="keybindings-status" role="status" aria-live="polite"></div>
+        <div id="keybindings-list" class="keybindings-list" aria-label="Keyboard shortcuts"></div>
+      </div>
+    </section>
+  </div>
+
   <!-- Modal: Global Keyboard Shortcuts Help Overlay -->
   <div class="modal-backdrop" id="modal-shortcuts-help" style="display: none;">
     <div class="modal-container" role="dialog" aria-modal="true" aria-labelledby="shortcuts-help-modal-title" style="max-width: 620px; max-height: 82vh;">

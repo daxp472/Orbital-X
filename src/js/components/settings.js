@@ -1599,7 +1599,8 @@ function importSettings() {
 // Settings overhaul (Part G)
 // ==========================================================================
 
-import { getAllBindings, setBinding, resetBinding, findConflict, comboFromEvent } from '../services/keybindings.js';
+import { DEFAULT_BINDINGS, getAllBindings, resetBinding } from '../services/keybindings.js';
+import { openKeybindingsModal } from './keybindings.js';
 
 function markSettingsModified() {
   try {
@@ -1817,7 +1818,7 @@ async function resetAllSettingsToDefaults() {
     'orbital_openai_base_url', 'orbital_default_models', 'orbital_ai_settings', 'orbital_autosave',
     'orbital_autosave_delay', 'orbital_editor_settings', 'orbital_terminal_settings',
     'orbital_terminal_meta', 'orbital_terminal_custom_shells', 'orbital_inline_complete',
-    'orbital_custom_keybindings', 'orbital_palette_mru',
+    'orbital_keybindings', 'orbital_custom_keybindings', 'orbital_palette_mru',
   ];
   for (const k of keysToClear) localStorage.removeItem(k);
   location.reload();
@@ -1923,7 +1924,7 @@ function buildEditableShortcutsTable() {
     </div>
     <div id="shortcuts-cards-container"></div>
     <div style="font-size: 10.5px; color: var(--text-muted); margin-top: 10px; line-height: 1.5;">
-      💡 <strong>Custom Keybindings:</strong> Click <em>Edit</em> on any shortcut, then press your desired key combination. Conflicts are automatically detected. Custom shortcuts are preserved across sessions.
+      💡 <strong>Custom Keybindings:</strong> Click <em>Edit</em> to open the shortcut customizer. Conflicts can be swapped or overridden, and custom shortcuts are preserved across sessions.
     </div>
   `;
 
@@ -1939,6 +1940,7 @@ function buildEditableShortcutsTable() {
 const CATEGORY_META = {
   Agent: { title: 'AI Agent & Assistant', icon: '🤖' },
   Editor: { title: 'Editor & Navigation', icon: '📝' },
+  Terminal: { title: 'Terminal', icon: '▣' },
   View: { title: 'Views, Panels & Terminals', icon: '📐' },
   File: { title: 'File & Workspace', icon: '📁' },
   Git: { title: 'Source Control & Git', icon: '⑂' },
@@ -1999,7 +2001,7 @@ function renderKeybindingCards() {
             ${b.isCustom ? `<span style="font-size: 9px; padding: 1px 5px; border-radius: 4px; background: rgba(57, 197, 187, 0.15); color: var(--accent-cyan); font-weight: 600;">Custom</span>` : ''}
           </div>
           <div style="font-size: 10px; color: var(--text-muted); margin-top: 1px;">
-            Scope: <span class="kb-scope-pill">${b.scope === 'editor' ? 'Editor' : 'Global App'}</span>
+            Scope:             <span class="kb-scope-pill">${escapeHtml(b.scope === 'app' ? 'Global App' : b.scope === 'editor' ? 'Editor' : 'Terminal')}</span>
           </div>
         </div>
         <div class="kb-combo-cell" style="margin-right: 12px;">
@@ -2011,12 +2013,19 @@ function renderKeybindingCards() {
         </div>
       `;
 
-      row.querySelector('.kb-edit')?.addEventListener('click', () => startRecording(row, b.id));
+      row.querySelector('.kb-edit')?.addEventListener('click', () => openKeybindingsModal(b.id));
       row.querySelector('.kb-reset')?.addEventListener('click', async () => {
-        resetBinding(b.id);
-        await import('../editor/monaco.js').then(m => m.rebindEditorCommands());
-        renderKeybindingCards();
-        showToast(`Reset "${b.title}" to ${b.combo}`, 'success', 2000);
+        try {
+          if (!resetBinding(b.id)) {
+            showToast(`Cannot reset "${b.title}"; its default shortcut conflicts with another binding.`, 'error', 4000);
+            return;
+          }
+          await import('../editor/monaco.js').then(m => m.rebindEditorCommands());
+          renderKeybindingCards();
+          showToast(`Reset "${b.title}" to ${DEFAULT_BINDINGS[b.id].combo || 'disabled'}`, 'success', 2000);
+        } catch (error) {
+          showToast(`Could not reset "${b.title}": ${error instanceof Error ? error.message : String(error)}`, 'error', 4000);
+        }
       });
 
       body.appendChild(row);
@@ -2032,44 +2041,6 @@ function renderKeybindingCards() {
       </div>
     `;
   }
-}
-
-function startRecording(row, bindingId) {
-  const cell = row.querySelector('.kb-combo-cell');
-  if (!cell) return;
-  cell.innerHTML = `<span class="kb-recording" style="font-size: 10.5px; color: var(--accent-cyan); font-weight: 600; padding: 2px 6px; border: 1px dashed var(--accent-cyan); border-radius: 4px;">Press shortcut keys… (Esc cancels)</span>`;
-  row.querySelectorAll('button').forEach(b => (b.disabled = true));
-
-  const onKey = async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.key === 'Escape') {
-      cleanup();
-      return;
-    }
-    const combo = comboFromEvent(e);
-    if (!combo) return; // still pressing modifier keys (Ctrl, Alt, Shift)
-
-    const conflict = findConflict(bindingId, combo);
-    if (conflict) {
-      cell.innerHTML = `<span class="kb-recording" style="font-size: 10.5px; color: var(--accent-red); font-weight: 600; padding: 2px 6px;">"${combo}" already in use! Try another (Esc cancels)</span>`;
-      showToast(`Conflict: "${combo}" is already assigned`, 'error', 2500);
-      return;
-    }
-    const ok = setBinding(bindingId, combo);
-    if (ok) {
-      await import('../editor/monaco.js').then(m => m.rebindEditorCommands());
-      renderKeybindingCards();
-      showToast(`Shortcut set: ${combo}`, 'success', 1800);
-    }
-    cleanup();
-  };
-
-  function cleanup() {
-    window.removeEventListener('keydown', onKey, true);
-    renderKeybindingCards();
-  }
-  window.addEventListener('keydown', onKey, true);
 }
 
 // ---------------------------------------------------------------------------
