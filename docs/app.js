@@ -17,6 +17,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initMockupApprovalDemo();
   initGitHubReleaseSync();
   initDocsSearch();
+  initFeatureShowcase();
 });
 
 
@@ -1056,4 +1057,178 @@ function initDocsSearch() {
   });
 
   updateControlsVisibility();
+}
+
+// 12. Tabbed 4-Pillar Feature Showcase (WAI-ARIA Keyboard-Accessible Tabs)
+function initFeatureShowcase() {
+  const root = document.getElementById('pillar-showcase');
+  if (!root) return;
+
+  const tablist = root.querySelector('[role="tablist"]');
+  const rawTabs = Array.from(root.querySelectorAll('[role="tab"]'));
+  const statusEl = document.getElementById('pillar-showcase-status');
+  if (!tablist || !rawTabs.length) return;
+
+  // Pair only valid tabs that resolve to an existing panel inside the showcase
+  const pairs = rawTabs
+    .map((tab) => {
+      const panelId = tab.getAttribute('aria-controls');
+      const panel = panelId ? document.getElementById(panelId) : null;
+      const key = (tab.dataset.pillar || '').trim().toLowerCase();
+      if (!panel || !root.contains(panel)) return null;
+      return { tab, panel, key };
+    })
+    .filter(Boolean);
+
+  if (!pairs.length) return;
+
+  const prefersReducedMotion = () =>
+    Boolean(
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+
+  let activeIndex = 0;
+  let enterRafId = null;
+
+  const findIndexByKey = (rawKey) => {
+    if (!rawKey || typeof rawKey !== 'string') return -1;
+    const normalized = rawKey.trim().toLowerCase().replace(/^#?pillar-/, '');
+    if (!normalized) return -1;
+    return pairs.findIndex((pair) => pair.key === normalized);
+  };
+
+  const announce = (pair, idx) => {
+    if (!statusEl) return;
+    const titleEl = pair.tab.querySelector('.pillar-tab-title');
+    const label = titleEl ? titleEl.textContent.trim() : pair.tab.textContent.trim();
+    statusEl.textContent = `${label} selected (${idx + 1} of ${pairs.length})`;
+  };
+
+  const activateTab = (nextIndex, options = {}) => {
+    const { focus = false, updateHash = false, shouldAnnounce = true } = options;
+    const safeIndex =
+      Number.isInteger(nextIndex) && nextIndex >= 0 && nextIndex < pairs.length
+        ? nextIndex
+        : 0;
+
+    if (enterRafId !== null) {
+      window.cancelAnimationFrame(enterRafId);
+      enterRafId = null;
+    }
+
+    activeIndex = safeIndex;
+
+    pairs.forEach(({ tab, panel }, idx) => {
+      const isSelected = idx === safeIndex;
+      tab.classList.toggle('is-active', isSelected);
+      tab.setAttribute('aria-selected', String(isSelected));
+      tab.setAttribute('tabindex', isSelected ? '0' : '-1');
+
+      panel.classList.toggle('is-active', isSelected);
+      panel.classList.remove('is-entering');
+      panel.hidden = !isSelected;
+    });
+
+    const activePair = pairs[safeIndex];
+
+    if (!prefersReducedMotion()) {
+      enterRafId = window.requestAnimationFrame(() => {
+        enterRafId = null;
+        if (!activePair.panel.hidden) {
+          activePair.panel.classList.add('is-entering');
+        }
+      });
+    }
+
+    if (focus) {
+      activePair.tab.focus();
+    }
+
+    if (
+      updateHash &&
+      activePair.key &&
+      window.history &&
+      typeof window.history.replaceState === 'function'
+    ) {
+      try {
+        window.history.replaceState(null, '', `#pillar-${activePair.key}`);
+      } catch (_) {}
+    }
+
+    if (shouldAnnounce) {
+      announce(activePair, safeIndex);
+    }
+  };
+
+  pairs.forEach(({ tab }, idx) => {
+    tab.addEventListener('click', () => {
+      if (idx === activeIndex && tab.getAttribute('aria-selected') === 'true') {
+        return;
+      }
+      activateTab(idx, { focus: false, updateHash: true, shouldAnnounce: true });
+    });
+  });
+
+  tablist.addEventListener('keydown', (e) => {
+    const currentIdx = pairs.findIndex((pair) => pair.tab === document.activeElement);
+    if (currentIdx === -1) return;
+
+    let targetIdx = null;
+    switch (e.key) {
+      case 'ArrowRight':
+      case 'ArrowDown':
+        targetIdx = (currentIdx + 1) % pairs.length;
+        break;
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        targetIdx = (currentIdx - 1 + pairs.length) % pairs.length;
+        break;
+      case 'Home':
+        targetIdx = 0;
+        break;
+      case 'End':
+        targetIdx = pairs.length - 1;
+        break;
+      case 'Enter':
+      case ' ':
+        e.preventDefault();
+        activateTab(currentIdx, { focus: true, updateHash: true, shouldAnnounce: true });
+        return;
+      default:
+        return;
+    }
+
+    e.preventDefault();
+    activateTab(targetIdx, { focus: true, updateHash: true, shouldAnnounce: true });
+  });
+
+  const resolveInitialIndex = () => {
+    const hashIdx = findIndexByKey(window.location.hash);
+    if (hashIdx !== -1) return hashIdx;
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const queryIdx = findIndexByKey(params.get('pillar'));
+      if (queryIdx !== -1) return queryIdx;
+    } catch (_) {}
+
+    const preselectedIdx = pairs.findIndex(
+      ({ tab }) => tab.getAttribute('aria-selected') === 'true'
+    );
+    return preselectedIdx !== -1 ? preselectedIdx : 0;
+  };
+
+  window.addEventListener('hashchange', () => {
+    const hashIdx = findIndexByKey(window.location.hash);
+    if (hashIdx !== -1 && hashIdx !== activeIndex) {
+      activateTab(hashIdx, { focus: false, updateHash: false, shouldAnnounce: true });
+    }
+  });
+
+  activateTab(resolveInitialIndex(), {
+    focus: false,
+    updateHash: false,
+    shouldAnnounce: false
+  });
 }

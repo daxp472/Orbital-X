@@ -316,6 +316,359 @@
     </div>
   </section>
 
+  <!-- Tabbed 4-Pillar Feature Showcase -->
+  <section class="section pillar-showcase" id="pillars" aria-labelledby="pillar-showcase-heading">
+    <div class="container">
+      <div class="section-header pillar-showcase-header">
+        <div class="pillar-eyebrow">CORE ARCHITECTURE · 4 PILLARS</div>
+        <h2 id="pillar-showcase-heading">Built Around Four Engineering Pillars</h2>
+        <p>Explore the native Rust subsystems that make Orbital X autonomous, language-aware, extensible, and truly portable.</p>
+      </div>
+
+      <div class="pillar-shell" id="pillar-showcase">
+        <div class="pillar-tablist" role="tablist" aria-label="Orbital X Core Feature Pillars">
+          <button
+            type="button"
+            class="pillar-tab is-active"
+            role="tab"
+            id="pillar-tab-agent"
+            aria-selected="true"
+            aria-controls="pillar-panel-agent"
+            tabindex="0"
+            data-pillar="agent"
+          >
+            <span class="pillar-tab-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 17 10 11 4 5"></polyline>
+                <line x1="12" y1="19" x2="20" y2="19"></line>
+              </svg>
+            </span>
+            <span class="pillar-tab-meta">
+              <span class="pillar-tab-title">Autonomous Agent &amp; Slash Commands</span>
+              <span class="pillar-tab-sub">/plan, /rewind &amp; Tri-Mode Policy</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            class="pillar-tab"
+            role="tab"
+            id="pillar-tab-lsp"
+            aria-selected="false"
+            aria-controls="pillar-panel-lsp"
+            tabindex="-1"
+            data-pillar="lsp"
+          >
+            <span class="pillar-tab-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="16 18 22 12 16 6"></polyline>
+                <polyline points="8 6 2 12 8 18"></polyline>
+              </svg>
+            </span>
+            <span class="pillar-tab-meta">
+              <span class="pillar-tab-title">Native Rust LSP &amp; Monaco</span>
+              <span class="pillar-tab-sub">Shadow Sync, FIM &amp; Inline Diffs</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            class="pillar-tab"
+            role="tab"
+            id="pillar-tab-mcp"
+            aria-selected="false"
+            aria-controls="pillar-panel-mcp"
+            tabindex="-1"
+            data-pillar="mcp"
+          >
+            <span class="pillar-tab-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="18" cy="5" r="3"></circle>
+                <circle cx="6" cy="12" r="3"></circle>
+                <circle cx="18" cy="19" r="3"></circle>
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+              </svg>
+            </span>
+            <span class="pillar-tab-meta">
+              <span class="pillar-tab-title">Universal MCP Host</span>
+              <span class="pillar-tab-sub">Stdio, HTTP/SSE &amp; Secret Masking</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            class="pillar-tab"
+            role="tab"
+            id="pillar-tab-portable"
+            aria-selected="false"
+            aria-controls="pillar-panel-portable"
+            tabindex="-1"
+            data-pillar="portable"
+          >
+            <span class="pillar-tab-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="4" width="20" height="7" rx="2"></rect>
+                <rect x="2" y="13" width="20" height="7" rx="2"></rect>
+                <line x1="6" y1="7.5" x2="6.01" y2="7.5"></line>
+                <line x1="6" y1="16.5" x2="6.01" y2="16.5"></line>
+              </svg>
+            </span>
+            <span class="pillar-tab-meta">
+              <span class="pillar-tab-title">Portable USB Mode</span>
+              <span class="pillar-tab-sub">3-in-1 Zero-Install Suite</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="pillar-kbd-bar" aria-hidden="true">
+          <span>Keyboard navigation:</span>
+          <kbd class="pillar-kbd">←</kbd>
+          <kbd class="pillar-kbd">→</kbd>
+          <kbd class="pillar-kbd">Home</kbd>
+          <kbd class="pillar-kbd">End</kbd>
+        </div>
+
+        <div class="pillar-panels">
+          <!-- Pillar 1: Autonomous Agent & Slash Commands -->
+          <div
+            class="pillar-panel is-active"
+            role="tabpanel"
+            id="pillar-panel-agent"
+            aria-labelledby="pillar-tab-agent"
+            tabindex="0"
+          >
+            <div class="pillar-panel-grid">
+              <div class="pillar-panel-copy">
+                <span class="pillar-panel-badge">Pillar 01 · Agent Runtime</span>
+                <h3>Autonomous Agent &amp; Slash Commands</h3>
+                <p class="pillar-panel-lead">
+                  Drive structured multi-file engineering directly from the chat composer with instant two-tier slash commands, parallel subagents, and kernel-enforced safety modes.
+                </p>
+                <ul class="pillar-points">
+                  <li><strong>Two-Tier <code>/</code> Command Palette:</strong> Trigger <code>/plan</code>, <code>/init</code>, <code>/compact</code>, <code>/rewind</code>, and <code>/doctor</code> without leaving the keyboard.</li>
+                  <li><strong>Scoped Context Pills:</strong> Inject targeted workspace intelligence using <code>@codebase</code>, <code>@web</code>, and <code>@mcp</code> mentions.</li>
+                  <li><strong>Parallel Subagent Cluster:</strong> Fan out isolated workers with disjoint <code>fileScope</code> locks and Rust RAM-backed context paging.</li>
+                  <li><strong>Tri-Mode Safety &amp; Checkpoints:</strong> Guard every edit through <code>PolicyEngine</code> (Dev, Agent Pro, User) with turn-level rollback snapshots.</li>
+                </ul>
+                <div class="pillar-panel-actions">
+                  <a href="docs.html#safety-modes" class="pillar-action-primary">Explore Safety Modes</a>
+                  <a href="whats-new.html" class="pillar-action-secondary">See Agent Changelog</a>
+                </div>
+              </div>
+
+              <div class="pillar-preview" aria-label="Preview of Orbital X Slash Command Palette">
+                <div class="pillar-preview-chrome">
+                  <span class="pillar-preview-title">Composer · Slash Palette</span>
+                  <span class="pillar-status-pill is-primary">DEV MODE</span>
+                </div>
+                <div class="pillar-preview-body">
+                  <div class="pillar-cmd-list">
+                    <div class="pillar-cmd-row is-selected">
+                      <code class="pillar-cmd-name">/plan</code>
+                      <span class="pillar-cmd-desc">Generate multi-step roadmap before editing</span>
+                    </div>
+                    <div class="pillar-cmd-row">
+                      <code class="pillar-cmd-name">/init</code>
+                      <span class="pillar-cmd-desc">Inspect workspace &amp; build .orbital/rules.md</span>
+                    </div>
+                    <div class="pillar-cmd-row">
+                      <code class="pillar-cmd-name">/compact</code>
+                      <span class="pillar-cmd-desc">Summarize history &amp; free context window</span>
+                    </div>
+                    <div class="pillar-cmd-row">
+                      <code class="pillar-cmd-name">/rewind</code>
+                      <span class="pillar-cmd-desc">Restore a pre-edit VFS checkpoint snapshot</span>
+                    </div>
+                  </div>
+                  <div class="pillar-preview-footer">
+                    <span class="pillar-chip">@codebase</span>
+                    <span class="pillar-chip">@mcp</span>
+                    <span class="pillar-chip is-success">PolicyEngine Active</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Pillar 2: Native Rust LSP & Monaco -->
+          <div
+            class="pillar-panel"
+            role="tabpanel"
+            id="pillar-panel-lsp"
+            aria-labelledby="pillar-tab-lsp"
+            tabindex="0"
+            hidden
+          >
+            <div class="pillar-panel-grid">
+              <div class="pillar-panel-copy">
+                <span class="pillar-panel-badge">Pillar 02 · Language Intelligence</span>
+                <h3>Native Rust LSP &amp; Monaco</h3>
+                <p class="pillar-panel-lead">
+                  Pair VS Code-grade Monaco editing with a lazy-spawned Rust Language Server client that verifies both human and AI mutations before they ever touch disk.
+                </p>
+                <ul class="pillar-points">
+                  <li><strong>Lazy-Spawned Language Servers:</strong> Runs <code>rust-analyzer</code>, <code>typescript-language-server</code>, <code>pyright</code>, and <code>gopls</code> on demand.</li>
+                  <li><strong>VFS Shadow Sync Diagnostics:</strong> Feeds real-time compiler squiggles and Go-to-Definition into pre-commit AI verification loops.</li>
+                  <li><strong>Sub-250ms Tab FIM Autocomplete:</strong> Ghost-text completions with <code>140ms</code> debounce, <code>AbortController</code> cancellation, and snapshot locking.</li>
+                  <li><strong>Inline Red/Green Diffs &amp; <code>Ctrl+K</code>:</strong> Review edits via Monaco <code>ViewZones</code> and accept or reject hunks with <code>Alt+Y</code> / <code>Alt+N</code>.</li>
+                </ul>
+                <div class="pillar-panel-actions">
+                  <a href="docs.html#editor-terminal" class="pillar-action-primary">Read Editor Guide</a>
+                  <a href="whats-new.html" class="pillar-action-secondary">View LSP Highlights</a>
+                </div>
+              </div>
+
+              <div class="pillar-preview" aria-label="Preview of Native Rust LSP and Monaco inline diffs">
+                <div class="pillar-preview-chrome">
+                  <span class="pillar-preview-title">src/policy.rs · rust-analyzer</span>
+                  <span class="pillar-status-pill is-success">0 ERRORS</span>
+                </div>
+                <div class="pillar-preview-body">
+                  <div class="pillar-code-block">
+                    <div class="pillar-code-line"><span>14</span><code>pub fn evaluate(&amp;self, action: &amp;Action) -&gt; Decision {</code></div>
+                    <div class="pillar-code-line is-del"><span>15</span><code>-   Decision::AllowUnchecked</code></div>
+                    <div class="pillar-code-line is-add"><span>15</span><code>+   self.enforce_workspace_boundary(action)</code></div>
+                    <div class="pillar-code-line"><span>16</span><code>}</code></div>
+                  </div>
+                  <div class="pillar-preview-footer">
+                    <span class="pillar-chip">Tab AI · 140ms FIM</span>
+                    <span class="pillar-chip">Alt+Y Accept</span>
+                    <span class="pillar-chip is-primary">Shadow Sync</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Pillar 3: Universal MCP Host -->
+          <div
+            class="pillar-panel"
+            role="tabpanel"
+            id="pillar-panel-mcp"
+            aria-labelledby="pillar-tab-mcp"
+            tabindex="0"
+            hidden
+          >
+            <div class="pillar-panel-grid">
+              <div class="pillar-panel-copy">
+                <span class="pillar-panel-badge">Pillar 03 · Protocol Extensibility</span>
+                <h3>Universal MCP Host</h3>
+                <p class="pillar-panel-lead">
+                  Connect your local and cloud models to databases, issue trackers, browsers, and internal APIs through a native Rust Model Context Protocol host with stream-safe secret protection.
+                </p>
+                <ul class="pillar-points">
+                  <li><strong>All Major Transports Built In:</strong> Native Rust support for <code>Stdio</code>, <code>Streamable HTTP</code>, and <code>Legacy SSE</code> MCP servers.</li>
+                  <li><strong>1-Click Ecosystem Import:</strong> Migrate existing server configs seamlessly from Cursor, Claude Desktop, and VS Code.</li>
+                  <li><strong>Zero-Trust Tool Approval:</strong> Every external MCP tool invocation passes through <code>PolicyEngine</code> before execution.</li>
+                  <li><strong>Stream-Safe Secret Masking:</strong> Edit credentials safely with <code>KEY=••••••••••••</code> masking and dedicated in-chat <code>@mcp</code> execution cards.</li>
+                </ul>
+                <div class="pillar-panel-actions">
+                  <a href="docs.html#custom-skills" class="pillar-action-primary">MCP &amp; Skills Docs</a>
+                  <a href="whats-new.html" class="pillar-action-secondary">Read v2.7.0 Notes</a>
+                </div>
+              </div>
+
+              <div class="pillar-preview" aria-label="Preview of Universal MCP Host server cards">
+                <div class="pillar-preview-chrome">
+                  <span class="pillar-preview-title">MCP Host · Active Servers</span>
+                  <span class="pillar-status-pill is-primary">3 CONNECTED</span>
+                </div>
+                <div class="pillar-preview-body">
+                  <div class="pillar-server-list">
+                    <div class="pillar-server-row">
+                      <span class="pillar-server-dot is-online" aria-hidden="true"></span>
+                      <span class="pillar-server-name">github-server</span>
+                      <span class="pillar-chip">Stdio</span>
+                    </div>
+                    <div class="pillar-server-row">
+                      <span class="pillar-server-dot is-online" aria-hidden="true"></span>
+                      <span class="pillar-server-name">postgres-readonly</span>
+                      <span class="pillar-chip">HTTP</span>
+                    </div>
+                    <div class="pillar-server-row">
+                      <span class="pillar-server-dot is-online" aria-hidden="true"></span>
+                      <span class="pillar-server-name">docs-crawler</span>
+                      <span class="pillar-chip">SSE</span>
+                    </div>
+                  </div>
+                  <div class="pillar-secret-row">
+                    <code>GITHUB_TOKEN=••••••••••••</code>
+                    <span class="pillar-chip is-success">Masked</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Pillar 4: Portable USB Mode -->
+          <div
+            class="pillar-panel"
+            role="tabpanel"
+            id="pillar-panel-portable"
+            aria-labelledby="pillar-tab-portable"
+            tabindex="0"
+            hidden
+          >
+            <div class="pillar-panel-grid">
+              <div class="pillar-panel-copy">
+                <span class="pillar-panel-badge">Pillar 04 · Zero-Install Mobility</span>
+                <h3>Portable USB Mode</h3>
+                <p class="pillar-panel-lead">
+                  Carry your entire configured AI IDE on a single flash drive. Plug into any workstation, launch without admin privileges, and leave zero residual files behind.
+                </p>
+                <ul class="pillar-points">
+                  <li><strong>Universal 3-in-1 Suite:</strong> Bundles native launchers for <code>Windows (.exe)</code>, <code>macOS (.app)</code>, and <code>Linux (.AppImage)</code> in one archive.</li>
+                  <li><strong>Unified Portable <code>Data/</code> Folder:</strong> Syncs themes, skills, prompt presets, and chat sessions cleanly across all three operating systems.</li>
+                  <li><strong>Zero Admin &amp; Zero Residue:</strong> Runs strictly in user-space with no registry writes, UAC prompts, or installer wizards.</li>
+                  <li><strong>Dual-Safe Project Isolation:</strong> Keeps <code>.orbital/</code> project memory on the host workspace while tapping host Ollama &amp; GPU acceleration.</li>
+                </ul>
+                <div class="pillar-panel-actions">
+                  <a href="download.html#portable" class="pillar-action-primary">Download Portable ZIP</a>
+                  <a href="download.html" class="pillar-action-secondary">All Platform Builds</a>
+                </div>
+              </div>
+
+              <div class="pillar-preview" aria-label="Preview of Portable USB hybrid architecture">
+                <div class="pillar-preview-chrome">
+                  <span class="pillar-preview-title">USB Drive · Hybrid Layout</span>
+                  <span class="pillar-status-pill is-success">ZERO INSTALL</span>
+                </div>
+                <div class="pillar-preview-body">
+                  <div class="pillar-usb-grid">
+                    <div class="pillar-usb-col">
+                      <div class="pillar-usb-label">On USB Drive</div>
+                      <ul class="pillar-usb-list">
+                        <li><code>Data/</code> settings &amp; skills</li>
+                        <li>Prompt presets &amp; sessions</li>
+                        <li>Win / macOS / Linux bins</li>
+                      </ul>
+                    </div>
+                    <div class="pillar-usb-col">
+                      <div class="pillar-usb-label">Host Machine</div>
+                      <ul class="pillar-usb-list">
+                        <li>Local Ollama &amp; GPU</li>
+                        <li>Native toolchains</li>
+                        <li>Isolated <code>.orbital/</code></li>
+                      </ul>
+                    </div>
+                  </div>
+                  <div class="pillar-preview-footer">
+                    <span class="pillar-chip">Orbital X.exe</span>
+                    <span class="pillar-chip">Orbital X.app</span>
+                    <span class="pillar-chip">.AppImage</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="pillar-showcase-status" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+      </div>
+    </div>
+  </section>
+
   <!-- Core Features Grid -->
   <section class="section" id="features">
     <div class="container">
