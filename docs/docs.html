@@ -323,6 +323,7 @@
       <div class="docs-sidebar-section">
         <div class="docs-sidebar-title">Developer &amp; Support</div>
         <a href="#menubar-shortcuts" class="docs-nav-link">Menubar &amp; Keybindings</a>
+        <a href="#keyboard-shortcuts" class="docs-nav-link">Keyboard Shortcuts</a>
         <a href="#devtools" class="docs-nav-link">DevTools &amp; F12 Debug</a>
         <a href="#troubleshooting" class="docs-nav-link">Troubleshooting &amp; Logs</a>
         <a href="report-issue.html" class="docs-nav-link">Report an Issue</a>
@@ -601,65 +602,158 @@ When this skill is invoked, inspect the target handler or diff and verify:
         <h2>Menubar &amp; Keyboard Shortcuts</h2>
         <p>
           Orbital X features a full native menubar with compact dropdown menus for <strong>File, Edit, Selection, View, Go, Run, Terminal, Developer, and Help</strong>.
+          Defaults match the in-app keybinding service; press <kbd>F1</kbd> in the IDE to open the same reference and customize combos.
+        </p>
+      </section>
+
+      <section class="docs-section" id="keyboard-shortcuts">
+        <h2>Keyboard Shortcuts Cheat Sheet</h2>
+        <p>
+          Search the default bindings grouped by Editor, AI Agent, Terminal, and File Explorer.
+          Toggle <strong>Windows / Linux</strong> or <strong>macOS</strong> to rewrite <kbd>Ctrl</kbd> keycaps as <kbd>Cmd</kbd>.
+          <kbd>Alt</kbd>, function keys, and unmodified keys stay the same on every OS.
         </p>
 
-        <div class="table-container">
-          <table class="bench-table">
-            <thead>
-              <tr>
-                <th>Shortcut</th>
-                <th>Action</th>
-                <th>Scope</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><kbd>Ctrl+O</kbd></td>
-                <td>Open Workspace / Select Folder</td>
-                <td>Global</td>
-              </tr>
-              <tr>
-                <td><kbd>Ctrl+S</kbd></td>
-                <td>Save Active File</td>
-                <td>Editor</td>
-              </tr>
-              <tr>
-                <td><kbd>Ctrl+Shift+P</kbd></td>
-                <td>Open Command Palette</td>
-                <td>Global</td>
-              </tr>
-              <tr>
-                <td><kbd>Ctrl+P</kbd></td>
-                <td>Quick Open (Fuzzy File Search)</td>
-                <td>Workspace</td>
-              </tr>
-              <tr>
-                <td><kbd>Ctrl+`</kbd></td>
-                <td>Toggle Integrated Terminal</td>
-                <td>View</td>
-              </tr>
-              <tr>
-                <td><kbd>Ctrl+Shift+`</kbd></td>
-                <td>Create New Terminal Instance</td>
-                <td>Terminal</td>
-              </tr>
-              <tr>
-                <td><kbd>Ctrl+Shift+B</kbd></td>
-                <td>Run Project Build Task</td>
-                <td>Terminal</td>
-              </tr>
-              <tr>
-                <td><kbd>F12</kbd></td>
-                <td>Open DevTools / Debug Console</td>
-                <td>Developer</td>
-              </tr>
-              <tr>
-                <td><kbd>Ctrl+W</kbd></td>
-                <td>Close Current Editor Tab</td>
-                <td>Editor</td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="kb-sheet" id="kb-sheet" data-os="win">
+          <div class="kb-sheet-toolbar">
+            <div class="kb-sheet-search">
+              <label for="kb-sheet-search" class="sr-only">Search keyboard shortcuts</label>
+              <svg class="kb-sheet-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input
+                type="search"
+                id="kb-sheet-search"
+                class="kb-sheet-search-input"
+                placeholder="Search by command or key (Save, Ctrl+P, Agent)…"
+                maxlength="80"
+                autocomplete="off"
+                spellcheck="false"
+                aria-describedby="kb-sheet-hint"
+              />
+            </div>
+            <div class="kb-sheet-os" role="radiogroup" aria-label="Shortcut operating system">
+              <button type="button" class="kb-sheet-os-btn" role="radio" aria-checked="true" data-os="win" id="kb-os-win">Windows / Linux</button>
+              <button type="button" class="kb-sheet-os-btn" role="radio" aria-checked="false" data-os="mac" id="kb-os-mac">macOS</button>
+            </div>
+          </div>
+          <p id="kb-sheet-hint" class="kb-sheet-hint">Type a command or combo. Clearing the field restores every group.</p>
+          <div id="kb-sheet-status" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+          <div id="kb-sheet-empty" class="kb-sheet-empty" hidden>
+            <p class="kb-sheet-empty-title">No shortcuts match that search</p>
+            <p class="kb-sheet-empty-hint">Try a shorter term, a command name such as <em>Save</em>, or a key like <em>Ctrl</em>. Invalid or empty queries show the full cheat sheet.</p>
+          </div>
+
+          <div class="kb-sheet-group" data-group="editor">
+            <h3>Editor</h3>
+            <div class="kb-sheet-table-wrap">
+              <table class="kb-sheet-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Shortcut</th>
+                    <th scope="col">Action</th>
+                    <th scope="col">Scope</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr data-search="ctrl+s save file editor"><td><span class="kb-keys" data-combo="Ctrl+S"></span></td><td>Save File</td><td>Editor</td></tr>
+                  <tr data-search="ctrl+w close editor tab"><td><span class="kb-keys" data-combo="Ctrl+W"></span></td><td>Close Editor Tab</td><td>Editor</td></tr>
+                  <tr data-search="ctrl+\ toggle split editor"><td><span class="kb-keys" data-combo="Ctrl+\"></span></td><td>Toggle Split Editor</td><td>Editor</td></tr>
+                  <tr data-search="ctrl+p quick open fuzzy file search"><td><span class="kb-keys" data-combo="Ctrl+P"></span></td><td>Quick Open (Fuzzy File Search)</td><td>Workspace</td></tr>
+                  <tr data-search="ctrl+shift+p command palette"><td><span class="kb-keys" data-combo="Ctrl+Shift+P"></span></td><td>Command Palette</td><td>Global</td></tr>
+                  <tr data-search="ctrl+f find in file"><td><span class="kb-keys" data-combo="Ctrl+F"></span></td><td>Find in File</td><td>Editor</td></tr>
+                  <tr data-search="ctrl+g go to line"><td><span class="kb-keys" data-combo="Ctrl+G"></span></td><td>Go to Line…</td><td>Editor</td></tr>
+                  <tr data-search="f12 go to definition"><td><span class="kb-keys" data-combo="F12"></span></td><td>Go to Definition</td><td>Editor</td></tr>
+                  <tr data-search="ctrl+shift+l select all occurrences"><td><span class="kb-keys" data-combo="Ctrl+Shift+L"></span></td><td>Select All Occurrences</td><td>Editor</td></tr>
+                  <tr data-search="ctrl+shift+[ fold region"><td><span class="kb-keys" data-combo="Ctrl+Shift+["></span></td><td>Fold Region</td><td>Editor</td></tr>
+                  <tr data-search="ctrl+shift+] unfold region"><td><span class="kb-keys" data-combo="Ctrl+Shift+]"></span></td><td>Unfold Region</td><td>Editor</td></tr>
+                  <tr data-search="ctrl+shift+o go to symbol in file"><td><span class="kb-keys" data-combo="Ctrl+Shift+O"></span></td><td>Go to Symbol in File</td><td>Editor</td></tr>
+                  <tr data-search="ctrl+t go to symbol in workspace"><td><span class="kb-keys" data-combo="Ctrl+T"></span></td><td>Go to Symbol in Workspace</td><td>Editor</td></tr>
+                  <tr data-search="alt+z toggle word wrap"><td><span class="kb-keys" data-combo="Alt+Z"></span></td><td>Toggle Word Wrap</td><td>Editor</td></tr>
+                  <tr data-search="ctrl+x cut"><td><span class="kb-keys" data-combo="Ctrl+X"></span></td><td>Cut</td><td>Editor</td></tr>
+                  <tr data-search="ctrl+c copy"><td><span class="kb-keys" data-combo="Ctrl+C"></span></td><td>Copy</td><td>Editor</td></tr>
+                  <tr data-search="ctrl+v paste"><td><span class="kb-keys" data-combo="Ctrl+V"></span></td><td>Paste</td><td>Editor</td></tr>
+                  <tr data-search="alt+shift+f format document"><td><span class="kb-keys" data-combo="Alt+Shift+F"></span></td><td>Format Document</td><td>Editor</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="kb-sheet-group" data-group="agent">
+            <h3>AI Agent</h3>
+            <div class="kb-sheet-table-wrap">
+              <table class="kb-sheet-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Shortcut</th>
+                    <th scope="col">Action</th>
+                    <th scope="col">Scope</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr data-search="ctrl+l focus agent chat"><td><span class="kb-keys" data-combo="Ctrl+L"></span></td><td>Focus Agent Chat</td><td>Agent</td></tr>
+                  <tr data-search="ctrl+shift+a toggle agent panel"><td><span class="kb-keys" data-combo="Ctrl+Shift+A"></span></td><td>Toggle Agent Panel</td><td>View</td></tr>
+                  <tr data-search="ctrl+k inline quick edit ai"><td><span class="kb-keys" data-combo="Ctrl+K"></span></td><td>Inline Quick Edit (AI)</td><td>Agent</td></tr>
+                  <tr data-search="alt+y accept active file diff"><td><span class="kb-keys" data-combo="Alt+Y"></span></td><td>Accept Active File Diff</td><td>Agent</td></tr>
+                  <tr data-search="alt+n reject active file diff"><td><span class="kb-keys" data-combo="Alt+N"></span></td><td>Reject Active File Diff</td><td>Agent</td></tr>
+                  <tr data-search="alt+m cycle operating mode"><td><span class="kb-keys" data-combo="Alt+M"></span></td><td>Cycle Operating Mode</td><td>Agent</td></tr>
+                  <tr data-search="f1 keyboard shortcuts reference"><td><span class="kb-keys" data-combo="F1"></span></td><td>Keyboard Shortcuts Reference</td><td>Tools</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="kb-sheet-group" data-group="terminal">
+            <h3>Terminal</h3>
+            <div class="kb-sheet-table-wrap">
+              <table class="kb-sheet-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Shortcut</th>
+                    <th scope="col">Action</th>
+                    <th scope="col">Scope</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr data-search="ctrl+` toggle integrated terminal"><td><span class="kb-keys" data-combo="Ctrl+`"></span></td><td>Toggle Integrated Terminal</td><td>View</td></tr>
+                  <tr data-search="ctrl+shift+` new terminal"><td><span class="kb-keys" data-combo="Ctrl+Shift+`"></span></td><td>New Terminal</td><td>View</td></tr>
+                  <tr data-search="ctrl+f search terminal output"><td><span class="kb-keys" data-combo="Ctrl+F"></span></td><td>Search Terminal Output</td><td>Terminal</td></tr>
+                  <tr data-search="ctrl+shift+k clear terminal scrollback"><td><span class="kb-keys" data-combo="Ctrl+Shift+K"></span></td><td>Clear Terminal Scrollback</td><td>Terminal</td></tr>
+                  <tr data-search="ctrl+shift+5 split terminal"><td><span class="kb-keys" data-combo="Ctrl+Shift+5"></span></td><td>Split Terminal</td><td>Terminal</td></tr>
+                  <tr data-search="ctrl+shift+b run project build task"><td><span class="kb-keys" data-combo="Ctrl+Shift+B"></span></td><td>Run Project Build Task</td><td>Terminal</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="kb-sheet-group" data-group="explorer">
+            <h3>File Explorer</h3>
+            <div class="kb-sheet-table-wrap">
+              <table class="kb-sheet-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Shortcut</th>
+                    <th scope="col">Action</th>
+                    <th scope="col">Scope</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr data-search="ctrl+o open workspace folder"><td><span class="kb-keys" data-combo="Ctrl+O"></span></td><td>Open Workspace Folder</td><td>File</td></tr>
+                  <tr data-search="ctrl+b toggle sidebar"><td><span class="kb-keys" data-combo="Ctrl+B"></span></td><td>Toggle Sidebar</td><td>View</td></tr>
+                  <tr data-search="ctrl+shift+e show explorer"><td><span class="kb-keys" data-combo="Ctrl+Shift+E"></span></td><td>Show Explorer</td><td>View</td></tr>
+                  <tr data-search="ctrl+shift+f show search panel"><td><span class="kb-keys" data-combo="Ctrl+Shift+F"></span></td><td>Show Search Panel</td><td>View</td></tr>
+                  <tr data-search="f2 rename"><td><span class="kb-keys" data-combo="F2"></span></td><td>Rename</td><td>Explorer</td></tr>
+                  <tr data-search="del delete"><td><span class="kb-keys" data-combo="Del"></span></td><td>Delete</td><td>Explorer</td></tr>
+                  <tr data-search="shift+alt+c copy path"><td><span class="kb-keys" data-combo="Shift+Alt+C"></span></td><td>Copy Path</td><td>Explorer</td></tr>
+                  <tr data-search="shift+alt+p copy relative path"><td><span class="kb-keys" data-combo="Shift+Alt+P"></span></td><td>Copy Relative Path</td><td>Explorer</td></tr>
+                  <tr data-search="ctrl+x cut file"><td><span class="kb-keys" data-combo="Ctrl+X"></span></td><td>Cut File</td><td>Explorer</td></tr>
+                  <tr data-search="ctrl+c copy file"><td><span class="kb-keys" data-combo="Ctrl+C"></span></td><td>Copy File</td><td>Explorer</td></tr>
+                  <tr data-search="ctrl+v paste file"><td><span class="kb-keys" data-combo="Ctrl+V"></span></td><td>Paste File</td><td>Explorer</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </section>
 

@@ -17,6 +17,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initMockupApprovalDemo();
   initGitHubReleaseSync();
   initDocsSearch();
+  initKeyboardShortcutsSheet();
 });
 
 
@@ -1056,4 +1057,145 @@ function initDocsSearch() {
   });
 
   updateControlsVisibility();
+}
+
+// 12. Keyboard Shortcuts Cheat Sheet (OS toggle + search)
+function initKeyboardShortcutsSheet() {
+  const root = document.getElementById('kb-sheet');
+  if (!root) return;
+
+  const searchInput = document.getElementById('kb-sheet-search');
+  const emptyEl = document.getElementById('kb-sheet-empty');
+  const statusEl = document.getElementById('kb-sheet-status');
+  const osButtons = Array.from(root.querySelectorAll('.kb-sheet-os-btn[data-os]'));
+  const groups = Array.from(root.querySelectorAll('.kb-sheet-group'));
+  const keyNodes = Array.from(root.querySelectorAll('.kb-keys[data-combo]'));
+  const STORAGE_KEY = 'orbital_docs_kb_os';
+  const MAX_QUERY_LEN = 80;
+
+  const escapeHtml = (value) => String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+  const detectOs = () => {
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored === 'mac' || stored === 'win') return stored;
+    } catch (_) { /* private mode / blocked storage */ }
+
+    const platform = `${navigator.platform || ''} ${navigator.userAgent || ''}`;
+    return /mac|iphone|ipad|ipod/i.test(platform) ? 'mac' : 'win';
+  };
+
+  const persistOs = (os) => {
+    try {
+      localStorage.setItem(STORAGE_KEY, os);
+    } catch (_) { /* ignore quota / privacy errors */ }
+  };
+
+  const comboParts = (combo, os) => {
+    if (!combo) return [];
+    return combo.split('+').map((part) => (
+      os === 'mac' && part === 'Ctrl' ? 'Cmd' : part
+    ));
+  };
+
+  const renderKeys = (os) => {
+    keyNodes.forEach((node) => {
+      const combo = node.getAttribute('data-combo') || '';
+      const parts = comboParts(combo, os);
+      node.innerHTML = parts.map((part, index) => {
+        const plus = index === 0
+          ? ''
+          : '<span class="kb-plus" aria-hidden="true">+</span>';
+        return `${plus}<kbd>${escapeHtml(part)}</kbd>`;
+      }).join('');
+    });
+  };
+
+  const setOs = (os) => {
+    const next = os === 'mac' ? 'mac' : 'win';
+    root.dataset.os = next;
+    osButtons.forEach((btn) => {
+      const selected = btn.dataset.os === next;
+      btn.setAttribute('aria-checked', selected ? 'true' : 'false');
+      btn.classList.toggle('is-active', selected);
+    });
+    renderKeys(next);
+    persistOs(next);
+    applyFilter();
+  };
+
+  const normalizeQuery = (raw) => {
+    if (typeof raw !== 'string') return '';
+    return raw.replace(/\s+/g, ' ').trim().slice(0, MAX_QUERY_LEN).toLowerCase();
+  };
+
+  const applyFilter = () => {
+    const query = searchInput ? normalizeQuery(searchInput.value) : '';
+    const os = root.dataset.os === 'mac' ? 'mac' : 'win';
+    let visibleCount = 0;
+
+    groups.forEach((group) => {
+      const rows = Array.from(group.querySelectorAll('tbody tr'));
+      let groupHits = 0;
+
+      rows.forEach((row) => {
+        const combo = row.querySelector('.kb-keys')?.getAttribute('data-combo') || '';
+        const displayed = comboParts(combo, os).join('+').toLowerCase();
+        const haystack = `${row.dataset.search || ''} ${combo} ${displayed} ${row.textContent}`.toLowerCase();
+        const match = !query || haystack.includes(query);
+        row.hidden = !match;
+        if (match) groupHits += 1;
+      });
+
+      group.hidden = groupHits === 0;
+      visibleCount += groupHits;
+    });
+
+    if (emptyEl) emptyEl.hidden = visibleCount > 0;
+
+    if (statusEl) {
+      if (!query) {
+        statusEl.textContent = `Showing all ${visibleCount} shortcuts for ${os === 'mac' ? 'macOS' : 'Windows and Linux'}.`;
+      } else if (visibleCount === 0) {
+        statusEl.textContent = 'No keyboard shortcuts match the current search.';
+      } else {
+        statusEl.textContent = `${visibleCount} shortcut${visibleCount === 1 ? '' : 's'} match “${query}”.`;
+      }
+    }
+  };
+
+  osButtons.forEach((btn) => {
+    btn.addEventListener('click', () => setOs(btn.dataset.os));
+    btn.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const currentIndex = osButtons.indexOf(btn);
+      const delta = event.key === 'ArrowRight' ? 1 : -1;
+      const next = osButtons[(currentIndex + delta + osButtons.length) % osButtons.length];
+      next.focus();
+      setOs(next.dataset.os);
+    });
+  });
+
+  if (searchInput) {
+    searchInput.addEventListener('input', applyFilter);
+    searchInput.addEventListener('search', applyFilter);
+    searchInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && searchInput.value) {
+        event.preventDefault();
+        searchInput.value = '';
+        applyFilter();
+      }
+    });
+  }
+
+  window.addEventListener('resize', () => {
+    root.classList.toggle('is-compact', root.clientWidth < 640);
+  });
+
+  setOs(detectOs());
 }
