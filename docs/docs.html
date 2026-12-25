@@ -316,6 +316,7 @@
         <a href="#two-tier-memory" class="docs-nav-link">Two-Tier Project Memory</a>
         <a href="#model-routing" class="docs-nav-link">Smart Model Routing</a>
         <a href="#custom-skills" class="docs-nav-link">Custom Skills (SKILL.md)</a>
+        <a href="#mcp-setup" class="docs-nav-link">MCP Setup Guide</a>
         <a href="#workspace" class="docs-nav-link">Workspaces &amp; File Tree</a>
         <a href="#editor-terminal" class="docs-nav-link">Monaco &amp; Terminal</a>
       </div>
@@ -597,6 +598,306 @@ When this skill is invoked, inspect the target handler or diff and verify:
         </div>
       </section>
 
+      <!-- 5e. MCP Setup Guide -->
+      <section class="docs-section" id="mcp-setup">
+        <h2>MCP Setup Guide (Model Context Protocol)</h2>
+        <p>
+          Orbital X includes a native Rust <strong>Universal MCP Host</strong> (<code>McpManager</code>) that connects your AI agent to external tools, databases, issue trackers, and internal APIs over the Model Context Protocol. Discovered capabilities are registered dynamically as <code>mcp__&lt;server&gt;__&lt;tool&gt;</code> tools alongside MCP resources and prompts, all gated by Orbital X's <code>PolicyEngine</code>.
+        </p>
+
+        <h3>1. Config Discovery &amp; Precedence</h3>
+        <p>
+          Orbital X merges two JSON configuration files on startup and whenever you click <strong>Reload All</strong> in the MCP Manager modal (status bar <strong>MCP</strong> pill):
+        </p>
+        <ul class="mcp-guide-list">
+          <li><strong>Global Config (<code>~/.orbital/mcp.json</code>):</strong> User-wide MCP servers and personal credentials available across every project.</li>
+          <li><strong>Workspace Config (<code>.orbital/mcp.json</code>):</strong> Project-scoped servers checked into your repository. When the same server name exists in both files, the workspace entry overrides the global entry.</li>
+          <li><strong>External Format Compatibility:</strong> Supports <code>"mcpServers"</code>, <code>"servers"</code>, and VS Code's <code>{ "mcp": { "servers": { ... } } }</code> wrapper, plus 1-click import from Cursor, Claude Desktop, and VS Code via <strong>Import (Cursor / Claude)</strong>.</li>
+        </ul>
+
+        <h3>2. Transports: <code>stdio</code> vs. HTTP (<code>streamable_http</code> &amp; <code>sse</code>)</h3>
+        <p>
+          Choose a transport based on where the MCP server runs. If you omit <code>"transport"</code>, Orbital X infers it automatically: a <code>"url"</code> ending in <code>/sse</code> selects legacy <code>sse</code>, any other <code>"url"</code> selects <code>streamable_http</code>, and a <code>"command"</code> selects <code>stdio</code>.
+        </p>
+
+        <div class="mcp-table-wrap">
+          <table class="mcp-table">
+            <thead>
+              <tr>
+                <th scope="col">Transport</th>
+                <th scope="col">Config Key</th>
+                <th scope="col">Protocol &amp; Lifecycle</th>
+                <th scope="col">Best Used For</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="mcp-badge mcp-badge-stdio">stdio</span></td>
+                <td><code>"command"</code> + <code>"args"</code></td>
+                <td>Spawns a sandboxed local child process using newline-delimited JSON-RPC 2.0 over <code>stdin</code>/<code>stdout</code>. Captures up to 200 <code>stderr</code> lines for live log inspection and resolves Windows <code>.cmd</code>/<code>.bat</code> shims automatically.</td>
+                <td>Local CLI servers via <code>npx</code>, <code>uvx</code>, <code>node</code>, or <code>python</code> (Filesystem, Git, SQLite, local repos).</td>
+              </tr>
+              <tr>
+                <td><span class="mcp-badge mcp-badge-http">streamable_http</span></td>
+                <td><code>"url"</code> (aliases: <code>"http"</code>, <code>"streamable-http"</code>)</td>
+                <td>MCP <code>2025-03-26</code> HTTP <code>POST</code> with <code>MCP-Protocol-Version</code> and <code>Mcp-Session-Id</code> headers. Accepts both <code>application/json</code> and <code>text/event-stream</code> responses, falling back to Legacy SSE on HTTP <code>404</code>/<code>405</code>.</td>
+                <td>Remote SaaS MCP endpoints, Docker containers, or team-hosted gateways behind TLS and bearer auth.</td>
+              </tr>
+              <tr>
+                <td><span class="mcp-badge mcp-badge-sse">sse</span></td>
+                <td><code>"url"</code> ending in <code>/sse</code></td>
+                <td>MCP <code>2024-11-05</code> Legacy HTTP+SSE: opens a persistent <code>GET</code> stream, waits for <code>event: endpoint</code>, and dispatches JSON-RPC <code>POST</code> calls to that callback URL.</td>
+                <td>Older remote MCP servers and self-hosted bridges that have not yet upgraded to Streamable HTTP.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>3. <code>.orbital/mcp.json</code> Schema Examples</h3>
+        <p>
+          Create <code>.orbital/mcp.json</code> at the root of your workspace (or edit <code>~/.orbital/mcp.json</code>) using the schemas below. Every config block can be copied directly and customized.
+        </p>
+
+        <div class="mcp-code-block">
+          <div class="mcp-code-header">
+            <span class="mcp-code-title"><code>.orbital/mcp.json</code> — Mixed Stdio &amp; Streamable HTTP</span>
+            <button
+              type="button"
+              class="docs-copy-btn"
+              data-copy-target="mcp-config-mixed-code"
+              data-copy-label="Mixed stdio and Streamable HTTP mcp.json"
+              aria-label="Copy mixed stdio and Streamable HTTP mcp.json configuration"
+            >
+              Copy JSON
+            </button>
+          </div>
+          <pre class="mcp-code-content" id="mcp-config-mixed-code">{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."],
+      "autoApprove": ["read_file", "list_directory"]
+    },
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_replace_with_your_token"
+      },
+      "timeoutSecs": 60
+    },
+    "team-docs": {
+      "transport": "streamable_http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer replace_with_api_token"
+      },
+      "autoApprove": ["search_docs"],
+      "timeoutSecs": 45
+    }
+  }
+}</pre>
+        </div>
+
+        <div class="mcp-code-block">
+          <div class="mcp-code-header">
+            <span class="mcp-code-title"><code>.orbital/mcp.json</code> — Python <code>uvx</code> (Stdio) &amp; Legacy SSE</span>
+            <button
+              type="button"
+              class="docs-copy-btn"
+              data-copy-target="mcp-config-python-sse-code"
+              data-copy-label="Python uvx and Legacy SSE mcp.json"
+              aria-label="Copy Python uvx and Legacy SSE mcp.json configuration"
+            >
+              Copy JSON
+            </button>
+          </div>
+          <pre class="mcp-code-content" id="mcp-config-python-sse-code">{
+  "mcpServers": {
+    "sqlite-analytics": {
+      "command": "uvx",
+      "args": ["mcp-server-sqlite", "--db-path", "./data/app.db"],
+      "cwd": "./backend",
+      "env": {
+        "PYTHONUNBUFFERED": "1"
+      },
+      "disabled": false
+    },
+    "legacy-bridge": {
+      "transport": "sse",
+      "url": "http://127.0.0.1:8080/sse",
+      "headers": {
+        "X-Workspace-Env": "local"
+      }
+    }
+  }
+}</pre>
+        </div>
+
+        <div class="mcp-table-wrap">
+          <table class="mcp-table">
+            <thead>
+              <tr>
+                <th scope="col">Field</th>
+                <th scope="col">Type</th>
+                <th scope="col">Transport</th>
+                <th scope="col">Description &amp; Default</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>command</code> / <code>args</code></td>
+                <td><code>string</code> / <code>string[]</code></td>
+                <td><code>stdio</code></td>
+                <td>Executable and arguments to spawn. Windows shims (<code>npx</code>, <code>uvx</code>, <code>pnpm</code>, <code>yarn</code>, <code>bunx</code>) resolve automatically.</td>
+              </tr>
+              <tr>
+                <td><code>env</code></td>
+                <td><code>Record&lt;string, string&gt;</code></td>
+                <td><code>stdio</code></td>
+                <td>Explicit environment variables injected after host environment scrubbing.</td>
+              </tr>
+              <tr>
+                <td><code>cwd</code></td>
+                <td><code>string</code></td>
+                <td><code>stdio</code></td>
+                <td>Working directory override; defaults to the active workspace root when omitted.</td>
+              </tr>
+              <tr>
+                <td><code>url</code></td>
+                <td><code>string</code></td>
+                <td><code>http</code> / <code>sse</code></td>
+                <td>Endpoint URL for Streamable HTTP or Legacy SSE servers.</td>
+              </tr>
+              <tr>
+                <td><code>transport</code></td>
+                <td><code>string</code></td>
+                <td>All</td>
+                <td>Optional override: <code>"stdio"</code>, <code>"streamable_http"</code> (<code>"http"</code>, <code>"streamable-http"</code>), or <code>"sse"</code>.</td>
+              </tr>
+              <tr>
+                <td><code>headers</code></td>
+                <td><code>Record&lt;string, string&gt;</code></td>
+                <td><code>http</code> / <code>sse</code></td>
+                <td>Custom HTTP headers (for bearer tokens, tenant IDs, or API keys).</td>
+              </tr>
+              <tr>
+                <td><code>autoApprove</code></td>
+                <td><code>string[]</code></td>
+                <td>All</td>
+                <td>Tool names (or <code>"*"</code>) skipped from interactive confirmation prompts in Dev and User modes.</td>
+              </tr>
+              <tr>
+                <td><code>disabled</code></td>
+                <td><code>boolean</code></td>
+                <td>All</td>
+                <td>When <code>true</code>, keeps the entry saved on disk without spawning or connecting. Defaults to <code>false</code>.</td>
+              </tr>
+              <tr>
+                <td><code>timeoutSecs</code></td>
+                <td><code>number</code></td>
+                <td>All</td>
+                <td>Per-request timeout in seconds (defaults to <code>30</code>s for initialization/RPC and <code>60</code>s for HTTP client requests).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>4. Environment Variable Substitution &amp; Zero-Trust Secrets</h3>
+        <p>
+          For security, Orbital X spawns every <code>stdio</code> MCP server through its <strong>Zero-Trust Environment Scrubber</strong> (<code>EnvironmentScrubber</code>). Host variables matching sensitive prefixes (<code>AWS_*</code>, <code>AZURE_*</code>, <code>GCP_*</code>, <code>GOOGLE_*</code>, <code>GITHUB_*</code>, <code>GH_*</code>, <code>OPENAI_*</code>, <code>ANTHROPIC_*</code>, <code>GEMINI_*</code>, <code>OLLAMA_API_KEY</code>, <code>SSH_*</code>, <code>STRIPE_*</code>, <code>VAULT_*</code>) or secret keys (<code>API_KEY</code>, <code>SECRET_KEY</code>, <code>ACCESS_TOKEN</code>, <code>PASSWORD</code>, <code>DATABASE_URL</code>, <code>NPM_TOKEN</code>) are stripped before launch—only safe toolchain variables such as <code>PATH</code>, <code>HOME</code>, <code>USERPROFILE</code>, <code>CARGO_HOME</code>, <code>NODE_PATH</code>, and <code>PYENV_ROOT</code> pass through.
+        </p>
+
+        <div class="mcp-guide-grid">
+          <div class="mcp-guide-card">
+            <div class="mcp-guide-card-header">
+              <h4>Replacing <code>${VAR}</code> Placeholders</h4>
+              <span class="mcp-badge">Literal JSON</span>
+            </div>
+            <p>
+              Orbital X reads <code>mcp.json</code> as literal JSON strings rather than performing shell-style <code>${VAR}</code> expansion at runtime. When copying a shared config with placeholders like <code>${GITHUB_TOKEN}</code>, substitute the literal value in your local config—or add the server in the <strong>MCP Manager UI</strong> so Orbital X masks stored secrets as <code>••••••••••••</code> on screen and in live streams.
+            </p>
+          </div>
+          <div class="mcp-guide-card">
+            <div class="mcp-guide-card-header">
+              <h4>Team-Safe Workspace Split</h4>
+              <span class="mcp-badge">Git Hygiene</span>
+            </div>
+            <p>
+              Never commit live tokens to a shared repository. Commit non-secret servers (like local <code>filesystem</code> or unauthenticated local tools) in <code>.orbital/mcp.json</code>, and either place tokenized servers in global <code>~/.orbital/mcp.json</code> or add <code>.orbital/mcp.json</code> to <code>.gitignore</code> and commit a sanitized <code>.orbital/mcp.example.json</code> template.
+            </p>
+          </div>
+        </div>
+
+        <div class="mcp-code-block">
+          <div class="mcp-code-header">
+            <span class="mcp-code-title"><code>.orbital/mcp.example.json</code> — Sanitized Team Template (Replace Placeholders Locally)</span>
+            <button
+              type="button"
+              class="docs-copy-btn"
+              data-copy-target="mcp-config-env-template-code"
+              data-copy-label="Sanitized team mcp.example.json template"
+              aria-label="Copy sanitized team mcp.example.json template"
+            >
+              Copy JSON
+            </button>
+          </div>
+          <pre class="mcp-code-content" id="mcp-config-env-template-code">{
+  "mcpServers": {
+    "postgres": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-postgres"],
+      "env": {
+        "DATABASE_URL": "postgresql://dev_user:REPLACE_WITH_LOCAL_PASSWORD@127.0.0.1:5432/app_dev"
+      }
+    },
+    "linear": {
+      "transport": "streamable_http",
+      "url": "https://mcp.linear.app/mcp",
+      "headers": {
+        "Authorization": "Bearer REPLACE_WITH_LINEAR_TOKEN"
+      }
+    }
+  }
+}</pre>
+        </div>
+
+        <div class="mcp-callout warning">
+          <div class="mcp-callout-title">PolicyEngine &amp; Safety Mode Gating</div>
+          <p>
+            External MCP tools inherit your active safety mode: <strong>Agent Pro Mode</strong> runs MCP calls automatically; <strong>Dev Mode</strong> and <strong>User Mode</strong> require interactive approval unless the tool name (or <code>"*"</code>) is listed in <code>autoApprove</code>; <strong>Ask Mode</strong> blocks all external MCP tool execution.
+          </p>
+        </div>
+
+        <h3>5. Troubleshooting Tips &amp; Diagnostics</h3>
+        <div class="mcp-trouble-list">
+          <div class="mcp-trouble-item">
+            <h4>Server fails auth even though <code>GITHUB_TOKEN</code> or <code>DATABASE_URL</code> is in your shell</h4>
+            <p>
+              <code>EnvironmentScrubber</code> intentionally blocks sensitive host environment variables from leaking into child processes. Add the required key explicitly inside the server's <code>"env"</code> object in <code>mcp.json</code> or via the <strong>MCP Manager &gt; Edit</strong> modal.
+            </p>
+          </div>
+          <div class="mcp-trouble-item">
+            <h4>Handshake hangs or times out on first <code>npx -y</code> launch</h4>
+            <p>
+              The default initialization and RPC timeout is <code>30</code> seconds. On slower networks where <code>npx</code> downloads packages on first run, set <code>"timeoutSecs": 90</code> in that server's entry or pre-install the package globally.
+            </p>
+          </div>
+          <div class="mcp-trouble-item">
+            <h4><code>stdio</code> server spawns but requests never resolve (<code>stdout</code> pollution)</h4>
+            <p>
+              A <code>stdio</code> server must write only valid JSON-RPC 2.0 lines to <code>stdout</code>; banner text or <code>console.log</code> calls break framing and appear as <code>[stdout]</code> entries in logs. Click <strong>Logs</strong> on the server card to inspect the last 200 <code>[stderr]</code>/<code>[stdout]</code> lines and configure the server to log diagnostics to <code>stderr</code>.
+            </p>
+          </div>
+          <div class="mcp-trouble-item">
+            <h4>Windows <code>os error 2</code> or invalid <code>mcp.json</code> syntax</h4>
+            <p>
+              Ensure Node.js (<code>npx</code>) or <code>uv</code> (<code>uvx</code>) is on your system <code>PATH</code>, then click <strong>↻ Restart</strong> in the MCP Manager. You can also run <strong>Developer &gt; Doctor</strong> inside Orbital X to validate JSON syntax across both <code>~/.orbital/mcp.json</code> and workspace <code>.orbital/mcp.json</code>.
+            </p>
+          </div>
+        </div>
+      </section>
+
       <!-- 6. Menubar & Shortcuts -->
       <section class="docs-section" id="menubar-shortcuts">
         <h2>Menubar &amp; Keyboard Shortcuts</h2>
@@ -860,9 +1161,28 @@ When this skill is invoked, inspect the target handler or diff and verify:
         sections.forEach(function(sec) { observer.observe(sec); });
       }
 
-      // Copy-to-clipboard for SKILL.md starter template
+      // Copy-to-clipboard for code templates & JSON config blocks
       var copyButtons = document.querySelectorAll('.docs-copy-btn[data-copy-target]');
       var copyStatus = document.getElementById('copy-status');
+
+      var fallbackCopyText = function(text) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = false;
+        try {
+          ok = document.execCommand('copy');
+        } catch (_) {
+          ok = false;
+        } finally {
+          document.body.removeChild(ta);
+        }
+        return ok;
+      };
 
       copyButtons.forEach(function(btn) {
         btn.addEventListener('click', function() {
@@ -870,33 +1190,44 @@ When this skill is invoked, inspect the target handler or diff and verify:
           var targetEl = document.getElementById(targetId);
           if (!targetEl) return;
 
-          var text = targetEl.textContent;
+          var text = (targetEl.textContent || '').trim();
+          if (!text) return;
+
+          if (!btn.dataset.originalLabel) {
+            btn.dataset.originalLabel = btn.textContent.trim();
+          }
+
+          var label = btn.getAttribute('data-copy-label') || 'Code block';
           var onCopied = function() {
-            var originalText = btn.textContent;
+            if (btn._copyResetTimer) {
+              clearTimeout(btn._copyResetTimer);
+            }
             btn.textContent = 'Copied!';
             btn.classList.add('is-copied');
-            if (copyStatus) copyStatus.textContent = 'SKILL.md template copied to clipboard.';
-            setTimeout(function() {
-              btn.textContent = originalText;
+            if (copyStatus) copyStatus.textContent = label + ' copied to clipboard.';
+            btn._copyResetTimer = setTimeout(function() {
+              btn.textContent = btn.dataset.originalLabel || 'Copy';
               btn.classList.remove('is-copied');
+              btn._copyResetTimer = null;
             }, 2000);
           };
 
+          var onCopyFailed = function() {
+            if (copyStatus) copyStatus.textContent = 'Unable to copy ' + label + '. Please select and copy manually.';
+          };
+
           if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(onCopied).catch(function() {});
+            navigator.clipboard.writeText(text).then(onCopied).catch(function() {
+              if (fallbackCopyText(text)) {
+                onCopied();
+              } else {
+                onCopyFailed();
+              }
+            });
+          } else if (fallbackCopyText(text)) {
+            onCopied();
           } else {
-            var ta = document.createElement('textarea');
-            ta.value = text;
-            ta.style.position = 'fixed';
-            ta.style.opacity = '0';
-            document.body.appendChild(ta);
-            ta.select();
-            try {
-              document.execCommand('copy');
-              onCopied();
-            } finally {
-              document.body.removeChild(ta);
-            }
+            onCopyFailed();
           }
         });
       });
