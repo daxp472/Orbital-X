@@ -4,7 +4,8 @@ import { showToast } from '../services/notifications.js';
 import { parseOrbitalError, renderOrbitalErrorCard } from '../services/errors.js';
 import { handleLikeResponse, handleDislikeResponse, getFeedbackDirectivesForPrompt, getFeedbackData } from '../services/feedback.js';
 import { getActiveEvidenceLedger, renderEvidenceBadge } from '../services/evidence-engine.js';
-import { openDiffModal, openFileInTab, showVfsFileReview, getActiveEditor } from '../editor/monaco.js';
+import { openDiffModal, openFileInTab, showVfsFileReview, getActiveEditor, revealLineInEditor } from '../editor/monaco.js';
+import { linkifyEscapedText, bindFileLineLinks } from '../utils/linkifier.js';
 import {
   runtimeState,
   activeExecutionMemory,
@@ -1262,6 +1263,12 @@ export function formatMarkdownInner(text, opts = {}) {
 export function enhanceRenderedBody(container) {
   bindCodeCopyButtons(container);
   colorizeCodeBlocks(container);
+  container.querySelectorAll('pre code, p, li').forEach(el => {
+    if (el.children.length === 0 && /:[0-9]+/.test(el.textContent || '')) {
+      el.innerHTML = linkifyEscapedText(el.innerHTML);
+    }
+  });
+  bindFileLineLinks(container, invoke, openFileInTab, revealLineInEditor, showToast);
   container.querySelectorAll('.md-img').forEach(img => {
     img.addEventListener('error', () => img.replaceWith('[image failed to load]'), { once: true });
   });

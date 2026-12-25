@@ -6,6 +6,7 @@ import { updateTaskState, persistPlanState, calculateProgress } from '../service
 import { renderEvidenceBadge } from '../services/evidence-engine.js';
 import { runtimeState, shortenPath } from './context-engine.js';
 import { escapeHtml, formatMarkdown, renderSideBySideDiff, sessionToolTally } from './stream-renderer.js';
+import { linkifyEscapedText, bindFileLineLinks } from '../utils/linkifier.js';
 
 let liveActivityStartTime = null;
 let liveActivityTimerId = null;
@@ -372,6 +373,69 @@ export function renderRichToolResult(toolCall, result) {
         <span style="color:${clean ? 'var(--accent-green)' : 'var(--accent-red)'}; font-weight: 600;">${clean ? '✓ Compiler Build Clean' : `✗ ${count} Compiler Error${count === 1 ? '' : 's'}`}</span>
         ${isLoop ? '<span style="color: var(--accent-red); margin-left: 6px; font-weight: 700;">[RECURSIVE LOOP BREAKER ACTIVE]</span>' : ''}
       </div>`;
+    } else if (name === 'run_project_tests') {
+      const ok = result.passed === true;
+      const sum = result.summary || {};
+      const total = sum.total ?? 0;
+      const failedCount = sum.failed_count ?? (Array.isArray(result.failures) ? result.failures.length : 0);
+      const passedCount = sum.passed_count ?? Math.max(0, total - failedCount);
+      const dur = sum.duration_ms ?? 0;
+      const fw = String(result.framework || 'auto').toUpperCase();
+      const failures = Array.isArray(result.failures) ? result.failures : [];
+      const badgeLabel = ok
+        ? `✓ All ${total || passedCount} Tests Passed`
+        : `✕ ${failedCount} of ${total || failedCount} Tests Failed`;
+
+      const failureRows = failures.map((f, idx) => {
+        const fp = f.file_path || '';
+        const ln = f.line_number || 1;
+        const locHtml = fp
+          ? `<a href="#" class="ox-test-loc" data-path="${esc10(fp)}" data-line="${ln}">${esc10(fp)}:${ln}</a>`
+          : '';
+        const diffHtml = (f.expected != null || f.actual != null)
+          ? `<div class="ox-test-diff">
+              ${f.expected != null ? `<div><span class="ox-diff-exp">Expected:</span> <code>${esc10(f.expected)}</code></div>` : ''}
+              ${f.actual != null ? `<div><span class="ox-diff-act">Actual:</span> <code>${esc10(f.actual)}</code></div>` : ''}
+            </div>`
+          : '';
+        return `<div class="ox-test-fail-item">
+          <div class="ox-test-fail-hdr">
+            <span>${idx + 1}. ${esc10(f.test_name || 'Test failure')}</span>
+            ${locHtml}
+          </div>
+          ${diffHtml}
+          ${f.error_message ? `<pre class="ox-test-err-pre">${esc10(f.error_message)}</pre>` : ''}
+        </div>`;
+      }).join('');
+
+      html = `<div class="ox-test-card ${ok ? 'is-pass' : 'is-fail'}">
+        <div class="ox-test-header">
+          <span class="ox-test-badge ${ok ? 'is-pass' : 'is-fail'}">${badgeLabel}</span>
+          <span class="ox-test-fw">${esc10(fw)}</span>
+          <span class="ox-test-dur">${dur}ms</span>
+        </div>
+        ${failures.length > 0 ? `<details open class="ox-test-details"><summary>Failure Details (${failures.length})</summary>${failureRows}</details>` : ''}
+        ${result.error ? `<div style="color: var(--accent-red); font-size: 10px; margin-top: 4px;">${esc10(result.error)}</div>` : ''}
+      </div>`;
+
+      // Bind clickable file:line links to open directly in Monaco
+      setTimeout(() => {
+        document.querySelectorAll('.ox-test-loc:not([data-bound])').forEach(el => {
+          el.dataset.bound = '1';
+          el.addEventListener('click', async (ev) => {
+            ev.preventDefault();
+            const p = el.dataset.path;
+            const l = parseInt(el.dataset.line || '1', 10);
+            if (!p) return;
+            try {
+              const fd = await invoke('read_file', { path: p });
+              const { openFileInTab, revealLineInEditor } = await import('../editor/monaco.js');
+              openFileInTab(fd);
+              revealLineInEditor?.(p, l);
+            } catch (_) {}
+          });
+        });
+      }, 20);
     } else if (name === 'run_command' || name === 'run_tests' || name === 'get_diagnostics' || name === 'validate_changes') {
       const ok = result.success !== false;
       const isSandboxBlocked = result.sandbox_blocked || (result.stderr && result.stderr.includes('[SANDBOX VIOLATION]'));
@@ -385,8 +449,16 @@ export function renderRichToolResult(toolCall, result) {
         <span style="color:${ok ? 'var(--accent-green)' : 'var(--accent-red)'};">${ok ? '✓' : '✗'} exit ${result.exit_code ?? (ok ? 0 : 1)}</span>
         ${result.duration_ms ? `<span style="color: var(--text-muted);"> · ${result.duration_ms}ms</span>` : ''}
         ${alertHtml}
-        ${output ? `<pre style="margin-top: 4px; max-height: 90px; overflow: auto; white-space: pre-wrap; font-size: 9.5px; font-family: var(--font-mono); color: var(--text-secondary); background: rgba(0,0,0,0.2); border-radius: 4px; padding: 4px;">${esc10(output)}</pre>` : ''}
+        ${output ? `<pre class="ox-tool-pre-links" style="margin-top: 4px; max-height: 90px; overflow: auto; white-space: pre-wrap; font-size: 9.5px; font-family: var(--font-mono); color: var(--text-secondary); background: rgba(0,0,0,0.2); border-radius: 4px; padding: 4px;">${linkifyEscapedText(esc10(output))}</pre>` : ''}
       </div>`;
+      setTimeout(async () => {
+        try {
+          const { openFileInTab, revealLineInEditor } = await import('../editor/monaco.js');
+          document.querySelectorAll('.ox-tool-pre-links').forEach(pre => {
+            bindFileLineLinks(pre, invoke, openFileInTab, revealLineInEditor, showToast);
+          });
+        } catch (_) {}
+      }, 20);
       if (isSandboxBlocked) {
         showToast('Sandbox Alert: Command blocked by Isolation Policy', 'error', 3500);
       }
@@ -690,7 +762,7 @@ export function getToolCategory(toolName) {
   if (['delete_file', 'delete_directory', 'delete_folder', 'batch_delete_files', 'delete_path'].includes(toolName)) {
     return { id: 'delete', label: 'DESTRUCTIVE DELETE', icon: '🗑️', class: 'cat-delete' };
   }
-  if (['run_command', 'run_tests', 'run_build', 'run_linter', 'get_diagnostics', 'validate_changes', 'git_commit', 'git_push'].includes(toolName)) {
+  if (['run_command', 'run_tests', 'run_project_tests', 'run_build', 'run_linter', 'get_diagnostics', 'validate_changes', 'git_commit', 'git_push'].includes(toolName)) {
     return { id: 'command', label: 'EXECUTE / BUILD', icon: '⚙️', class: 'cat-command' };
   }
   if (['switch_mode', 'request_mode_change'].includes(toolName)) {
