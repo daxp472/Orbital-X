@@ -62,14 +62,36 @@ impl MemoryService {
         Vec::new()
     }
 
+    pub fn redact_secrets(raw: &str) -> String {
+        let mut out = raw.to_string();
+        for prefix in ["sk-", "AIza", "ghp_", "AKIA"] {
+            while let Some(pos) = out.find(prefix) {
+                let tail = &out[pos + prefix.len()..];
+                let tok_len: usize = tail
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                    .map(|c| c.len_utf8())
+                    .sum();
+                if tok_len >= 12 {
+                    out.replace_range(pos..pos + prefix.len() + tok_len, "[REDACTED_SECRET]");
+                } else {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
     pub fn save_memory(
         workspace_root: &Path,
         category: &str,
         title: &str,
         content: &str,
     ) -> Result<ProjectMemory, String> {
+        let safe_content = Self::redact_secrets(content);
+        let safe_title = Self::redact_secrets(title);
         let mut memories = Self::load_memories(workspace_root);
-        let norm_title = title.trim().to_lowercase();
+        let norm_title = safe_title.trim().to_lowercase();
         let norm_cat = category.trim().to_lowercase();
 
         // If an entry with the same category and title already exists, upsert it in place!
@@ -77,7 +99,7 @@ impl MemoryService {
             m.title.trim().to_lowercase() == norm_title
                 && m.category.trim().to_lowercase() == norm_cat
         }) {
-            existing.content = content.to_string();
+            existing.content = safe_content;
             existing.timestamp = chrono::Utc::now().to_rfc3339();
             let updated = existing.clone();
             let file = Self::get_memory_file(workspace_root);
@@ -90,8 +112,8 @@ impl MemoryService {
             id: uuid::Uuid::new_v4().to_string(),
             timestamp: chrono::Utc::now().to_rfc3339(),
             category: category.to_string(),
-            title: title.to_string(),
-            content: content.to_string(),
+            title: safe_title,
+            content: safe_content,
             importance: 3,
         };
 
