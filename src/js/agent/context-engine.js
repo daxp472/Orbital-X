@@ -234,6 +234,7 @@ export function filterSchemasForTurn({
       'list_files',
       'search_files',
       'run_command',
+      'run_project_tests',
     ];
     if (wantsSkills) allow.push('read_skill');
     if (wantsParallel && parallelAgentsEnabled) allow.push('spawn_parallel_subagents');
@@ -252,6 +253,7 @@ export function filterSchemasForTurn({
       'query_code_graph',
       'get_project_structure',
       'run_command',
+      'run_project_tests',
       'update_task_plan',
       'web_search',
     ];
@@ -344,6 +346,7 @@ Rules:
 - Verify multi-file edits (\`>=2\`) with build/type/test/LSP checks before concluding, and self-heal errors.
 - Respect \`Ask\`/\`Brainstorm\` discussion intents by explaining cleanly without forcing mutations.
 - Plan 3+ step/layer tasks with \`update_task_plan\`. Explore AST-first: \`get_project_structure\` -> \`find_symbol\`/\`query_code_graph\`/\`search_files\` -> \`read_file_lines\` (>250L).${parallelSubagentRule}
+- Test-Driven Verification: Whenever writing tests, fixing failing tests, or implementing core logic in a repo with a test runner, call \`run_project_tests\`. If failures return, read \`file_path\` around \`line_number\`, apply a surgical \`patch_file\` fix, and re-run \`run_project_tests\` until all tests pass.
 - Progressive Discovery: call \`read_skill\` before matching tasks; call \`inspect_mcp_server\` when MCPs apply; ground unconfirmed paths/APIs with \`search_files\`/\`read_file\`/\`recall_ram_context\`.
 
 ## [ORBITAL X ERROR & RECOVERY REFERENCE]
@@ -1681,6 +1684,72 @@ export const EXT_LANGUAGE = {
   '.cpp': 'C++', '.c': 'C', '.cs': 'C#', '.rb': 'Ruby', '.php': 'PHP',
   '.html': 'HTML', '.css': 'CSS', '.scss': 'SCSS',
 };
+
+export async function buildPreFlightContextPack({ promptText = '', activeTab = null } = {}) {
+  const sections = [];
+  const targetFiles = new Set();
+  if (activeTab?.relativePath || activeTab?.name) {
+    targetFiles.add(activeTab.relativePath || activeTab.name);
+  }
+  const fileMatches = String(promptText || '').match(/[A-Za-z0-9_.\-\\/]+?\.(?:js|jsx|ts|tsx|rs|py|css|html|json)/g) || [];
+  for (const m of fileMatches.slice(0, 3)) {
+    targetFiles.add(m.replace(/\\/g, '/'));
+  }
+
+  for (const rel of Array.from(targetFiles).slice(0, 2)) {
+    try {
+      const fd = await invoke('read_file', { path: rel });
+      const content = String(fd?.content || '');
+      const importRegex = /(?:import\s+[^'"]+from\s+['"](\.[^'"]+)['"]|require\(\s*['"](\.[^'"]+)['"]\s*\))/g;
+      const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+      let m;
+      let impCount = 0;
+      while ((m = importRegex.exec(content)) !== null && impCount < 2) {
+        const rawImp = m[1] || m[2];
+        if (!rawImp) continue;
+        const resolved = dir ? `${dir}/${rawImp.replace(/^\.\//, '')}` : rawImp.replace(/^\.\//, '');
+        for (const ext of ['', '.js', '.jsx', '.ts', '.tsx']) {
+          try {
+            const dep = await invoke('read_file', { path: `${resolved}${ext}` });
+            if (dep?.content) {
+              const snippet = String(dep.content).split('\n').slice(0, 60).join('\n');
+              sections.push(`### Imported Dependency: \`${resolved}${ext}\` (first 60 lines)\n\`\`\`\n${snippet}\n\`\`\``);
+              impCount++;
+              break;
+            }
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (sections.length === 0) return '';
+  return `\n\n## [PRE-FLIGHT SMART CONTEXT PACK]\n${sections.join('\n\n')}`;
+}
+
+export async function recordVerifiedCommandMemory(toolName, args, output) {
+  try {
+    if (toolName === 'run_project_tests' && output?.passed === true && output?.command) {
+      await invoke('save_memory_entry', {
+        category: 'convention',
+        title: `Verified Test Runner (${output.framework || 'auto'})`,
+        content: `Verified passing test command: \`${output.command}\` (${output.summary?.total || 0} tests).`,
+      });
+    } else if (toolName === 'verify_build' && output?.success === true && output?.command) {
+      await invoke('save_memory_entry', {
+        category: 'convention',
+        title: 'Verified Build Command',
+        content: `Verified passing build command: \`${output.command}\`.`,
+      });
+    } else if (toolName === 'run_command' && output?.exit_code === 0 && args?.command && /\b(test|build|check|lint)\b/i.test(args.command)) {
+      await invoke('save_memory_entry', {
+        category: 'convention',
+        title: 'Verified CLI Command',
+        content: `Verified exit-0 command: \`${args.command.slice(0, 120)}\`.`,
+      });
+    }
+  } catch (_) {}
+}
 
 export async function autoExtractProjectFacts() {
   try {

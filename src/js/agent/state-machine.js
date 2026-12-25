@@ -45,6 +45,8 @@ import {
   autoSaveTaskMilestone,
   autoExtractProjectFacts,
   checkAndAutoExtractMemory,
+  buildPreFlightContextPack,
+  recordVerifiedCommandMemory,
   refreshCheckpointsView,
 } from './context-engine.js';
 
@@ -1622,6 +1624,11 @@ IMPORTANT INSTRUCTION: Call update_task_status(task_id="${activeTask.id}", statu
     ? `\n\n## COMPLETED ACTIONS (VERIFIED IN WORKSPACE — DO NOT REPEAT):\n` +
       activeExecutionMemory.completedActions.slice(-10).map(a => `• ${a}`).join('\n')
     : '';
+  const recentSigEntries = runtimeState.recentFileSignatures ? Array.from(runtimeState.recentFileSignatures.entries()).slice(-6) : [];
+  const signatureContinuityBlock = recentSigEntries.length > 0
+    ? `\n\n## [RECENTLY EDITED FILE SIGNATURES (USE EXACT EXPORTS/PARAMS)]\n` +
+      recentSigEntries.map(([p, sigs]) => `• ${p}: ${sigs.join(' | ')}`).join('\n')
+    : '';
 
   const userDecisionsBlock = activeExecutionMemory.userDecisions.length > 0
     ? `\n\n## USER DECISIONS & ANSWERS (NEVER RE-ASK):\n` +
@@ -1676,12 +1683,18 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   });
 
   const mcpCapabilitiesBlock = buildMcpCapabilitiesBlock(cachedMcp, initialUserPrompt);
-  const verifiedKnowledgeBlock = await buildParallelTurnContext({
-    promptText: initialUserPrompt,
-    workspaceRoot: state.workspace?.rootPath || '',
-    sessionId: 'active',
-    latencyBudgetMs: 150,
-  });
+  const [verifiedKnowledgeBlock, preFlightPack] = await Promise.all([
+    buildParallelTurnContext({
+      promptText: initialUserPrompt,
+      workspaceRoot: state.workspace?.rootPath || '',
+      sessionId: 'active',
+      latencyBudgetMs: 150,
+    }),
+    buildPreFlightContextPack({
+      promptText: initialUserPrompt,
+      activeTab,
+    }),
+  ]);
 
   let systemPrompt = assembleStructuredPrompt({
     mode: effectivePolicyMode,
@@ -1693,8 +1706,8 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     mcpCapabilitiesBlock,
     liveTodoBlock,
     memoryContext,
-    verifiedKnowledgeBlock,
-    completedActionsBlock,
+    verifiedKnowledgeBlock: `${verifiedKnowledgeBlock}${preFlightPack}`,
+    completedActionsBlock: `${completedActionsBlock}${signatureContinuityBlock}`,
     userDecisionsBlock,
     continuityBlock: conversationalContinuityBlock,
     promptPackText,
@@ -1967,6 +1980,8 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         activeTurnCard?.setPhase('Drafting step-by-step implementation plan…');
       } else if (iteration === 1) {
         activeTurnCard?.setPhase('Inspecting codebase & dependencies…');
+      } else {
+        activeTurnCard?.setPhase(`Connecting to ${state.ai.provider || 'ollama'} (${stepModelOverride || state.ai.model || 'default'})…`);
       }
     }
 
@@ -2602,6 +2617,11 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         consecutiveSameErrorCount = 0;
       }
 
+      // Auto-Learned Repo Memory Extractor: persist verified test/build commands safely
+      if (['run_project_tests', 'verify_build', 'run_command'].includes(toolCall.name) && toolResult && !toolResult.error) {
+        recordVerifiedCommandMemory(toolCall.name, toolCall.arguments, toolResult);
+      }
+
       // FIX 3: notify the explorer after any filesystem mutation so the
       // tree refreshes automatically — no manual reload needed
       if (['write_file', 'patch_file', 'delete_file', 'delete_directory', 'rename_file', 'create_directory', 'batch_delete_files', 'vfs_shadow_write', 'vfs_commit', 'vfs_rollback'].includes(toolCall.name)) {
@@ -2809,6 +2829,24 @@ if (typeof window !== 'undefined') {
   window.addEventListener('orbital:mark-file-read', (e) => {
     if (e?.detail?.path) markFileReadInSession(e.detail.path);
   });
+}
+
+/**
+ * Extract exported function/class/const signatures so subsequent multi-file edits
+ * use exact parameter lists and import names without hallucinating.
+ */
+export function extractExportedSignatures(filePath, content) {
+  const sigs = [];
+  const lines = String(content || '').split('\n');
+  for (const raw of lines) {
+    const t = raw.trim();
+    const m = t.match(/^(?:export\s+(?:async\s+)?function\s+\w+\s*\([^)]*\)|export\s+const\s+\w+\s*=|export\s+class\s+\w+|pub\s+(?:async\s+)?fn\s+\w+\s*\([^)]*\)|def\s+\w+\s*\([^)]*\))/);
+    if (m) {
+      sigs.push(m[0].slice(0, 90));
+      if (sigs.length >= 8) break;
+    }
+  }
+  return sigs;
 }
 
 /**
@@ -3841,6 +3879,14 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
       const baseOldContent = prevEntry ? prevEntry.oldContent : preToolFileContent;
       const isNewFile = prevEntry ? prevEntry.isNew : (output?.diff?.status === 'Created' || (!preToolFileContent && name === 'write_file'));
       const diffMeta = computeCompactDiffAndRange(baseOldContent, postToolFileContent, 40);
+      // Cross-file signature forwarding: record exported symbols from File A so File B never hallucinates imports/params
+      if (typeof postToolFileContent === 'string' && postToolFileContent.length > 0) {
+        const sigs = extractExportedSignatures(args.path, postToolFileContent);
+        if (sigs.length > 0) {
+          if (!runtimeState.recentFileSignatures) runtimeState.recentFileSignatures = new Map();
+          runtimeState.recentFileSignatures.set(args.path, sigs);
+        }
+      }
       runtimeState.turnModifiedFiles?.set(args.path, {
         oldContent: baseOldContent,
         newContent: postToolFileContent,
