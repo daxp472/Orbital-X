@@ -338,6 +338,85 @@ pub fn sync_workspace_memory_from_portable(workspace_path: &str) -> Result<Proje
     })
 }
 
+/// Result of a non-destructive write-permission probe on a directory.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DirWriteProbe {
+    pub path: String,
+    pub exists: bool,
+    pub writable: bool,
+    pub error: Option<String>,
+}
+
+/// Checks whether `dir` accepts new files by creating and removing a small probe file.
+///
+/// Unlike `init_portable_mode`, this never creates the directory and never panics, so it is
+/// safe to call on read-only or detached drives (used by `/doctor`).
+pub fn probe_dir_writable(dir: &Path) -> DirWriteProbe {
+    let path = dir.to_string_lossy().to_string();
+    if !dir.is_dir() {
+        return DirWriteProbe {
+            path,
+            exists: false,
+            writable: false,
+            error: Some("Directory does not exist".into()),
+        };
+    }
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    // `.probe` (not `.tmp`) so a leftover file is never picked up by `recover_orphaned_tmp_files`.
+    let probe = dir.join(format!(".orbital_doctor_{}_{}.probe", std::process::id(), nanos));
+
+    let result = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .and_then(|mut f| {
+            use std::io::Write;
+            f.write_all(b"ok")
+        });
+    let _ = std::fs::remove_file(&probe);
+
+    match result {
+        Ok(()) => DirWriteProbe { path, exists: true, writable: true, error: None },
+        Err(e) => DirWriteProbe { path, exists: true, writable: false, error: Some(e.to_string()) },
+    }
+}
+
+/// Free/total space of the disk that holds a given path.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DiskSpaceInfo {
+    pub mount_point: String,
+    pub available_bytes: u64,
+    pub total_bytes: u64,
+    pub is_removable: bool,
+}
+
+/// Looks up the disk whose mount point is the longest prefix of `path`.
+/// Returns `None` when no mounted disk matches (e.g. the drive was unplugged).
+pub fn disk_space_for(path: &Path) -> Option<DiskSpaceInfo> {
+    // Match against both the given path and its canonical form: canonicalize resolves
+    // symlinks on Unix, but on Windows it adds a `\\?\` prefix that mount points lack.
+    let canonical = std::fs::canonicalize(path).ok();
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks
+        .list()
+        .iter()
+        .filter(|d| {
+            path.starts_with(d.mount_point())
+                || canonical.as_ref().is_some_and(|c| c.starts_with(d.mount_point()))
+        })
+        .max_by_key(|d| d.mount_point().as_os_str().len())
+        .map(|d| DiskSpaceInfo {
+            mount_point: d.mount_point().to_string_lossy().to_string(),
+            available_bytes: d.available_space(),
+            total_bytes: d.total_space(),
+            is_removable: d.is_removable(),
+        })
+}
+
 fn md5_hash(data: &[u8]) -> u128 {
     // Lightweight checksum hashing without heavy external dependency
     let mut hash: u128 = 0xcbf29ce484222325;
@@ -377,5 +456,63 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&bak_file).unwrap(), "{\"version\":1}");
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_probe_dir_writable_on_writable_dir() {
+        let tmp_dir = std::env::temp_dir().join(format!("orbital_probe_ok_{}", std::process::id()));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+
+        let probe = probe_dir_writable(&tmp_dir);
+        assert!(probe.exists);
+        assert!(probe.writable);
+        assert!(probe.error.is_none());
+        // The probe file must be cleaned up.
+        assert_eq!(std::fs::read_dir(&tmp_dir).unwrap().count(), 0);
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_probe_dir_writable_missing_dir_is_not_created() {
+        let missing = std::env::temp_dir().join(format!("orbital_probe_missing_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&missing);
+
+        let probe = probe_dir_writable(&missing);
+        assert!(!probe.exists);
+        assert!(!probe.writable);
+        assert!(probe.error.is_some());
+        assert!(!missing.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_probe_dir_writable_read_only_dir_does_not_panic() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp_dir = std::env::temp_dir().join(format!("orbital_probe_ro_{}", std::process::id()));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        std::fs::set_permissions(&tmp_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let probe = probe_dir_writable(&tmp_dir);
+        assert!(probe.exists);
+        // Root ignores directory permissions, so only assert the failure for regular users.
+        let can_bypass = std::fs::write(tmp_dir.join("root_check"), b"x").is_ok();
+        let _ = std::fs::remove_file(tmp_dir.join("root_check"));
+        if !can_bypass {
+            assert!(!probe.writable);
+            assert!(probe.error.is_some());
+        }
+
+        std::fs::set_permissions(&tmp_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_disk_space_for_temp_dir() {
+        if let Some(info) = disk_space_for(&std::env::temp_dir()) {
+            assert!(info.total_bytes >= info.available_bytes);
+            assert!(!info.mount_point.is_empty());
+        }
     }
 }
