@@ -2453,6 +2453,167 @@ input:checked + .settings-toggle-slider:before {
 
 .ox-rehydrated-tool-pill.is-blocked .ox-tool-pill-status { color: #f59e0b; font-weight: 700; }
 
+/* Automated Test-Runner Card */
+.ox-test-card {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--bg-elevated, #161a23);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+}
+.ox-test-card.is-pass { border-left: 3px solid #22c55e; }
+.ox-test-card.is-fail { border-left: 3px solid #ef4444; }
+.ox-test-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ox-test-badge {
+  font-weight: 700;
+  font-size: 11px;
+}
+.ox-test-badge.is-pass { color: #22c55e; }
+.ox-test-badge.is-fail { color: #ef4444; }
+.ox-test-fw {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(79, 124, 255, 0.16);
+  color: #7aa2ff;
+  font-size: 10px;
+  font-weight: 600;
+}
+.ox-test-dur {
+  margin-left: auto;
+  color: var(--text-muted, #94a3b8);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+}
+.ox-test-details { margin-top: 6px; }
+.ox-test-details summary {
+  cursor: pointer;
+  color: var(--text-secondary, #cbd5e1);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.ox-test-fail-item {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: rgba(239, 68, 68, 0.07);
+  border: 1px solid rgba(239, 68, 68, 0.22);
+}
+.ox-test-fail-hdr {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+  color: #fca5a5;
+  font-size: 10.5px;
+}
+.ox-test-loc {
+  color: #60a5fa;
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  text-decoration: underline;
+}
+.ox-test-diff {
+  margin-top: 4px;
+  font-size: 10px;
+  font-family: var(--font-mono, monospace);
+}
+.ox-diff-exp { color: #22c55e; font-weight: 600; }
+.ox-diff-act { color: #ef4444; font-weight: 600; }
+.ox-test-err-pre {
+  margin: 4px 0 0;
+  max-height: 80px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 9.5px;
+  color: var(--text-secondary, #cbd5e1);
+}
+
+/* Apple-HIG Smart Commit, PR Brief & Worktree Cards */
+.ox-git-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-elevated, #161a23);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ox-git-card-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.ox-git-stats {
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-muted, #94a3b8);
+}
+.ox-git-secret-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 5px;
+  width: fit-content;
+}
+.ox-git-secret-badge.is-clean {
+  background: rgba(34, 197, 94, 0.14);
+  color: #22c55e;
+}
+.ox-git-secret-badge.is-warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #f59e0b;
+}
+.ox-git-file-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ox-git-file-pill {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.ox-git-commit-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--bg-input, #0f1219);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text-primary, #e2e8f0);
+  font-size: 11.5px;
+}
+.ox-git-commit-input:focus-visible,
+.ox-git-card button:focus-visible {
+  outline: 2px solid var(--color-primary, #4f7cff);
+  outline-offset: 2px;
+}
+.ox-git-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.ox-pr-pre {
+  max-height: 200px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 10.5px;
+  white-space: pre-wrap;
+  margin: 0;
+}
+
 .ox-tool-pill-name {
   font-family: var(--font-mono, monospace);
   font-weight: 600;

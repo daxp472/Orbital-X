@@ -708,7 +708,9 @@ export const SLASH_COMMANDS = [
   { cmd: '/fix', desc: 'Find and fix errors in the current file', tier: 1, section: 'SKILLS & TOOLS' },
   { cmd: '/test', desc: 'Generate tests for the current file', tier: 1, section: 'SKILLS & TOOLS' },
   { cmd: '/refactor', desc: 'Refactor the current file cleanly', tier: 1, section: 'SKILLS & TOOLS' },
-  { cmd: '/commit', desc: 'Draft a conventional commit message for staged changes', tier: 1, section: 'SKILLS & TOOLS' },
+  { cmd: '/commit', desc: 'Smart conventional commit with secret scan & 1-click commit', tier: 1, section: 'SKILLS & TOOLS', instant: true },
+  { cmd: '/pr', desc: 'Generate structured Pull Request title & Markdown brief', tier: 1, section: 'SKILLS & TOOLS', instant: true },
+  { cmd: '/worktree', desc: 'Create, list, merge, or clean up isolated Git worktrees', tier: 1, section: 'SKILLS & TOOLS', instant: true },
   { cmd: '/review', desc: 'Run a senior code review on the current file', tier: 1, section: 'SKILLS & TOOLS' },
   { cmd: '/docs', desc: 'Generate documentation comments for the current file', tier: 1, section: 'SKILLS & TOOLS' },
   { cmd: '/optimize', desc: 'Analyze performance bottlenecks in the current file', tier: 1, section: 'SKILLS & TOOLS' },
@@ -766,7 +768,9 @@ export function expandSlashCommand(raw) {
     case '/fix': return { text: buildActiveFilePrompt('Find and fix the errors in this file. Read it first, fix the issues with patch_file, then validate the changes.') };
     case '/test': return { text: buildActiveFilePrompt('Write thorough tests for this file. Follow the project existing test conventions if any.') };
     case '/refactor': return { text: buildActiveFilePrompt('Suggest and apply a clean refactoring for this file. Preserve behavior; explain what you changed and why.') };
-    case '/commit': return { text: 'Look at the staged changes (git_status + git_diff --cached) and write a good conventional commit message. Show me the message — do not commit unless I ask.' };
+    case '/commit': return { text: '', handler: 'commit', arg };
+    case '/pr': return { text: '', handler: 'pr', arg };
+    case '/worktree': return { text: '', handler: 'worktree', arg };
     case '/review': return { text: buildActiveFilePrompt('Review this file like a senior engineer: bugs, security issues, performance, style. Be concise and concrete.') };
     case '/docs': return { text: buildActiveFilePrompt('Generate proper documentation comments (JSDoc / rustdoc / docstring — match the language) for this file\'s functions, and insert them with patch_file.') };
     case '/optimize': return { text: buildActiveFilePrompt('Analyze this file for performance issues and suggest concrete optimizations with expected impact.') };
@@ -1197,6 +1201,134 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
     }
     case 'hooks': {
       appendTimelineCard('assistant', '### Lifecycle Hooks\nHooks run via Orbital X `PolicyEngine` pre-tool and post-tool gates (`src-tauri/src/policy.rs`). Configure mode rules in **Settings → Security & Modes**.', Date.now());
+      return;
+    }
+    case 'commit': {
+      try {
+        const analysis = await invoke('git_analyze_changes');
+        if (!analysis?.files?.length) {
+          appendTimelineCard('assistant', `Branch \`${analysis?.branch || 'main'}\` has no uncommitted changes.`, Date.now());
+          return;
+        }
+        const initialMsg = (arg && arg.trim()) ? arg.trim() : (analysis.suggested_message || 'chore: update workspace');
+        const hasSecrets = Array.isArray(analysis.secret_warnings) && analysis.secret_warnings.length > 0;
+        const filePills = analysis.files.slice(0, 12).map(f =>
+          `<span class="ox-git-file-pill" title="${escapeHtml(f.path)}"><code>${escapeHtml(f.path.split('/').pop())}</code> <span class="ox-diff-add">+${f.insertions}</span> <span class="ox-diff-del">-${f.deletions}</span></span>`
+        ).join('');
+        const html = `<div class="ox-git-card" id="ox-smart-commit-card">
+          <div class="ox-git-card-hdr">
+            <span><strong>Smart Commit</strong> · <code>${escapeHtml(analysis.branch)}</code></span>
+            <span class="ox-git-stats">+${analysis.total_insertions} / -${analysis.total_deletions} (${analysis.files.length} files)</span>
+          </div>
+          <div class="ox-git-secret-badge ${hasSecrets ? 'is-warn' : 'is-clean'}">
+            ${hasSecrets ? `⚠️ Secret Guard: ${escapeHtml(analysis.secret_warnings.join('; '))}` : '✓ Secret Scan Clean'}
+          </div>
+          <div class="ox-git-file-pills">${filePills}</div>
+          <input type="text" class="ox-git-commit-input" value="${escapeHtml(initialMsg)}" aria-label="Conventional commit message" />
+          <div class="ox-git-actions">
+            <button type="button" class="btn btn-primary btn-sm ox-btn-commit">✓ Commit Changes</button>
+            <button type="button" class="btn btn-secondary btn-sm ox-btn-commit-push">↑ Commit &amp; Push</button>
+          </div>
+        </div>`;
+        appendTimelineCard('assistant', html, Date.now(), { rawHtml: true });
+        setTimeout(() => {
+          const card = document.querySelector('#ox-smart-commit-card:last-of-type');
+          if (!card) return;
+          const input = card.querySelector('.ox-git-commit-input');
+          const doCommit = async (pushAfter) => {
+            const msg = input?.value?.trim();
+            if (!msg) return showToast('Enter a commit message', 'warning', 2000);
+            try {
+              const res = await invoke('git_smart_commit', { message: msg, allowSecrets: false });
+              if (pushAfter) {
+                await invoke('run_git_command', { args: ['push'] });
+              }
+              card.querySelector('.ox-git-actions').innerHTML = `<span style="color: #22c55e; font-weight: 600;">✓ Committed ${escapeHtml(res.commit_hash)}${pushAfter ? ' &amp; Pushed' : ''}</span>`;
+              showToast(`Committed ${res.commit_hash}`, 'success', 2500);
+            } catch (err) {
+              showToast(`Commit failed: ${err}`, 'error', 3500);
+            }
+          };
+          card.querySelector('.ox-btn-commit')?.addEventListener('click', () => doCommit(false));
+          card.querySelector('.ox-btn-commit-push')?.addEventListener('click', () => doCommit(true));
+        }, 30);
+      } catch (err) {
+        showToast(`/commit failed: ${err}`, 'error', 3000);
+      }
+      return;
+    }
+    case 'pr': {
+      try {
+        const baseBranch = (arg && arg.trim()) ? arg.trim() : 'main';
+        const brief = await invoke('git_generate_pr_brief', { baseBranch });
+        const html = `<div class="ox-git-card" id="ox-pr-brief-card">
+          <div class="ox-git-card-hdr">
+            <span><strong>Pull Request Brief</strong> · <code>${escapeHtml(brief.branch)} → ${escapeHtml(brief.base_branch)}</code></span>
+            <span class="ox-git-stats">${brief.commit_count} commit(s) · ${brief.files_changed} file(s)</span>
+          </div>
+          <div style="font-weight: 600; margin: 4px 0;">${escapeHtml(brief.title)}</div>
+          <pre class="ox-pr-pre">${escapeHtml(brief.markdown_body)}</pre>
+          <div class="ox-git-actions">
+            <button type="button" class="btn btn-primary btn-sm ox-btn-copy-pr">Copy PR Markdown</button>
+          </div>
+        </div>`;
+        appendTimelineCard('assistant', html, Date.now(), { rawHtml: true });
+        setTimeout(() => {
+          const card = document.querySelector('#ox-pr-brief-card:last-of-type');
+          card?.querySelector('.ox-btn-copy-pr')?.addEventListener('click', async () => {
+            await navigator.clipboard.writeText(`# ${brief.title}\n\n${brief.markdown_body}`);
+            showToast('Copied PR Markdown to clipboard', 'success', 2000);
+          });
+        }, 30);
+      } catch (err) {
+        showToast(`/pr failed: ${err}`, 'error', 3000);
+      }
+      return;
+    }
+    case 'worktree': {
+      const parts = (arg || '').trim().split(/\s+/).filter(Boolean);
+      const sub = (parts[0] || 'list').toLowerCase();
+      const target = parts.slice(1).join('-');
+      try {
+        if (sub === 'create') {
+          const mainRoot = state.workspace?.rootPath || '';
+          const wt = await invoke('git_create_worktree', { slug: target || 'agent-task' });
+          if (wt?.path) {
+            if (!window.__oxMainRepoRoot && mainRoot) window.__oxMainRepoRoot = mainRoot;
+            await invoke('git_bind_worktree_session', { worktreePath: wt.path });
+            state.workspace.rootPath = wt.path;
+            import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
+          }
+          appendTimelineCard('assistant', `Created & bound isolated Git worktree \`${wt.path}\` on branch \`${wt.branch}\` (\`${wt.head}\`). All agent tools & VFS now run in isolation from \`main\`.`, Date.now());
+        } else if (sub === 'bind' && target) {
+          if (!window.__oxMainRepoRoot && state.workspace?.rootPath) window.__oxMainRepoRoot = state.workspace.rootPath;
+          const meta = await invoke('git_bind_worktree_session', { worktreePath: parts.slice(1).join(' ') });
+          state.workspace.rootPath = meta.root_path;
+          import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
+          appendTimelineCard('assistant', `Bound active workspace & VFS to worktree \`${meta.root_path}\`.`, Date.now());
+        } else if (sub === 'unbind' && window.__oxMainRepoRoot) {
+          const meta = await invoke('git_bind_worktree_session', { worktreePath: window.__oxMainRepoRoot });
+          state.workspace.rootPath = meta.root_path;
+          window.__oxMainRepoRoot = null;
+          import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
+          appendTimelineCard('assistant', `Restored workspace & VFS to main repository \`${meta.root_path}\`.`, Date.now());
+        } else if (sub === 'cleanup' || sub === 'merge') {
+          if (window.__oxMainRepoRoot) {
+            const meta = await invoke('git_bind_worktree_session', { worktreePath: window.__oxMainRepoRoot });
+            state.workspace.rootPath = meta.root_path;
+            window.__oxMainRepoRoot = null;
+            import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
+          }
+          const msg = await invoke('git_cleanup_worktree', { slugOrPath: target, action: sub });
+          appendTimelineCard('assistant', `✓ ${msg}`, Date.now());
+        } else {
+          const list = await invoke('git_list_worktrees');
+          const rows = (list || []).map(w => `- \`${w.branch || 'detached'}\` → \`${w.path}\` (${w.head})${w.is_main ? ' **(main)**' : ''}`).join('\n');
+          appendTimelineCard('assistant', `### Active Git Worktrees (${(list || []).length})\n${rows || 'No worktrees found.'}\n\nUse \`/worktree create <slug>\`, \`/worktree merge <slug>\`, \`/worktree cleanup <slug>\`, or \`/worktree unbind\`.`, Date.now());
+        }
+      } catch (err) {
+        showToast(`/worktree failed: ${err}`, 'error', 3000);
+      }
       return;
     }
   }
