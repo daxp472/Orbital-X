@@ -537,7 +537,7 @@ impl PolicyEngine {
                         }
                     }
                     // Diagnostics and safe validation tools
-                    "get_diagnostics" | "validate_changes" | "run_tests" => {
+                    "get_diagnostics" | "validate_changes" | "run_tests" | "run_project_tests" | "git_workflow_tool" => {
                         PolicyDecision {
                             allowed: true,
                             requires_approval: false,
@@ -631,6 +631,14 @@ impl PolicyEngine {
                             requires_approval: true,
                             risk: ToolRisk::Medium,
                             reason: "File modifications require user approval in Dev Mode".into(),
+                        }
+                    }
+                    "run_project_tests" | "git_workflow_tool" => {
+                        PolicyDecision {
+                            allowed: true,
+                            requires_approval: false,
+                            risk: ToolRisk::Low,
+                            reason: "Non-watch project test runner allowed in Dev Mode".into(),
                         }
                     }
                     // Commands, deletions, and git commits require approval

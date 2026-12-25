@@ -497,6 +497,26 @@ pub fn get_available_tool_schemas() -> serde_json::Value {
         {
             "type": "function",
             "function": {
+                "name": "run_project_tests",
+                "description": "Auto-detect and run project unit/integration tests (Vitest, Jest, Node --test, Pytest, or Cargo test) in single-run non-watch mode and return structured pass/fail counts, file paths, line numbers, and Expected vs Actual failure diffs.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "targetPath": {
+                            "type": "string",
+                            "description": "Optional relative path to a specific test file (e.g. 'tests/math.test.js')."
+                        },
+                        "filter": {
+                            "type": "string",
+                            "description": "Optional test name/pattern filter."
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "git_status",
                 "description": "Get the current git repository status: current branch, staged/unstaged changes, untracked files. Use to understand what has changed before committing.",
                 "parameters": {
@@ -519,6 +539,32 @@ pub fn get_available_tool_schemas() -> serde_json::Value {
                         }
                     },
                     "required": ["message"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "git_workflow_tool",
+                "description": "Analyze staged/unstaged diffs with secret scanning, manage isolated Git worktrees, or generate Conventional Commit & PR markdown briefs.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["analyze_diff", "create_worktree", "list_worktrees", "cleanup_worktree", "prepare_commit", "prepare_pr"],
+                            "description": "Git workflow operation to execute."
+                        },
+                        "slug": {
+                            "type": "string",
+                            "description": "Optional worktree branch slug (for create_worktree / cleanup_worktree)."
+                        },
+                        "baseBranch": {
+                            "type": "string",
+                            "description": "Optional base branch for prepare_pr (defaults to 'main')."
+                        }
+                    },
+                    "required": ["action"]
                 }
             }
         },

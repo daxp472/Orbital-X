@@ -2,12 +2,13 @@ use super::{tool_path_arg, BoxFuture, ToolCapability, ToolContext, ToolError, To
 use crate::terminal::TerminalService;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 
 pub fn register(reg: &ToolRegistry) {
     reg.register(Arc::new(RunCommandTool));
     reg.register(Arc::new(RunTestsTool));
+    reg.register(Arc::new(RunProjectTestsTool));
     reg.register(Arc::new(SetWorkingDirectoryTool));
     reg.register(Arc::new(GetWorkingDirectoryTool));
     reg.register(Arc::new(SuggestUserTerminalCommandTool));
@@ -16,6 +17,7 @@ pub fn register(reg: &ToolRegistry) {
     reg.register(Arc::new(GitStatusTool));
     reg.register(Arc::new(GitCommitTool));
     reg.register(Arc::new(GitDiffTool));
+    reg.register(Arc::new(GitWorkflowTool));
     reg.register(Arc::new(ValidateChangesTool));
     reg.register(Arc::new(VerifyBuildTool));
     reg.register(Arc::new(UpdateTaskStatusTool));
@@ -155,6 +157,80 @@ impl ToolHandler for RunTestsTool {
                     "sandbox_blocked": true
                 }))),
             }
+        })
+    }
+}
+
+struct RunProjectTestsTool;
+impl ToolHandler for RunProjectTestsTool {
+    fn name(&self) -> &'static str { "run_project_tests" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::ExecuteCommand }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let root = ctx.workspace_root()?;
+            let cwd = root.to_string_lossy().to_string();
+            let target_path = args
+                .get("targetPath")
+                .or_else(|| args.get("target_path"))
+                .and_then(|v| v.as_str());
+            let filter = args.get("filter").and_then(|v| v.as_str());
+
+            let Some(detected) = crate::engines::test_engine::detect_test_runner(&root, target_path, filter) else {
+                return Ok(ToolOutput::new(serde_json::json!({
+                    "framework": "none",
+                    "command": "",
+                    "passed": false,
+                    "exit_code": 1,
+                    "summary": { "total": 0, "passed_count": 0, "failed_count": 0, "skipped_count": 0, "duration_ms": 0 },
+                    "failures": [],
+                    "error": "No supported test runner (Vitest, Jest, Node --test, Pytest, or Cargo) detected in workspace."
+                })));
+            };
+
+            let engine = ctx.get_or_create_isolation_engine(Some(root))?;
+            let report = match engine.execute_sandboxed_command(&detected.command, Some(Path::new(&cwd)), 120).await {
+                Ok(res) => crate::engines::test_engine::parse_test_output(
+                    &detected.framework,
+                    &detected.command,
+                    &res.stdout,
+                    &res.stderr,
+                    res.exit_code.unwrap_or(-1),
+                    res.duration_ms as u64,
+                ),
+                Err(err_msg) => crate::engines::test_engine::parse_test_output(
+                    &detected.framework,
+                    &detected.command,
+                    "",
+                    &format!("[SANDBOX VIOLATION] {}", err_msg),
+                    -1,
+                    0,
+                ),
+            };
+
+            // Log [ENGINE:TEST] into daily agentic log
+            let app_state = ctx.app.state::<crate::AppState>();
+            if let Ok(mut logger) = app_state.daily_logger.lock() {
+                logger.log_agentic(
+                    crate::logger::AgenticLogEntry {
+                        event_type: "ENGINE:TEST".to_string(),
+                        tool_name: Some("run_project_tests".to_string()),
+                        target_path: target_path.map(|s| s.to_string()),
+                        outcome: Some(if report.passed { "PASSED".to_string() } else { "FAILED".to_string() }),
+                        details: Some(format!(
+                            "framework={} total={} passed={} failed={} duration={}ms",
+                            report.framework,
+                            report.summary.total,
+                            report.summary.passed_count,
+                            report.summary.failed_count,
+                            report.summary.duration_ms
+                        )),
+                        ..Default::default()
+                    },
+                    true,
+                );
+            }
+
+            Ok(ToolOutput::new(serde_json::to_value(&report).unwrap_or_default()))
         })
     }
 }
@@ -367,6 +443,50 @@ impl ToolHandler for GitDiffTool {
                 "truncated": truncated,
                 "success": res.success
             })))
+        })
+    }
+}
+
+struct GitWorkflowTool;
+impl ToolHandler for GitWorkflowTool {
+    fn name(&self) -> &'static str { "git_workflow_tool" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::ReadOnly }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let root = ctx.workspace_root()?;
+            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("analyze_diff");
+            let out = match action {
+                "analyze_diff" | "prepare_commit" => {
+                    let res = crate::engines::git_engine::analyze_git_changes(&root)
+                        .map_err(ToolError::ExecutionFailed)?;
+                    serde_json::to_value(res).unwrap_or_default()
+                }
+                "create_worktree" => {
+                    let slug = args.get("slug").and_then(|v| v.as_str()).unwrap_or("agent-task");
+                    let res = crate::engines::git_engine::create_agent_worktree(&root, slug)
+                        .map_err(ToolError::ExecutionFailed)?;
+                    serde_json::to_value(res).unwrap_or_default()
+                }
+                "list_worktrees" => {
+                    let res = crate::engines::git_engine::list_git_worktrees(&root)
+                        .map_err(ToolError::ExecutionFailed)?;
+                    serde_json::to_value(res).unwrap_or_default()
+                }
+                "cleanup_worktree" => {
+                    let target = args.get("slug").or_else(|| args.get("path")).and_then(|v| v.as_str()).unwrap_or("");
+                    let msg = crate::engines::git_engine::merge_or_cleanup_worktree(&root, target, "cleanup")
+                        .map_err(ToolError::ExecutionFailed)?;
+                    serde_json::json!({ "ok": true, "message": msg })
+                }
+                "prepare_pr" => {
+                    let base = args.get("baseBranch").or_else(|| args.get("base_branch")).and_then(|v| v.as_str());
+                    let res = crate::engines::git_engine::generate_pr_brief(&root, base)
+                        .map_err(ToolError::ExecutionFailed)?;
+                    serde_json::to_value(res).unwrap_or_default()
+                }
+                other => return Err(ToolError::InvalidArgs(format!("Unsupported git_workflow_tool action '{}'", other))),
+            };
+            Ok(ToolOutput::new(out))
         })
     }
 }
