@@ -1,9 +1,11 @@
 pub mod convention_engine;
+pub mod git_engine;
 pub mod goal_engine;
 pub mod loop_guard_engine;
 pub mod parser_engine;
 pub mod quality_engine;
 pub mod recovery_engine;
+pub mod test_engine;
 pub mod verification_engine;
 
 use serde::{Deserialize, Serialize};
