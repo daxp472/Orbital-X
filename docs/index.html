@@ -316,6 +316,378 @@
     </div>
   </section>
 
+  <!-- Interactive 4-Pillar Feature Showcase -->
+  <section class="section feature-showcase-section" id="feature-showcase" aria-labelledby="feature-showcase-heading">
+    <div class="container">
+      <div class="section-header">
+        <div class="section-tag">INTERACTIVE WORKBENCH PREVIEW</div>
+        <h2 id="feature-showcase-heading">Four Core Pillars in Action</h2>
+        <p>Explore Orbital X's Agent, Diff, and Terminal workflows across all four architectural pillars. Use Tab and Arrow keys to switch pillars.</p>
+      </div>
+
+      <div class="feature-showcase-shell" id="feature-showcase-widget">
+        <div class="feature-showcase-tablist" role="tablist" aria-label="Orbital X Feature Pillars">
+          <button
+            type="button"
+            class="feature-showcase-tab is-active"
+            role="tab"
+            id="showcase-tab-agent"
+            aria-selected="true"
+            aria-controls="showcase-panel-agent"
+            tabindex="0"
+            data-showcase-tab="agent"
+          >
+            <span class="feature-showcase-tab-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4 4 0 0 1 4 4v2h2a2 2 0 0 1 2 2v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-8a2 2 0 0 1 2-2h2V6a4 4 0 0 1 4-4z"/><path d="M9 14h6"/><path d="M9 10h.01"/><path d="M15 10h.01"/></svg>
+            </span>
+            <span class="feature-showcase-tab-copy">
+              <span class="feature-showcase-tab-kicker">Pillar 01 · Agent</span>
+              <span class="feature-showcase-tab-title">Autonomous Agent &amp; Slash Commands</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            class="feature-showcase-tab"
+            role="tab"
+            id="showcase-tab-lsp"
+            aria-selected="false"
+            aria-controls="showcase-panel-lsp"
+            tabindex="-1"
+            data-showcase-tab="lsp"
+          >
+            <span class="feature-showcase-tab-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            </span>
+            <span class="feature-showcase-tab-copy">
+              <span class="feature-showcase-tab-kicker">Pillar 02 · Diff</span>
+              <span class="feature-showcase-tab-title">Native Rust LSP &amp; Monaco</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            class="feature-showcase-tab"
+            role="tab"
+            id="showcase-tab-mcp"
+            aria-selected="false"
+            aria-controls="showcase-panel-mcp"
+            tabindex="-1"
+            data-showcase-tab="mcp"
+          >
+            <span class="feature-showcase-tab-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4"/><path d="M12 18v4"/><path d="m4.93 4.93 2.83 2.83"/><path d="m16.24 16.24 2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/></svg>
+            </span>
+            <span class="feature-showcase-tab-copy">
+              <span class="feature-showcase-tab-kicker">Pillar 03 · Terminal</span>
+              <span class="feature-showcase-tab-title">Universal MCP Host</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            class="feature-showcase-tab"
+            role="tab"
+            id="showcase-tab-portable"
+            aria-selected="false"
+            aria-controls="showcase-panel-portable"
+            tabindex="-1"
+            data-showcase-tab="portable"
+          >
+            <span class="feature-showcase-tab-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 12h.01"/><path d="M10 12h8"/></svg>
+            </span>
+            <span class="feature-showcase-tab-copy">
+              <span class="feature-showcase-tab-kicker">Pillar 04 · Suite</span>
+              <span class="feature-showcase-tab-title">Portable USB Mode</span>
+            </span>
+          </button>
+        </div>
+
+        <div id="showcase-status" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+        <div class="feature-showcase-panels" id="feature-showcase-panels">
+          <!-- Panel 1: Autonomous Agent & Slash Commands -->
+          <div
+            class="feature-showcase-panel"
+            role="tabpanel"
+            id="showcase-panel-agent"
+            aria-labelledby="showcase-tab-agent"
+            tabindex="0"
+            data-showcase-panel="agent"
+          >
+            <div class="feature-showcase-info">
+              <div class="feature-showcase-info-top">
+                <span class="feature-showcase-pill">Agent Preview · Slash Workflow</span>
+                <h3>Autonomous Agent &amp; Slash Commands</h3>
+                <p>
+                  Drive multi-file refactors, conventional commits, PR briefs, and isolated Git worktrees from a single composer—backed by <code>PolicyEngine</code> sandboxing and two-tier project memory.
+                </p>
+                <ul class="feature-showcase-bullets">
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Instant slash commands: <code>/commit</code>, <code>/pr</code>, <code>/worktree</code>, <code>/rewind</code>, and <code>/doctor</code></span>
+                  </li>
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Pre-turn baseline checkpoints restore or discard edits atomically in one click</span>
+                  </li>
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>1–4 GB RAM spillover pool recalls paged file context in under 2 ms</span>
+                  </li>
+                </ul>
+              </div>
+              <div class="feature-showcase-meta-row">
+                <span class="showcase-status-badge is-info">Ctrl+L Focus Composer</span>
+                <a href="docs.html#two-tier-memory" class="feature-showcase-cta">Explore Memory &amp; Modes →</a>
+              </div>
+            </div>
+
+            <div class="feature-showcase-preview">
+              <div class="feature-showcase-preview-bar">
+                <span class="feature-showcase-preview-label">
+                  <span class="feature-showcase-preview-dot" aria-hidden="true"></span>
+                  Agent Preview · Composer
+                </span>
+                <div class="feature-showcase-subtabs" role="group" aria-label="Slash command preview selector">
+                  <button type="button" class="feature-showcase-subbtn is-active" aria-pressed="true" data-agent-cmd="commit">/commit</button>
+                  <button type="button" class="feature-showcase-subbtn" aria-pressed="false" data-agent-cmd="pr">/pr</button>
+                  <button type="button" class="feature-showcase-subbtn" aria-pressed="false" data-agent-cmd="worktree">/worktree</button>
+                  <button type="button" class="feature-showcase-subbtn" aria-pressed="false" data-agent-cmd="rewind">/rewind</button>
+                </div>
+              </div>
+              <div class="feature-showcase-preview-body">
+                <div class="showcase-card-row">
+                  <div class="showcase-card-head">
+                    <span id="showcase-agent-card-title">Smart Conventional Commit · Secret Scan Clean</span>
+                    <span class="showcase-status-badge" id="showcase-agent-card-badge">DEV MODE · READY</span>
+                  </div>
+                  <pre class="feature-showcase-code" id="showcase-agent-code">$ /commit
+• Scanned 2 staged files (docs/index.html, docs/app.js) — 0 leaked secrets
+• Generated message: feat(website): add interactive 4-pillar feature showcase tabs
+• Pre-commit Rust LSP diagnostics: 0 errors, 0 warnings</pre>
+                </div>
+                <div class="showcase-card-row">
+                  <div class="showcase-card-head">
+                    <span>PolicyEngine Guardrail</span>
+                    <span class="showcase-status-badge is-info">2PC Baseline Armed</span>
+                  </div>
+                  <p class="showcase-card-note">
+                    Every file write or git mutation records an authoritative Rust baseline so <code>/rewind</code> restores your workspace cleanly.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 2: Native Rust LSP & Monaco -->
+          <div
+            class="feature-showcase-panel"
+            role="tabpanel"
+            id="showcase-panel-lsp"
+            aria-labelledby="showcase-tab-lsp"
+            tabindex="0"
+            data-showcase-panel="lsp"
+            hidden
+          >
+            <div class="feature-showcase-info">
+              <div class="feature-showcase-info-top">
+                <span class="feature-showcase-pill">Diff Preview · Monaco + LSP</span>
+                <h3>Native Rust LSP &amp; Monaco</h3>
+                <p>
+                  Lazy-spawned <code>rust-analyzer</code>, <code>tsserver</code>, <code>pyright</code>, and <code>gopls</code> sync directly with Monaco's Virtual File System shadow buffers for zero-lag diagnostics before any diff touches disk.
+                </p>
+                <ul class="feature-showcase-bullets">
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Inline red/green Monaco diffs with batch <code>Alt+Y</code> Accept and <code>Alt+N</code> Reject</span>
+                  </li>
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Pre-commit AI diagnostic gate catches compiler &amp; type errors automatically</span>
+                  </li>
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>120+ FPS WebView2 / WebKit canvas at ~382 MB active workspace RAM</span>
+                  </li>
+                </ul>
+              </div>
+              <div class="feature-showcase-meta-row">
+                <span class="showcase-status-badge">rust-analyzer · 0 Errors</span>
+                <a href="docs.html#architecture" class="feature-showcase-cta">Inspect Rust IPC Architecture →</a>
+              </div>
+            </div>
+
+            <div class="feature-showcase-preview">
+              <div class="feature-showcase-preview-bar">
+                <span class="feature-showcase-preview-label">
+                  <span class="feature-showcase-preview-dot" aria-hidden="true"></span>
+                  Diff Preview · src/policy.rs
+                </span>
+                <span class="showcase-status-badge is-info" id="showcase-diff-status">PENDING REVIEW</span>
+              </div>
+              <div class="feature-showcase-preview-body">
+                <pre class="feature-showcase-code" aria-label="Monaco inline diff preview"><span class="showcase-diff-line">  pub fn evaluate(&amp;self, tool: &amp;str) -&gt; Decision {</span><span class="showcase-diff-line is-removed">-     if tool.starts_with("mcp__") { return Decision::Allow; }</span><span class="showcase-diff-line is-added">+     if tool.starts_with("mcp__") &amp;&amp; !self.is_auto_approved(tool) {</span><span class="showcase-diff-line is-added">+         return Decision::RequireApproval;</span><span class="showcase-diff-line is-added">+     }</span><span class="showcase-diff-line is-diag">  [LSP] rust-analyzer: all match arms verified · 0 warnings</span><span class="showcase-diff-line">  }</span></pre>
+                <div class="showcase-card-row">
+                  <div class="showcase-card-head">
+                    <span id="showcase-diff-note">VFS Shadow Buffer · 1 hunk (+3 / -1 lines)</span>
+                    <div class="showcase-action-row">
+                      <button type="button" class="showcase-action-btn is-primary" id="showcase-diff-accept">✓ Accept (Alt+Y)</button>
+                      <button type="button" class="showcase-action-btn" id="showcase-diff-reject">✕ Reject (Alt+N)</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 3: Universal MCP Host -->
+          <div
+            class="feature-showcase-panel"
+            role="tabpanel"
+            id="showcase-panel-mcp"
+            aria-labelledby="showcase-tab-mcp"
+            tabindex="0"
+            data-showcase-panel="mcp"
+            hidden
+          >
+            <div class="feature-showcase-info">
+              <div class="feature-showcase-info-top">
+                <span class="feature-showcase-pill">Terminal &amp; MCP · Protocol Engine</span>
+                <h3>Universal MCP Host</h3>
+                <p>
+                  Connect local <code>stdio</code> servers (<code>npx</code>, <code>uvx</code>, Python) and remote <code>streamable_http</code> or legacy <code>sse</code> endpoints with 1-click Cursor/Claude/VS Code import and zero-trust secret protection.
+                </p>
+                <ul class="feature-showcase-bullets">
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span><code>EnvironmentScrubber</code> strips sensitive host tokens from child processes</span>
+                  </li>
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Edit modal masks stored keys as <code>••••••••••••</code> for live-stream safety</span>
+                  </li>
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Live Rust PTY terminal captures 200 lines of <code>[stderr]</code>/<code>[stdout]</code> diagnostics</span>
+                  </li>
+                </ul>
+              </div>
+              <div class="feature-showcase-meta-row">
+                <span class="showcase-status-badge">MCP: 2 Connected</span>
+                <a href="docs.html#mcp-setup" class="feature-showcase-cta">Read MCP Setup Guide →</a>
+              </div>
+            </div>
+
+            <div class="feature-showcase-preview">
+              <div class="feature-showcase-preview-bar">
+                <span class="feature-showcase-preview-label">
+                  <span class="feature-showcase-preview-dot" aria-hidden="true"></span>
+                  MCP Host &amp; Terminal Preview
+                </span>
+                <div class="feature-showcase-subtabs" role="group" aria-label="MCP preview view switcher">
+                  <button type="button" class="feature-showcase-subbtn is-active" aria-pressed="true" data-mcp-view="terminal">Terminal Logs</button>
+                  <button type="button" class="feature-showcase-subbtn" aria-pressed="false" data-mcp-view="servers">Server Cards</button>
+                </div>
+              </div>
+              <div class="feature-showcase-preview-body">
+                <pre class="feature-showcase-code" id="showcase-mcp-terminal">[mcp] Loaded ~/.orbital/mcp.json + workspace .orbital/mcp.json
+[stdio] github: resolved npx.cmd shim · sandboxed JobObject active
+[env] scrubbed host AWS_*, OPENAI_* · injected masked GITHUB_PERSONAL_ACCESS_TOKEN (••••••••••••)
+[http] team-docs: negotiated MCP-Protocol-Version 2025-03-26 (Mcp-Session-Id: 8f3a…)
+[ready] Registered 14 tools (mcp__github__*, mcp__team_docs__*) · health monitor 20s</pre>
+                <div class="showcase-card-row" id="showcase-mcp-cards" hidden>
+                  <div class="showcase-card-head">
+                    <span>github (STDIO · Workspace)</span>
+                    <span class="showcase-status-badge">CONNECTED · v2025-03-26</span>
+                  </div>
+                  <div class="showcase-card-head">
+                    <span>team-docs (STREAMABLE_HTTP · Global)</span>
+                    <span class="showcase-status-badge is-info">Authorization: ••••••••••••</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 4: Portable USB Mode -->
+          <div
+            class="feature-showcase-panel"
+            role="tabpanel"
+            id="showcase-panel-portable"
+            aria-labelledby="showcase-tab-portable"
+            tabindex="0"
+            data-showcase-panel="portable"
+            hidden
+          >
+            <div class="feature-showcase-info">
+              <div class="feature-showcase-info-top">
+                <span class="feature-showcase-pill">Portable USB · 3-in-1 Suite</span>
+                <h3>Portable USB Mode</h3>
+                <p>
+                  Carry your entire AI IDE, workspace memory, MCP configs, and custom skills on any USB drive. Plug into Windows, macOS, or Linux with zero installer wizards and zero host registry residue.
+                </p>
+                <ul class="feature-showcase-bullets">
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Single <code>Orbital-X-Portable.zip</code> ships Windows, macOS, and Linux launchers</span>
+                  </li>
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Unified <code>Data/</code> directory keeps preferences, checkpoints, and <code>mcp.json</code> portable</span>
+                  </li>
+                  <li>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Runs strictly in user space—no UAC admin elevation required</span>
+                  </li>
+                </ul>
+              </div>
+              <div class="feature-showcase-meta-row">
+                <span class="showcase-status-badge">Zero Host Residue</span>
+                <a href="download.html#portable" class="feature-showcase-cta">Download Portable USB Suite →</a>
+              </div>
+            </div>
+
+            <div class="feature-showcase-preview">
+              <div class="feature-showcase-preview-bar">
+                <span class="feature-showcase-preview-label">
+                  <span class="feature-showcase-preview-dot" aria-hidden="true"></span>
+                  Terminal Preview · USB Launcher
+                </span>
+                <div class="feature-showcase-subtabs" role="group" aria-label="Portable OS launcher selector">
+                  <button type="button" class="feature-showcase-subbtn is-active" aria-pressed="true" data-portable-os="win">Windows</button>
+                  <button type="button" class="feature-showcase-subbtn" aria-pressed="false" data-portable-os="mac">macOS</button>
+                  <button type="button" class="feature-showcase-subbtn" aria-pressed="false" data-portable-os="linux">Linux</button>
+                </div>
+              </div>
+              <div class="feature-showcase-preview-body">
+                <pre class="feature-showcase-code" id="showcase-portable-code">E:\Orbital-X-Portable&gt; .\launch-portable.bat
+[portable] Detected USB root: E:\Orbital-X-Portable\Data
+[portable] Bound config: Data\mcp.json, Data\memory.json, Data\checkpoints\
+[ollama] Connected to host http://127.0.0.1:11434 (qwen2.5-coder:7b)
+[ready] Orbital X v2.7.0 launched in 280ms · 0 bytes written to C:\</pre>
+                <div class="showcase-card-row">
+                  <div class="showcase-card-head">
+                    <span>Shared Cross-OS USB Layout</span>
+                    <span class="showcase-status-badge is-info">Win · macOS · Linux</span>
+                  </div>
+                  <p class="showcase-card-note is-mono">
+                    Orbital-X-Portable/ → Orbital X.exe · Orbital X.app · Orbital-X.AppImage · Data/
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="showcase-empty-fallback" id="showcase-empty-fallback" hidden>
+            No showcase preview is available for that selection. Restoring the first pillar view.
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- Core Features Grid -->
   <section class="section" id="features">
     <div class="container">
