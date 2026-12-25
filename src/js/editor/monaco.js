@@ -83,6 +83,17 @@ export function getActiveEditor() {
   return editors[getActivePanel()];
 }
 
+/** Reveals and focuses a 1-based line and column in the active Monaco editor. */
+export function revealLineInEditor(filePath, lineNumber = 1, column = 1) {
+  const ed = editors[getActivePanel()];
+  if (!ed) return;
+  const ln = Math.max(1, Number(lineNumber) || 1);
+  const col = Math.max(1, Number(column) || 1);
+  ed.revealLineInCenter(ln);
+  ed.setPosition({ lineNumber: ln, column: col });
+  ed.focus();
+}
+
 /** Closes the active tab of the focused pane (used by Ctrl+W and the palette). */
 export function closeActiveTab() {
   const panel = getActivePanel();
@@ -1684,7 +1695,13 @@ function bindEditorCommands(ed) {
     id: 'orbital.peekDefinition',
     label: 'Peek Definition',
     keybindings: [A2 | K2.F12],
-    run: (e) => e.getAction('editor.action.peekDefinition')?.run(),
+    run: (e) => openOrbitalPeekWidget(e, 'definition'),
+  });
+  ed.addAction({
+    id: 'orbital.peekReferences',
+    label: 'Peek References',
+    keybindings: [S2 | K2.F12],
+    run: (e) => openOrbitalPeekWidget(e, 'references'),
   });
 }
 
@@ -2303,6 +2320,11 @@ function registerInlineCompletions() {
       const indicator = document.getElementById('sb-complete-indicator');
       if (indicator) {
         indicator.style.display = 'inline-flex';
+        indicator.style.fontVariantNumeric = 'tabular-nums';
+        if (state.ai.inlineCompletions?.enabled === false) {
+          indicator.textContent = 'Tab AI: Off';
+          return { items: [] };
+        }
         indicator.textContent = 'Tab AI: …';
         if (!indicator.dataset.tabAiBound) {
           indicator.dataset.tabAiBound = '1';
@@ -2343,10 +2365,10 @@ function registerInlineCompletions() {
           return { items: [] };
         }
 
-        // Measure actual latency
+        // Measure actual latency and keep persistent tabular-nums telemetry in status bar
         const latencyMs = Math.round(performance.now() - t0);
         if (indicator) {
-          indicator.textContent = `Tab AI: ${latencyMs}ms`;
+          indicator.textContent = `Tab AI: Ready • ${latencyMs}ms`;
           indicator.title = `Tab AI (${inlineModel}) · ${latencyMs}ms — Click to toggle`;
         }
 
@@ -2363,7 +2385,10 @@ function registerInlineCompletions() {
           text = getLocalSuggestion(prefix, suffix, lineBefore, language) || '';
         }
 
-        if (!text || !text.trim() || text.length > 500) return { items: [] };
+        if (!text || !text.trim() || text.length > 500) {
+          clearNextEditReplaceDecorations();
+          return { items: [] };
+        }
 
         // Save in cache (keep max 100 entries)
         if (inlineCache.size > 100) {
@@ -2378,6 +2403,9 @@ function registerInlineCompletions() {
           column: position.column,
           fullText: text
         };
+
+        // Highlight replaced inline suffix characters when multi-line / replacement ghost diff is shown
+        updateNextEditReplaceDecorations(model, position, lineAfter, text);
 
         return {
           items: [
@@ -2407,16 +2435,518 @@ function registerInlineCompletions() {
         return { items: [] };
       } finally {
         cancelSub?.dispose?.();
-        // Hide indicator after 1.8s
-        setTimeout(() => {
-          if (indicator && inlineCompletionSeq === mySeq) {
-            indicator.style.display = 'none';
-          }
-        }, 1800);
       }
     },
     freeInlineCompletions() { /* no cached state */ },
   });
+
+  initNextEditJumpEngine();
+  initAutoImportResolver();
+}
+
+// ---------------------------------------------------------------------------
+// Auto-Import & Missing-Symbol Resolver (Workspace Symbols + package.json)
+// ---------------------------------------------------------------------------
+let activeAutoImportWidget = null;
+
+function clearAutoImportWidget() {
+  if (!activeAutoImportWidget) return;
+  try { activeAutoImportWidget.editor?.removeContentWidget(activeAutoImportWidget.widget); } catch (_) {}
+  activeAutoImportWidget = null;
+}
+
+function initAutoImportResolver() {
+  if (window.__oxAutoImportBound) return;
+  window.__oxAutoImportBound = true;
+
+  let timer = null;
+  monaco.editor.onDidChangeMarkers((uris) => {
+    clearAutoImportWidget();
+    const ed = editors[getActivePanel()];
+    const model = ed?.getModel();
+    if (!ed || !model) return;
+    if (!uris.some(u => u.toString() === model.uri.toString())) return;
+
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const markers = monaco.editor.getModelMarkers({ resource: model.uri })
+        .filter(m => m.severity === monaco.MarkerSeverity.Error);
+      const undef = markers.find(m =>
+        /cannot find name ['"`]([A-Za-z_][A-Za-z0-9_]*)['"`]|['"`]([A-Za-z_][A-Za-z0-9_]*)['"`] is not defined|unresolved import ['"`]?([A-Za-z0-9_@/-]+)/i.test(m.message)
+      );
+      if (!undef) return;
+      const match = undef.message.match(/cannot find name ['"`]([A-Za-z_][A-Za-z0-9_]*)['"`]|['"`]([A-Za-z_][A-Za-z0-9_]*)['"`] is not defined|unresolved import ['"`]?([A-Za-z0-9_@/-]+)/i);
+      const symbolName = match?.[1] || match?.[2] || match?.[3];
+      if (!symbolName || symbolName.length < 2) return;
+
+      const { invoke } = await import('../services/tauri.js');
+      const candidates = [];
+
+      // 1. Check workspace symbols via find_symbol
+      try {
+        const syms = await invoke('execute_tool', {
+          name: 'find_symbol',
+          arguments: { symbol: symbolName },
+          mode: state.agentMode || 'dev',
+        });
+        const list = Array.isArray(syms) ? syms : (syms?.matches || []);
+        for (const item of list.slice(0, 3)) {
+          const fp = item.file || item.path;
+          if (!fp) continue;
+          const activeRel = getActiveTabPath() || '';
+          const normFp = fp.replace(/\\/g, '/');
+          if (normFp.toLowerCase() === activeRel.replace(/\\/g, '/').toLowerCase()) continue;
+          const importTarget = normFp.startsWith('.') ? normFp : `./${normFp.replace(/^\.\//, '')}`;
+          candidates.push({
+            label: `Import ${symbolName} from "${importTarget}"`,
+            statement: `import { ${symbolName} } from '${importTarget.replace(/\.(js|jsx|ts|tsx)$/, '')}';`,
+          });
+        }
+      } catch (_) {}
+
+      // 2. Check package.json dependencies
+      try {
+        const pkg = await invoke('read_file', { path: 'package.json' });
+        const parsed = JSON.parse(pkg?.content || '{}');
+        const deps = { ...(parsed.dependencies || {}), ...(parsed.devDependencies || {}) };
+        for (const pkgName of Object.keys(deps)) {
+          if (pkgName.toLowerCase() === symbolName.toLowerCase() || pkgName.toLowerCase().includes(symbolName.toLowerCase())) {
+            candidates.push({
+              label: `Import ${symbolName} from "${pkgName}"`,
+              statement: `import ${symbolName} from '${pkgName}';`,
+            });
+            break;
+          }
+        }
+      } catch (_) {}
+
+      if (candidates.length === 0) return;
+      const best = candidates[0];
+      const currentText = model.getValue();
+      if (currentText.includes(best.statement)) return;
+
+      const domNode = document.createElement('div');
+      domNode.className = 'ox-auto-import-pill';
+      domNode.innerHTML = `<span class="ox-ai-spark">✨</span><span>${best.label.replace(/</g, '&lt;')}</span><span class="ox-jump-kbd">Apply</span>`;
+      domNode.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const updated = `${best.statement}\n${model.getValue()}`;
+        applyContentVersionLocked(model, updated);
+        clearAutoImportWidget();
+      });
+
+      const widget = {
+        getId: () => 'ox.autoImportQuickFix',
+        getDomNode: () => domNode,
+        getPosition: () => ({
+          position: { lineNumber: undef.startLineNumber, column: undef.startColumn || 1 },
+          preference: [monaco.editor.ContentWidgetPositionPreference.ABOVE],
+        }),
+      };
+      ed.addContentWidget(widget);
+      activeAutoImportWidget = { editor: ed, widget };
+    }, 350);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// VS Code-Style Inline Peek Definition (Alt+F12) & Peek References (Shift+F12)
+// ---------------------------------------------------------------------------
+let activePeekZone = null; // { editor, zoneId }
+
+export function closeOrbitalPeekWidget() {
+  if (!activePeekZone) return;
+  try {
+    activePeekZone.editor.changeViewZones((acc) => acc.removeZone(activePeekZone.zoneId));
+  } catch (_) {}
+  activePeekZone = null;
+}
+
+export async function openOrbitalPeekWidget(ed, mode = 'definition') {
+  const editor = ed || editors[getActivePanel()];
+  const model = editor?.getModel();
+  const pos = editor?.getPosition();
+  const activePath = getActiveTabPath();
+  if (!editor || !model || !pos || !activePath) return;
+
+  closeOrbitalPeekWidget();
+  const word = model.getWordAtPosition(pos)?.word || '';
+  if (!word) return;
+
+  const { invoke } = await import('../services/tauri.js');
+  const results = [];
+
+  // 1. Try Rust LSP first
+  try {
+    const cmd = mode === 'references' ? 'lsp_references' : 'lsp_goto_definition';
+    const lspRes = await invoke(cmd, {
+      path: activePath,
+      line: pos.lineNumber - 1,
+      character: Math.max(0, pos.column - 1),
+    });
+    const locs = Array.isArray(lspRes) ? lspRes : (lspRes ? [lspRes] : []);
+    for (const loc of locs) {
+      const targetPath = (loc.uri || loc.path || '').replace(/^file:\/\/\//, '');
+      const ln = (loc.range?.start?.line ?? loc.line ?? 0) + 1;
+      if (targetPath) results.push({ path: targetPath, line: ln, kind: mode });
+    }
+  } catch (_) {}
+
+  // 2. Fallback to Rust find_symbol / semantic graph
+  if (results.length === 0) {
+    try {
+      const symRes = await invoke('execute_tool', {
+        name: 'find_symbol',
+        arguments: { symbol: word },
+        mode: state.agentMode || 'dev',
+      });
+      const matches = Array.isArray(symRes) ? symRes : (symRes?.matches || []);
+      for (const m of matches.slice(0, 12)) {
+        if (m.file || m.path) {
+          results.push({ path: m.file || m.path, line: m.line || 1, kind: 'symbol' });
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (results.length === 0 && mode === 'references') {
+    try {
+      const callers = await invoke('graph_get_callers', { symbol: word });
+      const list = Array.isArray(callers) ? callers : (callers?.callers || []);
+      for (const c of list.slice(0, 12)) {
+        if (c.file || c.path) {
+          results.push({ path: c.file || c.path, line: c.line || 1, kind: 'caller' });
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (results.length === 0) {
+    const { showToast } = await import('../services/notifications.js');
+    showToast(`No ${mode} found for "${word}"`, 'info', 2000);
+    return;
+  }
+
+  const domNode = document.createElement('div');
+  domNode.className = 'ox-peek-zone';
+  domNode.innerHTML = `
+    <div class="ox-peek-hdr">
+      <span class="ox-peek-title">${mode === 'references' ? 'References' : 'Definition'}: <code>${word.replace(/</g, '&lt;')}</code> (${results.length})</span>
+      <div class="ox-peek-hdr-actions">
+        <button type="button" class="btn btn-secondary btn-sm ox-peek-open">Open in Tab</button>
+        <button type="button" class="btn btn-secondary btn-sm ox-peek-close" title="Close (Esc)">✕</button>
+      </div>
+    </div>
+    <div class="ox-peek-body">
+      <pre class="ox-peek-code">Loading preview…</pre>
+      <div class="ox-peek-list"></div>
+    </div>
+  `;
+
+  let selectedItem = results[0];
+  const codeEl = domNode.querySelector('.ox-peek-code');
+  const listEl = domNode.querySelector('.ox-peek-list');
+
+  const renderPreview = async (item) => {
+    selectedItem = item;
+    try {
+      const fd = await invoke('read_file', { path: item.path });
+      const lines = String(fd?.content || '').split('\n');
+      const start = Math.max(0, (item.line || 1) - 5);
+      const end = Math.min(lines.length, (item.line || 1) + 12);
+      const sliceHtml = lines.slice(start, end).map((txt, idx) => {
+        const ln = start + idx + 1;
+        const isHit = ln === item.line;
+        const safe = txt.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        return `<div class="ox-peek-line ${isHit ? 'is-hit' : ''}"><span class="ox-peek-ln">${ln}</span><span>${safe}</span></div>`;
+      }).join('');
+      if (codeEl) codeEl.innerHTML = sliceHtml;
+    } catch (_) {
+      if (codeEl) codeEl.textContent = `Could not preview ${item.path}`;
+    }
+  };
+
+  for (const r of results) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'ox-peek-item';
+    const shortName = r.path.split(/[\\/]/).pop();
+    row.textContent = `${shortName}:${r.line}`;
+    row.title = `${r.path}:${r.line}`;
+    row.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      listEl.querySelectorAll('.ox-peek-item').forEach(x => x.classList.remove('active'));
+      row.classList.add('active');
+      renderPreview(r);
+    });
+    row.addEventListener('dblclick', async (ev) => {
+      ev.stopPropagation();
+      closeOrbitalPeekWidget();
+      const fd = await invoke('read_file', { path: r.path });
+      openFileInTab(fd);
+      revealLineInEditor(r.path, r.line);
+    });
+    listEl.appendChild(row);
+  }
+  listEl.firstElementChild?.classList.add('active');
+  renderPreview(results[0]);
+
+  domNode.querySelector('.ox-peek-open')?.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    const target = selectedItem;
+    closeOrbitalPeekWidget();
+    const fd = await invoke('read_file', { path: target.path });
+    openFileInTab(fd);
+    revealLineInEditor(target.path, target.line);
+  });
+  domNode.querySelector('.ox-peek-close')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    closeOrbitalPeekWidget();
+    editor.focus();
+  });
+
+  editor.changeViewZones((acc) => {
+    const zoneId = acc.addZone({
+      afterLineNumber: pos.lineNumber,
+      heightInPx: 230,
+      domNode,
+      suppressMouseDown: false,
+    });
+    activePeekZone = { editor, zoneId };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Next-Edit Engine: Multi-Line Replacement Decorations & Tab-to-Jump Predictor
+// ---------------------------------------------------------------------------
+let nextEditReplaceDecos = [];
+let activeNextEditJump = null; // { uri, targetLine, previewLabel, replacementText, decorations, widget }
+let nextEditJumpSeq = 0;
+
+function clearNextEditReplaceDecorations() {
+  const ed = editors[getActivePanel()];
+  if (ed && nextEditReplaceDecos.length) {
+    try { nextEditReplaceDecos = ed.deltaDecorations(nextEditReplaceDecos, []); } catch (_) {}
+  }
+}
+
+function updateNextEditReplaceDecorations(model, position, lineAfter, completionText) {
+  clearNextEditReplaceDecorations();
+  const ed = editors[getActivePanel()];
+  if (!ed || !lineAfter || !lineAfter.trim()) return;
+  // Only show replacement highlight when completion spans multiple lines or replaces trailing tokens
+  if (!completionText.includes('\n') && completionText.length < 12) return;
+  const maxCol = model.getLineMaxColumn(position.lineNumber);
+  if (maxCol <= position.column) return;
+  nextEditReplaceDecos = ed.deltaDecorations([], [{
+    range: new monaco.Range(position.lineNumber, position.column, position.lineNumber, maxCol),
+    options: {
+      inlineClassName: 'ox-next-edit-replace',
+    },
+  }]);
+}
+
+function clearNextEditJumpPrediction() {
+  if (!activeNextEditJump) return;
+  const { editor, decorations, widget, abortCtrl } = activeNextEditJump;
+  if (abortCtrl) {
+    try { abortCtrl.abort(); } catch (_) {}
+  }
+  if (editor && decorations?.length) {
+    try { editor.deltaDecorations(decorations, []); } catch (_) {}
+  }
+  if (editor && widget) {
+    try { editor.removeContentWidget(widget); } catch (_) {}
+  }
+  activeNextEditJump = null;
+}
+
+function showNextEditJumpPrediction(editor, model, { targetLine, previewLabel, replacementText }) {
+  clearNextEditJumpPrediction();
+  const lineCount = model.getLineCount();
+  if (!targetLine || targetLine < 1 || targetLine > lineCount) return;
+
+  const decorations = editor.deltaDecorations([], [{
+    range: new monaco.Range(targetLine, 1, targetLine, 1),
+    options: {
+      isWholeLine: true,
+      className: 'ox-jump-target-line',
+      linesDecorationsClassName: 'ox-jump-target-gutter',
+    },
+  }]);
+
+  const pos = editor.getPosition() || { lineNumber: 1, column: 1 };
+  const domNode = document.createElement('div');
+  domNode.className = 'ox-next-edit-jump-pill';
+  const safeLabel = String(previewLabel || `Update line ${targetLine}`).slice(0, 64);
+  domNode.innerHTML = `<span class="ox-jump-kbd">Tab ⇥</span><span>Jump to line ${targetLine}: ${safeLabel.replace(/</g, '&lt;')}</span>`;
+  domNode.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    executeNextEditJump();
+  });
+
+  const widget = {
+    getId: () => 'ox.nextEditJumpPill',
+    getDomNode: () => domNode,
+    getPosition: () => ({
+      position: { lineNumber: pos.lineNumber, column: model.getLineMaxColumn(pos.lineNumber) },
+      preference: [monaco.editor.ContentWidgetPositionPreference.ABOVE, monaco.editor.ContentWidgetPositionPreference.BELOW],
+    }),
+  };
+
+  editor.addContentWidget(widget);
+  activeNextEditJump = {
+    uri: model.uri.toString(),
+    editor,
+    targetLine,
+    previewLabel: safeLabel,
+    replacementText: replacementText || '',
+    decorations,
+    widget,
+  };
+}
+
+function executeNextEditJump() {
+  const jump = activeNextEditJump;
+  if (!jump?.editor) return false;
+  const { editor, targetLine, replacementText } = jump;
+  const model = editor.getModel();
+  if (!model || targetLine > model.getLineCount()) {
+    clearNextEditJumpPrediction();
+    return false;
+  }
+
+  const maxCol = model.getLineMaxColumn(targetLine);
+  clearNextEditJumpPrediction();
+  editor.revealLineInCenter(targetLine);
+  editor.setPosition({ lineNumber: targetLine, column: maxCol });
+  editor.focus();
+
+  if (replacementText && replacementText.trim()) {
+    activeInlineSuggestion = {
+      uri: model.uri.toString(),
+      lineNumber: targetLine,
+      column: maxCol,
+      fullText: replacementText,
+    };
+    const cacheKey = `${model.getLanguageId()}:${model.getValueInRange(new monaco.Range(Math.max(1, targetLine - 5), 1, targetLine, maxCol)).slice(-150)}:`;
+    inlineCache.set(cacheKey, { text: replacementText, timestamp: Date.now() });
+    try { editor.trigger('ox-next-edit', 'editor.action.inlineSuggest.trigger', {}); } catch (_) {}
+  }
+  return true;
+}
+
+function initNextEditJumpEngine() {
+  if (window.__oxNextEditJumpBound) return;
+  window.__oxNextEditJumpBound = true;
+
+  let debounceTimer = null;
+  let activeAbort = null;
+
+  const scheduleJumpCheck = (ed, oldLineHint = '') => {
+    const cfg = state.settings?.inlineComplete || {};
+    if (cfg.enabled === false || state.ai?.inlineCompletions?.enabled === false) return;
+    const model = ed?.getModel();
+    const pos = ed?.getPosition();
+    if (!model || !pos) return;
+
+    if (debounceTimer) clearTimeout(debounceTimer);
+    if (activeAbort) {
+      try { activeAbort.abort(); } catch (_) {}
+    }
+
+    const seq = ++nextEditJumpSeq;
+    const versionId = model.getVersionId();
+    const abortCtrl = new AbortController();
+    activeAbort = abortCtrl;
+
+    debounceTimer = setTimeout(async () => {
+      if (abortCtrl.signal.aborted || seq !== nextEditJumpSeq || model.getVersionId() !== versionId) return;
+      const currentLine = pos.lineNumber;
+      const newLineText = model.getLineContent(currentLine);
+      // Only predict ripple jumps when editing meaningful code (definitions, calls, imports, signatures)
+      if (!/[A-Za-z_][A-Za-z0-9_]*\s*[\(=:]|import\s|export\s|function\s|const\s|let\s/.test(newLineText)) return;
+
+      const startLn = Math.max(1, currentLine - 40);
+      const endLn = Math.min(model.getLineCount(), currentLine + 40);
+      const numberedSlice = [];
+      for (let ln = startLn; ln <= endLn; ln++) {
+        numberedSlice.push(`${ln}: ${model.getLineContent(ln)}`);
+      }
+      let markersText = '';
+      try {
+        const markers = monaco.editor.getModelMarkers({ resource: model.uri }).slice(0, 4);
+        if (markers.length) {
+          markersText = '\nDiagnostics:\n' + markers.map(m => `Line ${m.startLineNumber}: ${m.message}`).join('\n');
+        }
+      } catch (_) {}
+
+      const provider = (state.ai.provider || 'ollama').toLowerCase();
+      if (provider !== 'ollama' && !cfg.enableCloudSuggestions) return;
+      const inlineModel = cfg.model || (state.ai.speculative?.enabled ? state.ai.speculative.draftModel : 'qwen2.5-coder:1.5b');
+
+      const promptPrefix = `// Next-Edit Ripple Predictor. Recent edit at line ${currentLine}: "${oldLineHint}" -> "${newLineText}"${markersText}\n${numberedSlice.join('\n')}\n// Return ONLY JSON {"targetLine":N,"previewLabel":"...","replacementText":"..."} or NO_NEXT_EDIT:\n`;
+      try {
+        const res = await invoke('complete_code', {
+          provider,
+          apiKey: state.ai.keys[provider] || state.ai.apiKey || '',
+          model: inlineModel,
+          baseUrl: provider === 'ollama' ? (state.ai.endpoint || 'http://localhost:11434') : (state.ai.openaiBaseUrl || null),
+          prefix: promptPrefix,
+          suffix: '',
+          language: model.getLanguageId(),
+        });
+        if (abortCtrl.signal.aborted || seq !== nextEditJumpSeq || model.getVersionId() !== versionId) return;
+        const raw = String(res?.completion || '').trim();
+        if (!raw || raw.includes('NO_NEXT_EDIT')) return;
+        const jsonMatch = raw.match(/\{[\s\S]*\}/);
+        if (!jsonMatch) return;
+        const parsed = JSON.parse(jsonMatch[0]);
+        const targetLine = parseInt(parsed.targetLine, 10);
+        if (!isNaN(targetLine) && Math.abs(targetLine - currentLine) >= 2 && targetLine >= 1 && targetLine <= model.getLineCount()) {
+          showNextEditJumpPrediction(ed, model, {
+            targetLine,
+            previewLabel: parsed.previewLabel || `Update line ${targetLine}`,
+            replacementText: parsed.replacementText || '',
+          });
+        }
+      } catch (_) {}
+    }, 150);
+  };
+
+  window.addEventListener('keydown', (e) => {
+    const ed = editors[getActivePanel()];
+    if (!ed?.hasTextFocus()) return;
+    if (e.key === 'Escape') {
+      clearNextEditReplaceDecorations();
+      clearNextEditJumpPrediction();
+      return;
+    }
+    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && activeNextEditJump && !activeInlineSuggestion) {
+      e.preventDefault();
+      e.stopPropagation();
+      executeNextEditJump();
+      return;
+    }
+    if (e.ctrlKey && e.key === 'ArrowRight' && activeInlineSuggestion) {
+      try { ed.trigger('ox-next-edit', 'editor.action.inlineSuggest.acceptNextWord', {}); } catch (_) {}
+    }
+  }, true);
+
+  // Hook into active editors for ripple-edit prediction
+  for (const pnl of ['left', 'right']) {
+    const ed = editors[pnl];
+    if (!ed) continue;
+    ed.onDidChangeModelContent((ev) => {
+      clearNextEditReplaceDecorations();
+      if (activeNextEditJump) clearNextEditJumpPrediction();
+      if (ev.isFlush) return;
+      const firstChange = ev.changes?.[0]?.text || '';
+      scheduleJumpCheck(ed, firstChange.slice(0, 80));
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -4342,13 +4872,32 @@ function ensureVfsReviewBar() {
       const keybindingsModal = document.getElementById('modal-keybindings');
       if (keybindingsModal && keybindingsModal.style.display !== 'none') return;
       if (!editorFor(getActivePanel())?.hasTextFocus() || pendingVfsReviews.size === 0) return;
+      const activePath = getActiveTabPath();
+      const target = (activePath && findReviewKey(activePath)) || pendingVfsReviews.keys().next().value;
+      if (!target) return;
+
+      // Alt+Shift+Y / Alt+Shift+N: Accept or Reject the hunk at cursor
+      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'y' || k === 'n') {
+          const rev = pendingVfsReviews.get(target);
+          const lineNum = rev?.editor?.getPosition()?.lineNumber || 1;
+          const pending = (rev?.segments || []).filter(s => s.type === 'hunk' && s.status === 'pending');
+          const hit = pending.find(h => lineNum >= Math.max(1, h.startLine - 1) && lineNum <= h.endLine + 1) || pending[0];
+          if (hit) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (k === 'y') acceptVfsHunk(target, hit.id);
+            else rejectVfsHunk(target, hit.id);
+            return;
+          }
+        }
+      }
+
       const accept = comboMatches(getBinding('editor.acceptDiff')?.combo, e);
       const reject = comboMatches(getBinding('editor.rejectDiff')?.combo, e);
       if (!accept && !reject) return;
       e.preventDefault();
-      const activePath = getActiveTabPath();
-      const target = (activePath && findReviewKey(activePath)) || pendingVfsReviews.keys().next().value;
-      if (!target) return;
       if (accept) acceptVfsFile(target);
       else rejectVfsFile(target);
     }, true);
@@ -4500,8 +5049,14 @@ export function openInlineQuickEdit(ed) {
       <span class="ox-inline-edit-badge">✨ Orbital AI Quick Edit (${rangeLabel})</span>
       <span style="font-size:10px;opacity:0.7;">Enter to apply · Esc to cancel</span>
     </div>
+    <div class="ox-inline-chips">
+      <button type="button" class="ox-inline-chip" data-inst="Add TypeScript/JSDoc types and parameter docs">Add Types</button>
+      <button type="button" class="ox-inline-chip" data-inst="Harden error handling with try/catch and validation">Harden Error Handling</button>
+      <button type="button" class="ox-inline-chip" data-inst="Optimize performance and clean up control flow">Optimize</button>
+      <button type="button" class="ox-inline-chip" data-inst="Write a concise unit test for this function">Write Unit Test</button>
+    </div>
     <div class="ox-inline-edit-row">
-      <input type="text" class="ox-inline-edit-input" placeholder="Describe edit for this code…" />
+      <input type="text" class="ox-inline-edit-input" placeholder="Describe edit or pick a quick action…" />
       <button type="button" class="btn btn-primary btn-sm ox-inline-edit-go">Apply</button>
     </div>`;
   document.body.appendChild(bar);
@@ -4510,13 +5065,16 @@ export function openInlineQuickEdit(ed) {
   const goBtn = bar.querySelector('.ox-inline-edit-go');
   input?.focus();
 
-  const submit = async () => {
-    const instruction = input?.value?.trim();
+  const initialOldContent = model.getValue();
+  const inlineHistory = [];
+
+  const submit = async (overrideInstruction = null) => {
+    const instruction = (overrideInstruction || input?.value || '').trim();
     if (!instruction) return;
     if (goBtn) { goBtn.disabled = true; goBtn.textContent = 'Editing…'; }
     if (input) input.disabled = true;
     try {
-      const oldContent = model.getValue();
+      const baselineBefore = inlineHistory.length === 0 ? initialOldContent : model.getValue();
       const ctxStart = Math.max(1, startLine - 25);
       const ctxEnd = Math.min(model.getLineCount(), endLine + 25);
       const surrounding = model.getValueInRange({
@@ -4532,23 +5090,25 @@ export function openInlineQuickEdit(ed) {
 
       const prompt = [
         `Edit \`${activePath}\` (${rangeLabel}) per this instruction: ${instruction}`,
-        selectedText ? `Selected code:\n\`\`\`\n${selectedText}\n\`\`\`` : '',
-        `Surrounding context (lines ${ctxStart}-${ctxEnd}):\n\`\`\`\n${surrounding}\n\`\`\``,
+        selectedText && inlineHistory.length === 0 ? `Selected code:\n\`\`\`\n${selectedText}\n\`\`\`` : '',
+        `Current code block (lines ${ctxStart}-${ctxEnd}):\n\`\`\`\n${surrounding}\n\`\`\``,
         markers ? `Active LSP diagnostics:\n${markers}` : '',
         `Return ONLY the complete updated code block for lines ${ctxStart}-${ctxEnd} inside a single fenced code block.`,
       ].filter(Boolean).join('\n\n');
 
       const { Channel } = await import('@tauri-apps/api/core');
       const ch = new Channel();
+      const messages = [
+        { role: 'system', content: 'You are a precise code editor. Output ONLY the replacement code for the requested line range in a single fenced code block, with zero commentary.' },
+        ...inlineHistory,
+        { role: 'user', content: prompt },
+      ];
       const resp = await invoke('agent_dispatch_turn', {
         provider: state.ai.provider,
         apiKey: state.ai.keys[state.ai.provider] || state.ai.apiKey || '',
         model: state.ai.model,
         baseUrl: state.ai.provider === 'ollama' ? state.ai.endpoint : (state.ai.openaiBaseUrl || null),
-        messages: [
-          { role: 'system', content: 'You are a precise code editor. Output ONLY the replacement code for the requested line range in a single fenced code block, with zero commentary.' },
-          { role: 'user', content: prompt },
-        ],
+        messages,
         options: { temperature: 0.1 },
         turnId: `inline_${Date.now()}`,
         onEvent: ch,
@@ -4558,35 +5118,323 @@ export function openInlineQuickEdit(ed) {
       const replacement = (m ? m[1] : raw).replace(/\n$/, '');
       if (!replacement.trim()) throw new Error('Empty AI response');
 
-      const allLines = oldContent.split('\n');
+      inlineHistory.push({ role: 'user', content: instruction });
+      inlineHistory.push({ role: 'assistant', content: `\`\`\`\n${replacement}\n\`\`\`` });
+
+      const allLines = baselineBefore.split('\n');
       const updatedContent = [
         ...allLines.slice(0, ctxStart - 1),
         ...replacement.split('\n'),
         ...allLines.slice(ctxEnd),
       ].join('\n');
 
+      await invoke('record_file_baseline_snapshot', { path: activePath }).catch(() => {});
       await invoke('vfs_write_file', { path: activePath, content: updatedContent }).catch(() => {});
-      bar.remove();
-      showVfsFileReview(activePath, oldContent, updatedContent, { status: 'Modified' });
+      showVfsFileReview(activePath, initialOldContent, updatedContent, { status: 'Modified' });
+
+      // Transition into Multi-Turn Refinement state inside the floating bar
+      if (input) {
+        input.value = '';
+        input.disabled = false;
+        input.placeholder = 'Refine further (e.g. "make it async") or Accept Diff…';
+        input.focus();
+      }
+      if (goBtn) { goBtn.disabled = false; goBtn.textContent = 'Refine'; }
+      if (!bar.querySelector('.ox-inline-refine-actions')) {
+        const refRow = document.createElement('div');
+        refRow.className = 'ox-inline-refine-actions';
+        refRow.innerHTML = `
+          <button type="button" class="btn btn-sm ox-inline-accept">✓ Accept Diff</button>
+          <button type="button" class="btn btn-sm ox-inline-reject">✕ Reject Diff</button>
+        `;
+        refRow.querySelector('.ox-inline-accept')?.addEventListener('click', () => {
+          bar.remove();
+          acceptVfsFile(activePath);
+        });
+        refRow.querySelector('.ox-inline-reject')?.addEventListener('click', () => {
+          bar.remove();
+          rejectVfsFile(activePath, { oldContent: initialOldContent, isNew: false });
+        });
+        bar.appendChild(refRow);
+      }
     } catch (err) {
       const { showToast } = await import('../services/notifications.js');
       showToast(`Quick Edit failed: ${err}`, 'error', 3000);
-      bar.remove();
+      if (goBtn) { goBtn.disabled = false; goBtn.textContent = 'Apply'; }
+      if (input) input.disabled = false;
     }
   };
 
-  goBtn?.addEventListener('click', submit);
+  bar.querySelectorAll('.ox-inline-chip').forEach(chip => {
+    chip.addEventListener('click', () => submit(chip.dataset.inst));
+  });
+  goBtn?.addEventListener('click', () => submit());
   input?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); submit(); }
     if (e.key === 'Escape') { e.preventDefault(); bar.remove(); editor.focus(); }
   });
 }
 
+function buildDiffSegments(ops) {
+  const rawRuns = [];
+  for (const op of ops) {
+    const kind = op.type === 'equal' ? 'equal' : 'edit';
+    const last = rawRuns[rawRuns.length - 1];
+    if (last && last.kind === kind) {
+      last.ops.push(op);
+    } else {
+      rawRuns.push({ kind, ops: [op] });
+    }
+  }
+
+  const merged = [];
+  for (let i = 0; i < rawRuns.length; i++) {
+    const run = rawRuns[i];
+    if (
+      run.kind === 'equal' &&
+      run.ops.length < 3 &&
+      merged.length > 0 &&
+      merged[merged.length - 1].kind === 'edit' &&
+      i + 1 < rawRuns.length &&
+      rawRuns[i + 1].kind === 'edit'
+    ) {
+      merged[merged.length - 1].ops.push(...run.ops);
+    } else if (run.kind === 'edit' && merged.length > 0 && merged[merged.length - 1].kind === 'edit') {
+      merged[merged.length - 1].ops.push(...run.ops);
+    } else {
+      merged.push(run);
+    }
+  }
+
+  let hunkIdx = 0;
+  const segments = [];
+  for (const run of merged) {
+    if (run.kind === 'equal') {
+      segments.push({ type: 'equal', lines: run.ops.map(o => o.line) });
+    } else {
+      hunkIdx++;
+      const oldLines = [];
+      const newLines = [];
+      for (const o of run.ops) {
+        if (o.type === 'equal') {
+          oldLines.push(o.line);
+          newLines.push(o.line);
+        } else if (o.type === 'del') {
+          oldLines.push(o.line);
+        } else if (o.type === 'add') {
+          newLines.push(o.line);
+        }
+      }
+      segments.push({
+        type: 'hunk',
+        id: `hunk-${hunkIdx}`,
+        hunkNumber: hunkIdx,
+        status: 'pending',
+        ops: run.ops,
+        oldLines,
+        newLines,
+        startLine: 1,
+        endLine: 1,
+      });
+    }
+  }
+  return segments;
+}
+
+function recomposeFromSegments(segments) {
+  const outLines = [];
+  let currentLine = 1;
+  for (const seg of segments) {
+    if (seg.type === 'equal') {
+      outLines.push(...seg.lines);
+      currentLine += seg.lines.length;
+    } else {
+      const emitted = seg.status === 'rejected' ? seg.oldLines : seg.newLines;
+      seg.startLine = currentLine;
+      seg.endLine = Math.max(currentLine, currentLine + emitted.length - 1);
+      outLines.push(...emitted);
+      currentLine += emitted.length;
+    }
+  }
+  return outLines.join('\n');
+}
+
+function renderVfsReviewDecorations(review) {
+  if (!review?.editor) return;
+  clearReviewVisuals(review);
+  const ed = review.editor;
+  const segments = review.segments || [];
+  const totalHunks = segments.filter(s => s.type === 'hunk').length;
+  const decorations = [];
+  const viewZoneSpecs = [];
+
+  recomposeFromSegments(segments);
+
+  let cursorLine = 1;
+  for (const seg of segments) {
+    if (seg.type === 'equal') {
+      cursorLine += seg.lines.length;
+      continue;
+    }
+    const emitted = seg.status === 'rejected' ? seg.oldLines : seg.newLines;
+    if (seg.status !== 'pending') {
+      cursorLine += emitted.length;
+      continue;
+    }
+
+    const hunkStart = cursorLine;
+    let localLine = cursorLine;
+    let activeDelBlock = null;
+    const hunkDelBlocks = [];
+
+    for (const op of seg.ops) {
+      if (op.type === 'del') {
+        if (activeDelBlock && activeDelBlock.afterLine === localLine - 1) {
+          activeDelBlock.lines.push(op.line);
+        } else {
+          activeDelBlock = { afterLine: localLine - 1, lines: [op.line] };
+          hunkDelBlocks.push(activeDelBlock);
+        }
+      } else if (op.type === 'add') {
+        activeDelBlock = null;
+        decorations.push({
+          range: new monaco.Range(localLine, 1, localLine, 1),
+          options: {
+            isWholeLine: true,
+            className: 'inline-diff-add',
+            linesDecorationsClassName: 'inline-diff-add-gutter',
+            overviewRuler: { color: '#30d158', position: monaco.editor.OverviewRulerPosition.Right },
+          },
+        });
+        localLine++;
+      } else {
+        activeDelBlock = null;
+        localLine++;
+      }
+    }
+
+    const lensNode = document.createElement('div');
+    lensNode.className = 'ox-hunk-lens';
+    lensNode.innerHTML = `
+      <span class="ox-hunk-badge">Hunk ${seg.hunkNumber} of ${totalHunks}</span>
+      <button type="button" class="ox-hunk-btn ox-hunk-accept" title="Accept this hunk (Alt+Shift+Y)">✓ Accept Hunk</button>
+      <button type="button" class="ox-hunk-btn ox-hunk-reject" title="Reject this hunk (Alt+Shift+N)">✕ Reject Hunk</button>
+    `;
+    lensNode.querySelector('.ox-hunk-accept')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      acceptVfsHunk(review.filePath, seg.id);
+    });
+    lensNode.querySelector('.ox-hunk-reject')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      rejectVfsHunk(review.filePath, seg.id);
+    });
+    viewZoneSpecs.push({
+      afterLineNumber: Math.max(0, hunkStart - 1),
+      heightInPx: 26,
+      domNode: lensNode,
+      suppressMouseDown: false,
+    });
+
+    for (const blk of hunkDelBlocks) {
+      const domNode = document.createElement('div');
+      domNode.className = 'inline-diff-del-zone';
+      for (const l of blk.lines) {
+        const lineEl = document.createElement('div');
+        lineEl.className = 'inline-diff-del-zone-line';
+        lineEl.textContent = `- ${l}`;
+        domNode.appendChild(lineEl);
+      }
+      viewZoneSpecs.push({
+        afterLineNumber: Math.max(0, blk.afterLine),
+        heightInLines: blk.lines.length,
+        domNode,
+        suppressMouseDown: true,
+      });
+    }
+
+    cursorLine += emitted.length;
+  }
+
+  const viewZoneIds = [];
+  if (viewZoneSpecs.length > 0) {
+    ed.changeViewZones((accessor) => {
+      for (const spec of viewZoneSpecs) {
+        viewZoneIds.push(accessor.addZone(spec));
+      }
+    });
+  }
+
+  review.decorations = ed.deltaDecorations([], decorations);
+  review.viewZoneIds = viewZoneIds;
+  review.hunks = segments.filter(s => s.type === 'hunk' && s.status === 'pending');
+}
+
+export async function acceptVfsHunk(filePath, hunkId) {
+  const rk = findReviewKey(filePath);
+  const review = rk ? pendingVfsReviews.get(rk) : null;
+  if (!review) return;
+  const hunk = (review.segments || []).find(s => s.type === 'hunk' && s.id === hunkId);
+  if (!hunk) return;
+  hunk.status = 'accepted';
+
+  const remaining = (review.segments || []).filter(s => s.type === 'hunk' && s.status === 'pending');
+  if (remaining.length === 0) {
+    const composed = recomposeFromSegments(review.segments);
+    await acceptVfsFile(review.filePath, { newContent: composed });
+    return;
+  }
+  renderVfsReviewDecorations(review);
+  updateVfsReviewBarUI(review.filePath);
+}
+
+export async function rejectVfsHunk(filePath, hunkId) {
+  const rk = findReviewKey(filePath);
+  const review = rk ? pendingVfsReviews.get(rk) : null;
+  if (!review) return;
+  const hunk = (review.segments || []).find(s => s.type === 'hunk' && s.id === hunkId);
+  if (!hunk) return;
+  hunk.status = 'rejected';
+
+  const allHunks = (review.segments || []).filter(s => s.type === 'hunk');
+  const allRejected = allHunks.length > 0 && allHunks.every(s => s.status === 'rejected');
+  if (allRejected) {
+    await rejectVfsFile(review.filePath, { oldContent: review.oldContent, isNew: review.isNew });
+    return;
+  }
+
+  const partialContent = recomposeFromSegments(review.segments);
+  const model = review.editor?.getModel() || editorModels.get(review.filePath);
+  if (model) {
+    applyContentVersionLocked(model, partialContent);
+  }
+  review.newContent = partialContent;
+
+  try {
+    const { invoke } = await import('../services/tauri.js');
+    await invoke('vfs_write_file', { path: review.filePath, content: partialContent }).catch(async () => {
+      await invoke('save_file', {
+        path: review.filePath,
+        content: partialContent,
+        description: 'Partial hunk rejection sync',
+      });
+    });
+  } catch (_) {}
+
+  const remaining = allHunks.filter(s => s.status === 'pending');
+  if (remaining.length === 0) {
+    await acceptVfsFile(review.filePath, { newContent: partialContent });
+    return;
+  }
+  renderVfsReviewDecorations(review);
+  updateVfsReviewBarUI(review.filePath);
+}
+
 export function showVfsFileReview(filePath, oldContent, newContent, diff = null) {
   const filename = filePath.split(/[/\\]/).pop();
   const isNew = Boolean(diff?.status === 'Created' || (!oldContent && diff?.original_content == null));
 
-  // 1. Open or focus file tab with the new proposed content (version-locked)
   openFileInTab({
     name: filename,
     path: filePath,
@@ -4598,122 +5446,40 @@ export function showVfsFileReview(filePath, oldContent, newContent, diff = null)
   const model = ed?.getModel();
   if (!ed || !model) return;
 
-  // Clear previous review decorations and view zones for this path
   const existingKey = findReviewKey(filePath);
   if (existingKey) {
     clearReviewVisuals(pendingVfsReviews.get(existingKey));
   }
 
-  // 2. Compute LCS line diff for inline green (+) lines & red (-) view zones
   const oldLines = (oldContent || '') === '' ? [] : (oldContent || '').split('\n');
   const newLines = (newContent || '').split('\n');
   const ops = computeLineDiffOps(oldLines, newLines);
+  const segments = buildDiffSegments(ops);
+  const addedCount = ops.filter(o => o.type === 'add').length;
+  const deletedCount = ops.filter(o => o.type === 'del').length;
 
-  const decorations = [];
-  const hunks = [];
-  const delBlocks = []; // { afterNewLine, lines: [] }
-  let currentHunk = null;
-  let addedCount = 0;
-  let deletedCount = 0;
-  let activeDelBlock = null;
-
-  for (const op of ops) {
-    if (op.type === 'del') {
-      deletedCount++;
-      if (activeDelBlock && activeDelBlock.afterNewLine === op.afterNewLine) {
-        activeDelBlock.lines.push(op.line);
-      } else {
-        activeDelBlock = { afterNewLine: op.afterNewLine, lines: [op.line] };
-        delBlocks.push(activeDelBlock);
-      }
-    } else {
-      activeDelBlock = null;
-      if (op.type === 'add') {
-        addedCount++;
-        const lineNum = op.newLineNum;
-        decorations.push({
-          range: new monaco.Range(lineNum, 1, lineNum, 1),
-          options: {
-            isWholeLine: true,
-            className: 'inline-diff-add',
-            linesDecorationsClassName: 'inline-diff-add-gutter',
-            overviewRuler: {
-              color: '#30d158',
-              position: monaco.editor.OverviewRulerPosition.Right,
-            },
-          },
-        });
-
-        if (!currentHunk) {
-          currentHunk = { startLine: lineNum, endLine: lineNum, hunkIndex: hunks.length };
-        } else if (currentHunk.endLine === lineNum - 1) {
-          currentHunk.endLine = lineNum;
-        } else {
-          hunks.push(currentHunk);
-          currentHunk = { startLine: lineNum, endLine: lineNum, hunkIndex: hunks.length };
-        }
-      }
-    }
-  }
-  if (currentHunk) hunks.push(currentHunk);
-
-  // Add overview ruler markers for deleted blocks and render inline red ViewZones
-  const viewZoneIds = [];
-  if (delBlocks.length > 0) {
-    for (const blk of delBlocks) {
-      const anchor = Math.min(Math.max(1, blk.afterNewLine + 1), Math.max(1, newLines.length));
-      decorations.push({
-        range: new monaco.Range(anchor, 1, anchor, 1),
-        options: {
-          overviewRuler: {
-            color: '#ff453a',
-            position: monaco.editor.OverviewRulerPosition.Right,
-          },
-        },
-      });
-    }
-    ed.changeViewZones((accessor) => {
-      for (const blk of delBlocks) {
-        const domNode = document.createElement('div');
-        domNode.className = 'inline-diff-del-zone';
-        for (const l of blk.lines) {
-          const lineEl = document.createElement('div');
-          lineEl.className = 'inline-diff-del-zone-line';
-          lineEl.textContent = `- ${l}`;
-          domNode.appendChild(lineEl);
-        }
-        const zid = accessor.addZone({
-          afterLineNumber: blk.afterNewLine,
-          heightInLines: blk.lines.length,
-          domNode,
-          suppressMouseDown: true,
-        });
-        viewZoneIds.push(zid);
-      }
-    });
-  }
-
-  // Apply decorations
-  const appliedDecorations = ed.deltaDecorations([], decorations);
-
-  pendingVfsReviews.set(filePath, {
+  const reviewObj = {
     filePath,
     oldContent: oldContent || '',
     newContent: newContent || '',
     isNew,
     versionId: model.getVersionId(),
-    decorations: appliedDecorations,
-    viewZoneIds,
+    decorations: [],
+    viewZoneIds: [],
     editor: ed,
     addedCount,
     deletedCount,
-    hunks,
+    segments,
+    hunks: [],
     oldLinesChunk: [oldContent || ''],
-  });
+  };
 
-  // Reveal first changed line
-  if (decorations.length > 0) {
-    ed.revealLineInCenter(decorations[0].range.startLineNumber);
+  pendingVfsReviews.set(filePath, reviewObj);
+  renderVfsReviewDecorations(reviewObj);
+
+  if (reviewObj.decorations.length > 0) {
+    const firstHunk = segments.find(s => s.type === 'hunk');
+    if (firstHunk) ed.revealLineInCenter(firstHunk.startLine);
   }
 
   updateVfsReviewBarUI(filePath);

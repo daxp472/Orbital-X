@@ -1389,6 +1389,211 @@ body.theme-light .settings-sidebar,
   opacity: 0.84;
 }
 
+/* Next-Edit Inline Replacement & Tab-to-Jump Target Styles */
+.ox-next-edit-replace {
+  background: rgba(239, 68, 68, 0.16);
+  text-decoration: line-through;
+  text-decoration-color: rgba(248, 113, 113, 0.85);
+  border-radius: 2px;
+}
+.ox-jump-target-line {
+  background: rgba(79, 124, 255, 0.12);
+}
+.ox-jump-target-gutter {
+  border-left: 3px solid var(--color-primary, #4f7cff);
+  background: rgba(79, 124, 255, 0.28);
+}
+.ox-next-edit-jump-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--bg-elevated, #161a23);
+  border: 1px solid rgba(79, 124, 255, 0.45);
+  color: var(--text-primary, #e2e8f0);
+  font-size: 11px;
+  font-weight: 500;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  white-space: nowrap;
+  z-index: 40;
+}
+.ox-jump-kbd {
+  background: rgba(79, 124, 255, 0.2);
+  color: #7aa2ff;
+  border: 1px solid rgba(79, 124, 255, 0.4);
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* Per-Hunk Inline Accept / Reject Action Lens */
+.ox-hunk-lens {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  margin-left: 8px;
+  height: 22px;
+  background: var(--bg-elevated, #161a23);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 5px;
+  font-size: 11px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  z-index: 25;
+}
+.ox-hunk-badge {
+  color: var(--text-muted, #94a3b8);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  margin-right: 2px;
+}
+.ox-hunk-btn {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 16px;
+}
+.ox-hunk-accept {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(34, 197, 94, 0.4);
+  color: #22c55e;
+}
+.ox-hunk-accept:hover {
+  background: rgba(34, 197, 94, 0.28);
+}
+.ox-hunk-reject {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #ef4444;
+}
+.ox-hunk-reject:hover {
+  background: rgba(239, 68, 68, 0.28);
+}
+
+/* Inline Peek Widget (Alt+F12 / Shift+F12) & Auto-Import Pill */
+.ox-peek-zone {
+  background: var(--bg-elevated, #161a23);
+  border: 1px solid rgba(79, 124, 255, 0.35);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  height: 224px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  margin: 2px 8px;
+}
+.ox-peek-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  background: rgba(79, 124, 255, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 11px;
+}
+.ox-peek-hdr-actions { display: flex; gap: 6px; }
+.ox-peek-body {
+  display: grid;
+  grid-template-columns: 1fr 220px;
+  flex: 1;
+  min-height: 0;
+}
+.ox-peek-code {
+  margin: 0;
+  padding: 6px 10px;
+  overflow: auto;
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  line-height: 18px;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+.ox-peek-line { display: flex; gap: 10px; white-space: pre; }
+.ox-peek-line.is-hit { background: rgba(79, 124, 255, 0.2); }
+.ox-peek-ln { color: var(--text-muted, #64748b); width: 32px; text-align: right; user-select: none; }
+.ox-peek-list {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  padding: 4px;
+  gap: 2px;
+}
+.ox-peek-item {
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary, #cbd5e1);
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  cursor: pointer;
+}
+.ox-peek-item:hover { background: rgba(255, 255, 255, 0.06); }
+.ox-peek-item.active { background: rgba(79, 124, 255, 0.22); color: #93c5fd; }
+
+.ox-auto-import-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--bg-elevated, #161a23);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  color: var(--text-primary, #e2e8f0);
+  font-size: 11px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+/* Ctrl+K Quick-Action Chips & Multi-Turn Refinement Actions */
+.ox-inline-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.ox-inline-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(79, 124, 255, 0.14);
+  border: 1px solid rgba(79, 124, 255, 0.32);
+  color: #93c5fd;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.ox-inline-chip:hover { background: rgba(79, 124, 255, 0.25); }
+.ox-inline-refine-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+.ox-inline-accept {
+  background: rgba(34, 197, 94, 0.18);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  color: #22c55e;
+}
+.ox-inline-reject {
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #ef4444;
+}
+.ox-file-line-link {
+  color: #60a5fa;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  cursor: pointer;
+}
+.ox-file-line-link:hover {
+  color: #93c5fd;
+  text-decoration-style: solid;
+}
+
 /* ==========================================================================
    Outline & Timeline sections (FIX 9)
    ========================================================================== */
