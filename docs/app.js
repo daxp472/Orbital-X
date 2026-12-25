@@ -18,6 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initGitHubReleaseSync();
   initDocsSearch();
   initKeyboardShortcutsSheet();
+  initChangelogTimeline();
 });
 
 
@@ -1198,4 +1199,241 @@ function initKeyboardShortcutsSheet() {
   });
 
   setOs(detectOs());
+}
+
+// 13. Versioned Changelog Timeline & Category Filter (whats-new.html #69)
+async function initChangelogTimeline() {
+  const section = document.getElementById('changelog-timeline');
+  if (!section) return;
+
+  const listEl = document.getElementById('timeline-list');
+  const emptyEl = document.getElementById('timeline-empty');
+  const emptyTitleEl = document.getElementById('timeline-empty-title');
+  const emptyDescEl = document.getElementById('timeline-empty-desc');
+  const countEl = document.getElementById('timeline-count');
+  const statusEl = document.getElementById('timeline-status');
+  const expandAllBtn = document.getElementById('timeline-expand-all');
+  const collapseAllBtn = document.getElementById('timeline-collapse-all');
+  const resetBtn = document.getElementById('timeline-reset-btn');
+  const filterBtns = Array.from(section.querySelectorAll('.timeline-filter-pill[data-timeline-category]'));
+
+  if (!listEl) return;
+
+  const VALID_CATEGORIES = new Set(['all', 'ai', 'editor', 'security']);
+  let activeCategory = 'all';
+  let releases = [];
+
+  const announce = (msg) => {
+    if (statusEl) statusEl.textContent = msg;
+  };
+
+  const escapeHtml = (value) => String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+  const formatReleaseDate = (isoDate) => {
+    if (!isoDate || typeof isoDate !== 'string') return '';
+    const parsed = new Date(`${isoDate}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime())) return isoDate;
+    return parsed.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  };
+
+  const showEmptyState = (title, desc) => {
+    listEl.hidden = true;
+    if (emptyTitleEl && title) emptyTitleEl.textContent = title;
+    if (emptyDescEl && desc) emptyDescEl.textContent = desc;
+    if (emptyEl) emptyEl.hidden = false;
+    if (countEl) countEl.textContent = '0 releases';
+  };
+
+  const setEntryExpanded = (entry, expanded) => {
+    const toggleBtn = entry.querySelector('.timeline-toggle-btn');
+    const notesEl = entry.querySelector('.timeline-notes');
+    const labelEl = entry.querySelector('.timeline-toggle-label');
+    if (!toggleBtn || !notesEl) return;
+    toggleBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    notesEl.hidden = !expanded;
+    if (labelEl) {
+      labelEl.textContent = expanded ? 'Hide Notes' : 'Release Notes';
+    }
+  };
+
+  const renderTimeline = () => {
+    listEl.textContent = '';
+
+    if (!Array.isArray(releases) || releases.length === 0) {
+      showEmptyState('No release notes available', 'Structured release metadata in version.json is empty or unavailable.');
+      announce('No release notes available.');
+      return;
+    }
+
+    releases.forEach((rel, idx) => {
+      const version = typeof rel?.version === 'string' && rel.version.trim() ? rel.version.trim() : `v0.${idx}.0`;
+      const safeId = version.replace(/[^a-z0-9_-]/gi, '-');
+      const items = Array.isArray(rel?.items) ? rel.items : [];
+      const expanded = Boolean(rel?.expandedByDefault);
+
+      const entry = document.createElement('article');
+      entry.className = `timeline-entry${rel?.isModernEra ? ' is-modern' : ''}`;
+      entry.dataset.version = version;
+      entry.dataset.defaultExpanded = expanded ? 'true' : 'false';
+
+      const notesHtml = items.map((item) => {
+        const cat = VALID_CATEGORIES.has(item?.category) && item.category !== 'all' ? item.category : 'editor';
+        const catLabel = item?.categoryLabel || (cat === 'ai' ? 'AI & Agent' : cat === 'security' ? 'Rust & Security' : 'Editor & UI');
+        return `
+          <div class="timeline-note-item" data-note-category="${escapeHtml(cat)}">
+            <span class="timeline-cat-badge is-${escapeHtml(cat)}">${escapeHtml(catLabel)}</span>
+            <h4 class="timeline-note-title">${escapeHtml(item?.title || 'Release update')}</h4>
+            <p class="timeline-note-detail">${escapeHtml(item?.detail || '')}</p>
+          </div>
+        `;
+      }).join('');
+
+      entry.innerHTML = `
+        <span class="timeline-marker" aria-hidden="true"></span>
+        <div class="timeline-entry-top">
+          <div class="timeline-entry-meta">
+            <div class="timeline-badges">
+              <span class="timeline-version-tag">${escapeHtml(version)}</span>
+              ${rel?.tierLabel ? `<span class="timeline-era-badge">${escapeHtml(rel.tierLabel)}</span>` : ''}
+              ${rel?.date ? `<time class="timeline-date" datetime="${escapeHtml(rel.date)}">${escapeHtml(formatReleaseDate(rel.date))}</time>` : ''}
+            </div>
+            <h3 class="timeline-entry-title">${escapeHtml(rel?.title || `${version} Release`)}</h3>
+            <p class="timeline-entry-summary">${escapeHtml(rel?.summary || '')}</p>
+          </div>
+          <button
+            type="button"
+            class="timeline-toggle-btn"
+            aria-expanded="${expanded ? 'true' : 'false'}"
+            aria-controls="timeline-notes-${escapeHtml(safeId)}"
+          >
+            <span class="timeline-toggle-label">${expanded ? 'Hide Notes' : 'Release Notes'}</span>
+            <svg class="timeline-toggle-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+        </div>
+        <div class="timeline-notes" id="timeline-notes-${escapeHtml(safeId)}" ${expanded ? '' : 'hidden'}>
+          ${notesHtml}
+        </div>
+      `;
+
+      const toggleBtn = entry.querySelector('.timeline-toggle-btn');
+      toggleBtn?.addEventListener('click', () => {
+        const isOpen = toggleBtn.getAttribute('aria-expanded') === 'true';
+        setEntryExpanded(entry, !isOpen);
+        announce(`${version} release notes ${!isOpen ? 'expanded' : 'collapsed'}.`);
+      });
+
+      listEl.appendChild(entry);
+    });
+
+    applyCategoryFilter(activeCategory);
+  };
+
+  const applyCategoryFilter = (requestedCategory) => {
+    const normalized = typeof requestedCategory === 'string' ? requestedCategory.trim().toLowerCase() : 'all';
+    activeCategory = VALID_CATEGORIES.has(normalized) ? normalized : 'all';
+
+    filterBtns.forEach((btn) => {
+      const isSelected = btn.dataset.timelineCategory === activeCategory;
+      btn.classList.toggle('is-active', isSelected);
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    });
+
+    const entries = Array.from(listEl.querySelectorAll('.timeline-entry'));
+    let visibleReleases = 0;
+    let visibleNotes = 0;
+
+    entries.forEach((entry) => {
+      const notes = Array.from(entry.querySelectorAll('.timeline-note-item'));
+      let matchesInEntry = 0;
+
+      notes.forEach((note) => {
+        const cat = note.dataset.noteCategory;
+        const match = activeCategory === 'all' || cat === activeCategory;
+        note.hidden = !match;
+        if (match) matchesInEntry += 1;
+      });
+
+      const showEntry = matchesInEntry > 0;
+      entry.hidden = !showEntry;
+      if (showEntry) {
+        visibleReleases += 1;
+        visibleNotes += matchesInEntry;
+        const shouldExpand = activeCategory !== 'all' || entry.dataset.defaultExpanded === 'true';
+        setEntryExpanded(entry, shouldExpand);
+      }
+    });
+
+    if (visibleReleases === 0) {
+      showEmptyState(
+        'No release highlights match this filter',
+        'Try another category or reset to All to inspect the complete Orbital X version history.'
+      );
+      announce('No release highlights match the active category.');
+      return;
+    }
+
+    listEl.hidden = false;
+    if (emptyEl) emptyEl.hidden = true;
+    if (countEl) {
+      countEl.textContent = `${visibleReleases} release${visibleReleases === 1 ? '' : 's'} · ${visibleNotes} highlight${visibleNotes === 1 ? '' : 's'}`;
+    }
+    announce(`Showing ${visibleReleases} releases and ${visibleNotes} highlights.`);
+  };
+
+  filterBtns.forEach((btn, idx) => {
+    btn.addEventListener('click', () => applyCategoryFilter(btn.dataset.timelineCategory));
+    btn.addEventListener('keydown', (event) => {
+      let nextIdx = null;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+        nextIdx = (idx + 1) % filterBtns.length;
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+        nextIdx = (idx - 1 + filterBtns.length) % filterBtns.length;
+      } else if (event.key === 'Home') {
+        nextIdx = 0;
+      } else if (event.key === 'End') {
+        nextIdx = filterBtns.length - 1;
+      }
+      if (nextIdx !== null) {
+        event.preventDefault();
+        filterBtns[nextIdx].focus();
+        applyCategoryFilter(filterBtns[nextIdx].dataset.timelineCategory);
+      }
+    });
+  });
+
+  expandAllBtn?.addEventListener('click', () => {
+    listEl.querySelectorAll('.timeline-entry:not([hidden])').forEach((entry) => setEntryExpanded(entry, true));
+    announce('Expanded all visible release notes.');
+  });
+
+  collapseAllBtn?.addEventListener('click', () => {
+    listEl.querySelectorAll('.timeline-entry:not([hidden])').forEach((entry) => setEntryExpanded(entry, false));
+    announce('Collapsed all visible release notes.');
+  });
+
+  resetBtn?.addEventListener('click', () => {
+    applyCategoryFilter('all');
+    filterBtns[0]?.focus();
+  });
+
+  try {
+    const res = await fetch('version.json');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const payload = await res.json();
+    releases = Array.isArray(payload?.releases) ? payload.releases : [];
+  } catch (err) {
+    console.warn('Could not load version.json timeline:', err);
+    releases = [];
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const initialCat = params.get('category') || 'all';
+  activeCategory = VALID_CATEGORIES.has(initialCat.toLowerCase()) ? initialCat.toLowerCase() : 'all';
+  renderTimeline();
 }

@@ -47,7 +47,7 @@
     <div class="container">
       <div class="download-os-pill">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-        <span>Release Highlights • <strong data-gh-tag>v2.7.0</strong></span>
+        <span>v2.5.2+ Highlights &amp; Changelog • <strong data-gh-tag>v2.7.0</strong></span>
       </div>
 
       <h1 style="font-size: 2.8rem; font-weight: 800; letter-spacing: -0.03em; margin-bottom: 16px;">
@@ -220,236 +220,41 @@
         </div>
       </div>
 
-      <!-- Feature 1: Frameless Desktop Window & Windows 11 Controls -->
-      <div class="whatsnew-card">
-        <div>
-          <div class="whatsnew-header">
-            <div class="whatsnew-icon-box">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="2" y="3" width="20" height="18" rx="2"></rect>
-                <line x1="2" y1="9" x2="22" y2="9"></line>
-                <line x1="16" y1="5" x2="16.01" y2="5"></line>
-                <line x1="19" y1="5" x2="19.01" y2="5"></line>
-              </svg>
-            </div>
-            <div>
-              <div class="whatsnew-pill">Desktop Shell &amp; Craft</div>
-              <div class="whatsnew-title">Frameless Desktop Window &amp; Full-Height Controls</div>
-            </div>
-          </div>
-
-          <div class="whatsnew-points">
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">What's New:</span>
-              <span>Eliminated redundant native OS titlebar frames using Tauri 2 frameless window architecture (<code>decorations: false</code>) with native Windows drop shadow and resize borders.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">What Changed:</span>
-              <span>Minimize, Maximize, and Close buttons span the full 36px titlebar height (<code>width: 46px; height: 100%</code>) flush to the top-right corner, obeying Fitts's law. Added dynamic Maximize (<code>□</code>) vs Restore (<code>❐</code>) vector icons with double-click maximize and OS shortcut sync.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">How It Helps:</span>
-              <span>Enjoy a clean, seamless desktop appearance indistinguishable in quality from Cursor, Antigravity, and Windows 11 native applications.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">Why It Matters:</span>
-              <span>A unified custom top bar maximizes vertical editing canvas while ensuring window management feels immediate and native.</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Feature 2: Unified Theme Token Engine & Light Theme Parity -->
-      <div class="whatsnew-card">
-        <div>
-          <div class="whatsnew-header">
-            <div class="whatsnew-icon-box">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="5"></circle>
-                <line x1="12" y1="1" x2="12" y2="3"></line>
-                <line x1="12" y1="21" x2="12" y2="23"></line>
-                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
-                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
-                <line x1="1" y1="12" x2="3" y2="12"></line>
-                <line x1="21" y1="12" x2="23" y2="12"></line>
-              </svg>
-            </div>
-            <div>
-              <div class="whatsnew-pill">Theme Token Engine</div>
-              <div class="whatsnew-title">Unified CSS Tokens &amp; 100% Light Theme Parity</div>
-            </div>
-          </div>
-
-          <div class="whatsnew-points">
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">What's New:</span>
-              <span>Complete color tokenization replacing hardcoded dark hex colors with semantic CSS custom properties across the entire IDE.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">What Changed:</span>
-              <span>Knowledge &amp; Memory Directory, Notifications, Command Palette, and Shortcuts modal now have 100% contrast parity in Orbit Light and Nebula Light themes.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">How It Helps:</span>
-              <span>Work comfortably in bright daytime environments with crisp, legible typography and high-contrast UI components.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">Why It Matters:</span>
-              <span>Professional developers require reliable day and night theme support with zero unreadable text or low-contrast borders.</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Feature 3: Claude-Grade Notification System -->
-      <div class="whatsnew-card">
-        <div>
-          <div class="whatsnew-header">
-            <div class="whatsnew-icon-box">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
-                <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
-              </svg>
-            </div>
-            <div>
-              <div class="whatsnew-pill">Notification Architecture</div>
-              <div class="whatsnew-title">Claude-Grade Floating Notification Stack</div>
-            </div>
-          </div>
-
-          <div class="whatsnew-points">
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">What's New:</span>
-              <span>Anchored bottom-right floating stack (<code>bottom: 34px; right: 16px;</code>) with max 3 concurrent cards, subtle glass surfaces, and colored category accent stripes.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">What Changed:</span>
-              <span>Routine AST indexer syncs and 3-second draft saves route silently to activity history without popping up intrusive toasts.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">How It Helps:</span>
-              <span>Stay informed on tool completions and git operations without visual clutter or notification fatigue.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">Why It Matters:</span>
-              <span>Clear notification hierarchy keeps you in deep flow while maintaining full auditability in the Activity Center.</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Feature 4: Live Thinking Accordion & Zero-Flicker Streaming -->
-      <div class="whatsnew-card">
-        <div>
-          <div class="whatsnew-header">
-            <div class="whatsnew-icon-box">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10"></circle>
-                <polyline points="12 6 12 12 16 14"></polyline>
-              </svg>
-            </div>
-            <div>
-              <div class="whatsnew-pill">AI Reasoning &amp; Streaming</div>
-              <div class="whatsnew-title">Live &lt;think&gt; Accordion &amp; Zero-Flicker Markdown</div>
-            </div>
-          </div>
-
-          <div class="whatsnew-points">
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">What's New:</span>
-              <span>Live 100ms wall-clock timer for local reasoning models (<code>Thinking… 1.8s</code>) that smoothly auto-collapses into a summary badge (<code>Thought for 4.2s ▾</code>).</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">What Changed:</span>
-              <span>Incremental markdown streaming appends cleanly to the DOM without layout shifts, jitter, or jarring end-of-turn innerHTML replacements.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">How It Helps:</span>
-              <span>Monitor local LLM cognitive speed and latency in real time with an accordion that stays out of the way once complete.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">Why It Matters:</span>
-              <span>Transparent visibility into model reasoning steps with distraction-free presentation of final code answers.</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Feature 5: Monaco Smart Code Actions & Inline Hunk Reviews -->
-      <div class="whatsnew-card">
-        <div>
-          <div class="whatsnew-header">
-            <div class="whatsnew-icon-box">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polyline points="16 18 22 12 16 6"></polyline>
-                <polyline points="8 6 2 12 8 18"></polyline>
-              </svg>
-            </div>
-            <div>
-              <div class="whatsnew-pill">Monaco Editor Integration</div>
-              <div class="whatsnew-title">Smart Code Actions &amp; Hunk-Level Diff Acceptance</div>
-            </div>
-          </div>
-
-          <div class="whatsnew-points">
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">What's New:</span>
-              <span>Fenced code blocks in agent messages now include 1-click <code>[Apply to File]</code> and <code>[Insert at Cursor]</code> smart actions.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">What Changed:</span>
-              <span>Monaco diff reviews support hunk-level <code>[✓ Accept | ✕ Reject]</code> controls directly in the editor buffer. Prompt history navigation via <code>ArrowUp</code>/<code>ArrowDown</code>.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">How It Helps:</span>
-              <span>Apply code suggestions instantly into your active files without manual copying, pasting, or full-file overrides.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">Why It Matters:</span>
-              <span>Accelerates code review cycles and prevents accidental overrides of adjacent user edits.</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Feature 6: Right-Side Dock Stabilization & Cleaned Tab Bar -->
-      <div class="whatsnew-card">
-        <div>
-          <div class="whatsnew-header">
-            <div class="whatsnew-icon-box">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="3" y="3" width="18" height="18" rx="2"></rect>
-                <line x1="15" y1="3" x2="15" y2="21"></line>
-              </svg>
-            </div>
-            <div>
-              <div class="whatsnew-pill">Workspace Layout</div>
-              <div class="whatsnew-title">Right-Side Dock Stabilization &amp; Cleaned Tab Bar</div>
-            </div>
-          </div>
-
-          <div class="whatsnew-points">
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">What's New:</span>
-              <span>Enforced 320px minimum width guardrail on the Agent AI Dock so it never squishes into a hairline vertical strip.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">What Changed:</span>
-              <span>Removed orphan split glyphs from the empty tab bar, relocating split editor controls neatly to the right-hand action bar with native SVGs.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">How It Helps:</span>
-              <span>Enjoy balanced, symmetrical panels on both left and right sides with zero UI distortion or stray characters.</span>
-            </div>
-            <div class="whatsnew-point-row">
-              <span class="whatsnew-point-label">Why It Matters:</span>
-              <span>A robust layout foundation prevents accidental panel collapse and delivers a pristine IDE canvas.</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
     </div>
+
+    <!-- Versioned Changelog Timeline (#69) -->
+    <section class="whatsnew-timeline-section" id="changelog-timeline" aria-labelledby="changelog-timeline-heading">
+      <div class="whatsnew-timeline-header">
+        <span class="v252-spotlight-pill">Multi-Version Release Timeline · v2.5.2+ &amp; Prior Releases</span>
+        <h2 id="changelog-timeline-heading">Versioned Changelog Timeline</h2>
+        <p>Browse every Orbital X release loaded dynamically from structured release metadata. Filter highlights by area or expand individual versions for full technical notes.</p>
+      </div>
+
+      <div class="timeline-toolbar">
+        <div class="timeline-filters" role="group" aria-label="Filter release highlights by category">
+          <button type="button" class="timeline-filter-pill is-active" aria-pressed="true" data-timeline-category="all">All</button>
+          <button type="button" class="timeline-filter-pill" aria-pressed="false" data-timeline-category="ai">AI &amp; Agent</button>
+          <button type="button" class="timeline-filter-pill" aria-pressed="false" data-timeline-category="editor">Editor &amp; UI</button>
+          <button type="button" class="timeline-filter-pill" aria-pressed="false" data-timeline-category="security">Rust &amp; Security</button>
+        </div>
+
+        <div class="timeline-toolbar-actions">
+          <span class="timeline-count-badge" id="timeline-count">Loading releases…</span>
+          <button type="button" class="timeline-action-btn" id="timeline-expand-all">Expand All</button>
+          <button type="button" class="timeline-action-btn" id="timeline-collapse-all">Collapse All</button>
+        </div>
+      </div>
+
+      <div id="timeline-status" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+      <div class="timeline-list" id="timeline-list"></div>
+
+      <div class="timeline-empty" id="timeline-empty" hidden>
+        <p class="timeline-empty-title" id="timeline-empty-title">No release highlights match this filter</p>
+        <p class="timeline-empty-desc" id="timeline-empty-desc">Reset to All to view the full Orbital X version history.</p>
+        <button type="button" class="timeline-action-btn" id="timeline-reset-btn">Show All Releases</button>
+      </div>
+    </section>
 
     <!-- Call to action block -->
     <div style="margin-top: 60px; padding: 40px; background: linear-gradient(135deg, rgba(13, 18, 28, 0.9) 0%, rgba(22, 28, 42, 0.8) 100%); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); text-align: center;">
