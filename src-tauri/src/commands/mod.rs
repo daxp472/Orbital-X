@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod doctor;
 pub mod engines;
+pub mod git;
 pub mod lsp;
 pub mod mcp;
 pub mod policy;

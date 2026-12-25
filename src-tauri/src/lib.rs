@@ -428,7 +428,14 @@ pub fn run() {
             commands::engines::engine_extract_and_validate_code,
             commands::engines::engine_repair_json_args,
             commands::engines::engine_format_recovery,
-            commands::engines::engine_reconcile_tasks
+            commands::engines::engine_reconcile_tasks,
+            commands::git::git_analyze_changes,
+            commands::git::git_smart_commit,
+            commands::git::git_create_worktree,
+            commands::git::git_list_worktrees,
+            commands::git::git_cleanup_worktree,
+            commands::git::git_generate_pr_brief,
+            commands::git::git_bind_worktree_session
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
