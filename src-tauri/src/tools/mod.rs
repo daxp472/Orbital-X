@@ -398,6 +398,8 @@ impl ToolRegistry {
             "query_code_graph",
             "get_project_structure",
             "run_command",
+            "inspect_agent_terminals",
+            "kill_agent_terminal",
             "git_status",
             "git_diff",
             "run_diagnostics",

@@ -537,7 +537,8 @@ impl PolicyEngine {
                         }
                     }
                     // Diagnostics and safe validation tools
-                    "get_diagnostics" | "validate_changes" | "run_tests" | "run_project_tests" | "git_workflow_tool" => {
+                    "get_diagnostics" | "validate_changes" | "run_tests" | "run_project_tests" | "git_workflow_tool"
+                    | "inspect_agent_terminals" | "kill_agent_terminal" => {
                         PolicyDecision {
                             allowed: true,
                             requires_approval: false,
@@ -633,7 +634,8 @@ impl PolicyEngine {
                             reason: "File modifications require user approval in Dev Mode".into(),
                         }
                     }
-                    "run_project_tests" | "git_workflow_tool" | "rename_symbol_workspace" => {
+                    "run_project_tests" | "git_workflow_tool" | "rename_symbol_workspace"
+                    | "inspect_agent_terminals" | "kill_agent_terminal" => {
                         PolicyDecision {
                             allowed: true,
                             requires_approval: false,
@@ -711,7 +713,7 @@ impl PolicyEngine {
                         }
                     }
                     // Commands
-                    "run_command" | "run_tests" | "run_build" | "run_linter" => {
+                    "run_command" | "run_tests" | "run_build" | "run_linter" | "kill_agent_terminal" => {
                         let class = CommandClassifier::classify(target);
                         match class {
                             CommandClassification::Prohibited(reason) => PolicyDecision {
@@ -728,6 +730,12 @@ impl PolicyEngine {
                             },
                         }
                     }
+                    "inspect_agent_terminals" => PolicyDecision {
+                        allowed: true,
+                        requires_approval: false,
+                        risk: ToolRisk::Low,
+                        reason: "Inspecting AI terminal slots is read-only".into(),
+                    },
                     _ => PolicyDecision {
                         allowed: true,
                         requires_approval: true,
@@ -746,7 +754,7 @@ impl PolicyEngine {
                     | "get_project_structure" | "get_project_map" | "search_context"
                     | "search_project_memory" | "list_memories" | "git_status" | "git_diff"
                     | "query_information_directory" | "set_working_directory" | "get_working_directory"
-                    | "recall_ram_context"
+                    | "recall_ram_context" | "inspect_agent_terminals"
                     | "web_search" | "fetch_page" | "list_skills" | "read_skill" => {
                         PolicyDecision {
                             allowed: true,

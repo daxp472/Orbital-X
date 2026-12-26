@@ -1352,6 +1352,30 @@ export function formatSelfHealingToolError(name, args, result) {
 }
 
 export function toolResultForContext(name, args, result) {
+  if (name === 'run_command' && result && typeof result === 'object') {
+    const outTail = String(result.stdout || '').slice(-2600);
+    const errTail = String(result.stderr || '').slice(-1200);
+    const summary = {
+      tool: 'run_command',
+      slot: result.slot ?? args?.slot ?? 1,
+      purpose: result.purpose || args?.purpose || 'Command',
+      command: result.command || args?.command || '',
+      success: Boolean(result.success),
+      exit_code: result.exit_code ?? null,
+      timed_out: Boolean(result.timed_out),
+      auto_captured_output: Boolean(result.auto_captured_output),
+      duration_ms: result.duration_ms ?? 0,
+      stdout: outTail,
+      stderr: errTail,
+    };
+    if (result.timed_out) {
+      summary.note = `Timer ended after ${result.timeout_seconds || args?.timeout_seconds || 60}s — streamed output auto-captured above.`;
+    }
+    if (result.error || (result.exit_code !== undefined && result.exit_code !== null && result.exit_code !== 0)) {
+      summary.error = formatSelfHealingToolError(name, args, result);
+    }
+    return compactToolResult(JSON.stringify(summary));
+  }
   if (result && typeof result === 'object' && (result.error !== undefined || (name === 'run_command' && result.exit_code !== undefined && result.exit_code !== 0))) {
     const healed = formatSelfHealingToolError(name, args, result);
     const payload = typeof result === 'object' ? { ...result, error: healed } : { error: healed };

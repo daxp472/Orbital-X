@@ -7,6 +7,8 @@ use tokio_util::sync::CancellationToken;
 
 pub fn register(reg: &ToolRegistry) {
     reg.register(Arc::new(RunCommandTool));
+    reg.register(Arc::new(InspectAgentTerminalsTool));
+    reg.register(Arc::new(KillAgentTerminalTool));
     reg.register(Arc::new(RunTestsTool));
     reg.register(Arc::new(RunProjectTestsTool));
     reg.register(Arc::new(SetWorkingDirectoryTool));
@@ -31,7 +33,19 @@ impl ToolHandler for RunCommandTool {
     fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
             let cmd = args.get("command").and_then(|c| c.as_str()).ok_or_else(|| ToolError::InvalidArgs("Missing command".into()))?;
-            let timeout = args.get("timeout_seconds").and_then(|t| t.as_u64()).unwrap_or(60);
+            let timeout = args.get("timeout_seconds").and_then(|t| t.as_u64()).unwrap_or(60).clamp(5, 300);
+            let requested_slot = args.get("slot").and_then(|v| v.as_u64()).map(|n| n as u8);
+            let purpose = args
+                .get("purpose")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    if cmd.trim_start().starts_with("git") { "Git".into() }
+                    else if cmd.contains("test") { "Test".into() }
+                    else if cmd.contains("build") || cmd.contains("cargo") { "Build".into() }
+                    else { "Command".into() }
+                });
             let call_id = args
                 .get("call_id")
                 .and_then(|v| v.as_str())
@@ -51,6 +65,12 @@ impl ToolHandler for RunCommandTool {
                 }
             };
 
+            let app_state = ctx.app.state::<crate::AppState>();
+            let assigned_slot = app_state
+                .agent_terminals
+                .allocate_and_start(requested_slot, &call_id, cmd, &purpose, timeout)
+                .map_err(ToolError::ExecutionFailed)?;
+
             let engine = ctx.get_or_create_isolation_engine(Some(PathBuf::from(&cwd)))?;
 
             let cancel_tok = CancellationToken::new();
@@ -59,12 +79,26 @@ impl ToolHandler for RunCommandTool {
                 ops.insert(op_key.clone(), cancel_tok.clone());
             }
 
+            let _ = ctx.app.emit("agent-bash-chunk", serde_json::json!({
+                "call_id": call_id,
+                "slot": assigned_slot,
+                "purpose": purpose,
+                "cwd": cwd,
+                "command": cmd,
+                "timeout_seconds": timeout,
+                "started": true,
+                "done": false
+            }));
+
             let app_stream = ctx.app.clone();
             let cid_stream = call_id.clone();
             let cmd_stream = cmd.to_string();
+            let reg_stream = app_state.agent_terminals.clone();
             let on_chunk: Arc<dyn Fn(&str, &str) + Send + Sync> = Arc::new(move |stream_name: &str, chunk: &str| {
+                reg_stream.append_output(assigned_slot, chunk);
                 let _ = app_stream.emit("agent-bash-chunk", serde_json::json!({
                     "call_id": cid_stream,
+                    "slot": assigned_slot,
                     "command": cmd_stream,
                     "stream": stream_name,
                     "chunk": chunk,
@@ -88,19 +122,36 @@ impl ToolHandler for RunCommandTool {
 
             match exec_res {
                 Ok(res) => {
+                    let final_status = if res.timed_out {
+                        "timed_out"
+                    } else if res.exit_code == Some(-1) && res.stderr.contains("killed") {
+                        "killed"
+                    } else {
+                        "finished"
+                    };
+                    app_state.agent_terminals.finish_slot(assigned_slot, &call_id, final_status, res.exit_code);
                     let _ = ctx.app.emit("agent-bash-chunk", serde_json::json!({
                         "call_id": call_id,
+                        "slot": assigned_slot,
                         "command": cmd,
                         "done": true,
+                        "timed_out": res.timed_out,
                         "exit_code": res.exit_code,
                         "duration_ms": res.duration_ms,
                         "success": res.success
                     }));
-                    Ok(ToolOutput::new(serde_json::to_value(res).unwrap_or_default()))
+                    let mut val = serde_json::to_value(&res).unwrap_or_default();
+                    val["slot"] = serde_json::json!(assigned_slot);
+                    val["purpose"] = serde_json::json!(purpose);
+                    val["timeout_seconds"] = serde_json::json!(timeout);
+                    val["auto_captured_output"] = serde_json::json!(res.timed_out);
+                    Ok(ToolOutput::new(val))
                 }
                 Err(err_msg) => {
+                    app_state.agent_terminals.finish_slot(assigned_slot, &call_id, "finished", Some(-1));
                     let _ = ctx.app.emit("agent-bash-chunk", serde_json::json!({
                         "call_id": call_id,
+                        "slot": assigned_slot,
                         "command": cmd,
                         "stream": "stderr",
                         "chunk": format!("[SANDBOX VIOLATION] {}\n", err_msg),
@@ -110,6 +161,7 @@ impl ToolHandler for RunCommandTool {
                         "success": false
                     }));
                     Ok(ToolOutput::new(serde_json::json!({
+                        "slot": assigned_slot,
                         "command": cmd,
                         "exit_code": -1,
                         "stdout": "",
@@ -121,6 +173,84 @@ impl ToolHandler for RunCommandTool {
                     })))
                 }
             }
+        })
+    }
+}
+
+struct InspectAgentTerminalsTool;
+impl ToolHandler for InspectAgentTerminalsTool {
+    fn name(&self) -> &'static str { "inspect_agent_terminals" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::ReadOnly }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, _args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let app_state = ctx.app.state::<crate::AppState>();
+            let slots = app_state.agent_terminals.list_slots();
+            let active_count = slots.iter().filter(|s| s.active).count();
+            Ok(ToolOutput::new(serde_json::json!({
+                "max_slots": 3,
+                "active_count": active_count,
+                "slots": slots,
+            })))
+        })
+    }
+}
+
+struct KillAgentTerminalTool;
+impl ToolHandler for KillAgentTerminalTool {
+    fn name(&self) -> &'static str { "kill_agent_terminal" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::ExecuteCommand }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let app_state = ctx.app.state::<crate::AppState>();
+            let kill_all = args.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
+            let slot_opt = args.get("slot").and_then(|v| v.as_u64()).map(|n| n as u8);
+
+            if !kill_all && slot_opt.is_none() {
+                return Err(ToolError::InvalidArgs("kill_agent_terminal requires 'slot' (1, 2, or 3) or 'all': true".into()));
+            }
+            if let Some(s) = slot_opt {
+                if !(1..=3).contains(&s) {
+                    return Err(ToolError::InvalidArgs(format!("Invalid AI terminal slot {}. Must be 1, 2, or 3.", s)));
+                }
+            }
+
+            let target_slots: Vec<u8> = if kill_all {
+                vec![1, 2, 3]
+            } else {
+                vec![slot_opt.unwrap()]
+            };
+
+            let current = app_state.agent_terminals.list_slots();
+            let mut killed_results = Vec::new();
+            for s in target_slots {
+                if let Some(info) = current.iter().find(|x| x.slot == s) {
+                    if !info.call_id.is_empty() && info.active {
+                        let op_key = format!("bash:{}", info.call_id);
+                        if let Ok(ops) = ctx.active_ops.lock() {
+                            if let Some(tok) = ops.get(&op_key) {
+                                tok.cancel();
+                            }
+                        }
+                        if let Some(updated) = app_state.agent_terminals.mark_killed(s) {
+                            let _ = ctx.app.emit("agent-bash-chunk", serde_json::json!({
+                                "call_id": info.call_id,
+                                "slot": s,
+                                "command": info.command,
+                                "done": true,
+                                "exit_code": -1,
+                                "success": false
+                            }));
+                            killed_results.push(updated);
+                        }
+                    }
+                }
+            }
+
+            Ok(ToolOutput::new(serde_json::json!({
+                "killed_count": killed_results.len(),
+                "killed": killed_results,
+                "remaining_slots": app_state.agent_terminals.list_slots(),
+            })))
         })
     }
 }

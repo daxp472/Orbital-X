@@ -3717,8 +3717,24 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
   let liveBashCard = null;
   const bashCallId = (name === 'run_command') ? ('bash_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)) : null;
   if (name === 'run_command' && args?.command) {
-    args = { ...args, call_id: bashCallId };
+    args = {
+      ...args,
+      call_id: bashCallId,
+      slot: args.slot || 1,
+      timeout_seconds: args.timeout_seconds || 60,
+    };
     ensureLiveBashListener();
+    import('../components/terminal.js').then((tm) => {
+      tm.ensureAgentBashTerminalStream?.();
+      tm.startAgentTerminalRun?.({
+        callId: bashCallId,
+        slot: args.slot || 1,
+        command: args.command,
+        purpose: args.purpose || (args.command.startsWith('git') ? 'Git' : (args.command.includes('test') ? 'Test' : 'Command')),
+        cwd: args.cwd || state.workspace?.rootPath || '',
+        timeoutSecs: args.timeout_seconds || 60,
+      });
+    }).catch(() => {});
     const timeline = document.getElementById('agent-timeline');
     if (timeline) {
       liveBashCard = new BashStreamCard(timeline, args.command, escapeHtml, {
@@ -3959,26 +3975,27 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
       import('../components/memory.js').then(m => m.refreshMemories());
     }
 
-    // Stream command output to dedicated AI terminal
+    // Update live Agent Terminal UI on command completion (or auto-captured timeout)
     if (name === 'run_command' && args && args.command) {
       try {
-        const { getOrCreateAgentTerminal, renderPanes, switchTerminalInstance } = await import('../components/terminal.js');
-        const slot = (args.slot && args.slot >= 1 && args.slot <= 3) ? args.slot : 1;
-        const purpose = args.purpose || (args.command.startsWith('git') ? 'Git Action' : args.command.includes('test') ? 'Test Suite' : 'Command');
-        const term = getOrCreateAgentTerminal(slot, purpose);
-        const bottomPanel = document.getElementById('bottom-panel');
-        if (bottomPanel) bottomPanel.classList.remove('collapsed');
-        const termTab = document.querySelector('.panel-tab[data-tab="terminal"]');
-        termTab?.click();
-        switchTerminalInstance(term.id);
-        const formattedCwd = args.cwd || state.workspace.rootPath || '';
-        term.buffer += `\r\n\x1b[36m🤖 [Agent ${slot} - ${purpose}]\x1b[0m \x1b[90m(${formattedCwd})\x1b[0m\r\n\x1b[32m$ ${args.command}\x1b[0m\r\n`;
-        if (output?.stdout) term.buffer += output.stdout;
-        if (output?.stderr) term.buffer += `\x1b[31m${output.stderr}\x1b[0m`;
-        if (output?.exit_code !== undefined && output.exit_code !== 0) {
-          term.buffer += `\r\n\x1b[31m[Process exited with code ${output.exit_code}]\x1b[0m\r\n`;
-        }
-        renderPanes();
+        const { finishAgentTerminalRun } = await import('../components/terminal.js');
+        finishAgentTerminalRun?.({
+          callId: bashCallId,
+          slot: output?.slot || args.slot || 1,
+          command: args.command,
+          exitCode: output?.exit_code,
+          timedOut: Boolean(output?.timed_out),
+          durationMs: output?.duration_ms,
+          stdout: output?.stdout || '',
+          stderr: output?.stderr || '',
+        });
+      } catch (_) {}
+    } else if (name === 'kill_agent_terminal' && !output?.error) {
+      try {
+        const { renderPanes, renderAiAgentsPanel, updateAgentTerminalStatusPill } = await import('../components/terminal.js');
+        renderPanes?.();
+        renderAiAgentsPanel?.();
+        updateAgentTerminalStatusPill?.();
       } catch (_) {}
     } else if (name === 'suggest_user_terminal_command' && args && args.command) {
       try {

@@ -25,10 +25,8 @@ export const activeBashCards = new Map();
 let bashListenerWired = false;
 export function ensureLiveBashListener() {
   if (bashListenerWired) return;
-  const listenFn = window.__TAURI__?.event?.listen;
-  if (typeof listenFn !== 'function') return;
   bashListenerWired = true;
-  listenFn('agent-bash-chunk', (ev) => {
+  const handleChunk = (ev) => {
     const p = ev?.payload;
     if (!p) return;
     const card = (p.call_id && activeBashCards.get(p.call_id)) || activeBashCards.get(p.command);
@@ -44,7 +42,14 @@ export function ensureLiveBashListener() {
       if (p.call_id) activeBashCards.delete(p.call_id);
       if (p.command) activeBashCards.delete(p.command);
     }
-  }).catch(() => { bashListenerWired = false; });
+  };
+  if (window.__TAURI__?.event?.listen) {
+    window.__TAURI__.event.listen('agent-bash-chunk', handleChunk).catch(() => { bashListenerWired = false; });
+  } else {
+    import('@tauri-apps/api/event')
+      .then((mod) => mod.listen('agent-bash-chunk', handleChunk))
+      .catch(() => { bashListenerWired = false; });
+  }
 }
 
 // ==========================================================================
@@ -773,7 +778,7 @@ export function getToolCategory(toolName) {
   if (['delete_file', 'delete_directory', 'delete_folder', 'batch_delete_files', 'delete_path'].includes(toolName)) {
     return { id: 'delete', label: 'DESTRUCTIVE DELETE', icon: '🗑️', class: 'cat-delete' };
   }
-  if (['run_command', 'run_tests', 'run_project_tests', 'run_build', 'run_linter', 'get_diagnostics', 'validate_changes', 'git_commit', 'git_push'].includes(toolName)) {
+  if (['run_command', 'inspect_agent_terminals', 'kill_agent_terminal', 'run_tests', 'run_project_tests', 'run_build', 'run_linter', 'get_diagnostics', 'validate_changes', 'git_commit', 'git_push'].includes(toolName)) {
     return { id: 'command', label: 'EXECUTE / BUILD', icon: '⚙️', class: 'cat-command' };
   }
   if (['switch_mode', 'request_mode_change'].includes(toolName)) {

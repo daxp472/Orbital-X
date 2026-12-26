@@ -420,7 +420,7 @@ pub fn get_available_tool_schemas() -> serde_json::Value {
                         },
                         "slot": {
                             "type": "integer",
-                            "description": "Which agent terminal to run in (1, 2, or 3). Default is 1."
+                            "description": "Which agent terminal to run in (1, 2, or 3). Max 3 concurrent AI terminals."
                         },
                         "purpose": {
                             "type": "string",
@@ -428,6 +428,37 @@ pub fn get_available_tool_schemas() -> serde_json::Value {
                         }
                     },
                     "required": ["command"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "inspect_agent_terminals",
+                "description": "Inspect all 3 AI terminal slots (1..3): running status, elapsed/remaining timer seconds, exit code, and auto-captured recent stdout/stderr output.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {}
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "kill_agent_terminal",
+                "description": "Terminate a running command in one of the 3 AI terminal slots (or all slots) and capture its final output before freeing the slot.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "slot": {
+                            "type": "integer",
+                            "description": "AI terminal slot number to kill (1, 2, or 3)"
+                        },
+                        "all": {
+                            "type": "boolean",
+                            "description": "Set true to terminate all active AI terminal slots"
+                        }
+                    }
                 }
             }
         },
