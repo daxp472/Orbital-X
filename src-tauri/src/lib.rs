@@ -429,6 +429,8 @@ pub fn run() {
             commands::engines::engine_repair_json_args,
             commands::engines::engine_format_recovery,
             commands::engines::engine_reconcile_tasks,
+            commands::engines::refactor_preview_symbol_rename,
+            commands::engines::refactor_apply_symbol_rename,
             commands::git::git_analyze_changes,
             commands::git::git_smart_commit,
             commands::git::git_create_worktree,

@@ -5,9 +5,11 @@ use crate::engines::{
     parser_engine::{self, ExtractedFileBlock},
     quality_engine::{self, QualityCheckResult},
     recovery_engine::{self, RecoveryPrescription},
+    refactor_engine::{self, RefactorPlanResult},
     verification_engine::{self, TaskItemInput, TaskReconcileOutput},
     EngineTrace,
 };
+use crate::commands::vfs::get_or_create_vfs_engine;
 use crate::logger::AgenticLogEntry;
 use crate::AppState;
 use serde::{Deserialize, Serialize};
@@ -254,4 +256,89 @@ pub fn engine_reconcile_tasks(
         );
     }
     Ok(out)
+}
+
+fn resolve_refactor_workspace_root(
+    state: &State<AppState>,
+    workspace_root: Option<String>,
+) -> Result<std::path::PathBuf, String> {
+    if let Some(raw) = workspace_root.filter(|s| !s.trim().is_empty()) {
+        let pb = std::path::PathBuf::from(raw);
+        if pb.is_dir() {
+            return Ok(pb);
+        }
+    }
+    state
+        .workspace
+        .lock()
+        .map_err(|_| "Workspace lock poisoned".to_string())?
+        .get_root()
+        .ok_or_else(|| "No workspace open".to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn refactor_preview_symbol_rename(
+    state: State<'_, AppState>,
+    workspace_root: Option<String>,
+    file_path: Option<String>,
+    line: Option<u32>,
+    old_name: String,
+    new_name: String,
+) -> Result<RefactorPlanResult, String> {
+    let root = resolve_refactor_workspace_root(&state, workspace_root)?;
+    refactor_engine::preview_or_apply_symbol_rename(
+        &root,
+        file_path.as_deref(),
+        line,
+        &old_name,
+        &new_name,
+        true,
+        Some(&state.lsp_manager),
+        None,
+        None,
+    )
+    .await
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn refactor_apply_symbol_rename(
+    state: State<'_, AppState>,
+    workspace_root: Option<String>,
+    file_path: Option<String>,
+    line: Option<u32>,
+    old_name: String,
+    new_name: String,
+) -> Result<RefactorPlanResult, String> {
+    let root = resolve_refactor_workspace_root(&state, workspace_root)?;
+    let vfs_engine = get_or_create_vfs_engine(&state)?;
+    let res = refactor_engine::preview_or_apply_symbol_rename(
+        &root,
+        file_path.as_deref(),
+        line,
+        &old_name,
+        &new_name,
+        false,
+        Some(&state.lsp_manager),
+        Some(&vfs_engine),
+        Some(&state.turn_checkpoints),
+    )
+    .await?;
+
+    log_engine_transition(
+        &state,
+        "REFACTOR",
+        "apply_symbol_rename",
+        if res.staged_in_vfs { "STAGED_IN_VFS" } else { "NO_MATCHES" },
+        file_path,
+        format!(
+            "[ENGINE:REFACTOR] Renamed '{}' -> '{}': {} occurrence(s) across {} file(s) (lsp={}, checkpoint={})",
+            res.old_name,
+            res.new_name,
+            res.total_occurrences,
+            res.files_affected,
+            res.used_lsp,
+            res.checkpoint_id.as_deref().unwrap_or("none")
+        ),
+    );
+    Ok(res)
 }

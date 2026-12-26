@@ -5,6 +5,7 @@ pub mod loop_guard_engine;
 pub mod parser_engine;
 pub mod quality_engine;
 pub mod recovery_engine;
+pub mod refactor_engine;
 pub mod test_engine;
 pub mod verification_engine;
 
