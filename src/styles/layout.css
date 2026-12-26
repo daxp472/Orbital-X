@@ -632,16 +632,21 @@ body {
    ========================================================================== */
 .bottom-panel {
   height: var(--bottompanel-default-height);
-  background-color: var(--bg-surface);
+  background-color: var(--bg-canvas, var(--bg-surface));
   border-top: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
   position: relative;
+  overflow: hidden;
 }
 
 .bottom-panel.collapsed {
-  height: var(--panel-tabs-height) !important;
+  display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  border-top: none !important;
+  overflow: hidden !important;
 }
 
 .bottom-panel.maximized {
@@ -662,7 +667,7 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 0 var(--space-4) 0 var(--space-5);
-  background-color: var(--bg-activity);
+  background-color: var(--bg-surface, var(--bg-activity));
   border-bottom: 1px solid var(--border-color);
   flex-shrink: 0;
 }
