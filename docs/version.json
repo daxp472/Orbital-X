@@ -11,5 +11,204 @@
   "macos_tar_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_aarch64.app.tar.gz",
   "linux_appimage_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_amd64.AppImage",
   "linux_deb_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_amd64.deb",
-  "changelog": "v2.7.0: Active Virtual Memory Pager (1-4 GB System RAM Pool with 65% VRAM page-out & <2ms recall), Parallel Multi-Agent Subagent Orchestration, ~100-200 MB Idle / 382 MB Active RAM Footprint, Dual-Protocol XML <file> + Native Tool Calling, Stub Quality Gate, [ERROR CAUSE]/[FIX BLOCKS] Recovery Engine, 16K Fast Default Local Context, Live Task Roadmap Sync, and Daily Diagnostic & Audit Logs (C:\\OrbitalX\\logs)."
+  "changelog": "v2.7.0: Active Virtual Memory Pager (1-4 GB System RAM Pool with 65% VRAM page-out & <2ms recall), Parallel Multi-Agent Subagent Orchestration, ~100-200 MB Idle / 382 MB Active RAM Footprint, Dual-Protocol XML <file> + Native Tool Calling, Stub Quality Gate, [ERROR CAUSE]/[FIX BLOCKS] Recovery Engine, 16K Fast Default Local Context, Live Task Roadmap Sync, and Daily Diagnostic & Audit Logs (C:\\OrbitalX\\logs).",
+  "releases": [
+    {
+      "version": "v2.7.0",
+      "date": "2026-12-15",
+      "tierLabel": "Latest · v2.5.2+ Release",
+      "isModernEra": true,
+      "expandedByDefault": true,
+      "title": "Virtual Memory Pager, Parallel Subagents & Daily Forensic Logs",
+      "summary": "Introduces the 1–4 GB System RAM spillover pool (<2ms recall), bounded 2–4 worker parallel subagents, dual-protocol XML + tool file writing, and 7-day daily audit logs at ~382.2 MB active RAM.",
+      "items": [
+        {
+          "category": "ai",
+          "categoryLabel": "AI & Agent",
+          "title": "Parallel Multi-Agent Subagent Orchestration",
+          "detail": "Fans out 2–4 isolated subagent workers with disjoint fileScope locks, isolated VRAM contexts backed by Rust RAM paging, and an Apple-HIG Subagent Cluster card."
+        },
+        {
+          "category": "ai",
+          "categoryLabel": "AI & Agent",
+          "title": "Dual-Protocol XML File Writing & 16K Fast Local Context",
+          "detail": "Supports native tool_calls, <file path=\"...\"> XML tags, and prose-to-tool bridging with stub quality gates, [ERROR CAUSE]/[FIX BLOCKS] recovery, and 16,384 default numCtx."
+        },
+        {
+          "category": "editor",
+          "categoryLabel": "Editor & UI",
+          "title": "Ultra-Low Memory Footprint & Live Task Roadmap Sync",
+          "detail": "Verified at ~100–200 MB idle RAM and ~300–500 MB active RAM (382.2 MB in Windows Task Manager) with live Task Roadmap sync and persistent session timelines."
+        },
+        {
+          "category": "security",
+          "categoryLabel": "Rust & Security",
+          "title": "1–4 GB Virtual Memory Pager & Daily Diagnostic Logs",
+          "detail": "Proactive 65% VRAM page-out into bounded Rust RAM (RamContextStore), graceful disk offload, and 1.5s buffered DailyLogManager logs with 7-day retention."
+        }
+      ]
+    },
+    {
+      "version": "v2.6.0",
+      "date": "2026-12-09",
+      "tierLabel": "v2.5.2+ Release",
+      "isModernEra": true,
+      "expandedByDefault": true,
+      "title": "Sub-250ms Tab Autocomplete, Inline Diffs & OS Keychain",
+      "summary": "Brings Fill-In-the-Middle ghost text in Monaco, red/green ViewZone inline diffs with Alt+Y/Alt+N review, Ctrl+K quick edit, Node/React LSP auto-activation, and Windows Credential Manager secrets.",
+      "items": [
+        {
+          "category": "editor",
+          "categoryLabel": "Editor & UI",
+          "title": "Sub-250ms Tab Autocomplete (FIM) Engine",
+          "detail": "Monaco inline completions with 140ms debounce, AbortController cancellation, model.getVersionId() snapshot locking, LSP diagnostic hints, and a Status Bar Tab AI toggle."
+        },
+        {
+          "category": "editor",
+          "categoryLabel": "Editor & UI",
+          "title": "Red/Green Line-by-Line Inline Diffs & VFS 2PC Review",
+          "detail": "Renders deleted lines in red non-editable Monaco ViewZones above green additions with Alt+Y (Accept) / Alt+N (Reject) and atomic baseline restoration."
+        },
+        {
+          "category": "ai",
+          "categoryLabel": "AI & Agent",
+          "title": "Ctrl+K Quick Edit, Two-Tier / Palette & Fix with Orbital AI",
+          "detail": "Floating Ctrl+K inline edit bar, one-click Fix with Orbital AI on diagnostic squiggles and terminal errors, /init rules generator, /doctor, and @codebase / @web pills."
+        },
+        {
+          "category": "security",
+          "categoryLabel": "Rust & Security",
+          "title": "Node/React LSP, OS Keychain & Subshell Hardening",
+          "detail": "Auto-activates typescript-language-server for JS/TS/React, stores API keys in OS Keychain (keyring), adds an FNV-1a loop circuit breaker, and inspects nested $(...) subshells."
+        }
+      ]
+    },
+    {
+      "version": "v2.5.2",
+      "date": "2026-11-24",
+      "tierLabel": "v2.5.2+ Release",
+      "isModernEra": true,
+      "expandedByDefault": false,
+      "title": "Orbital Cobalt Design System, Universal MCP Host & Native LSP",
+      "summary": "Unifies the Orbital Cobalt token ramp across Orbit Dark, Nebula Light, and Midnight Slate alongside the Sandboxed MCP Host and Native Rust LSP client.",
+      "items": [
+        {
+          "category": "security",
+          "categoryLabel": "Rust & Security",
+          "title": "Universal MCP Host & EnvironmentScrubber",
+          "detail": "Connects stdio, Streamable HTTP, and Legacy SSE MCP servers with 1-click Cursor/Claude/VS Code import, •••••••••••• secret masking, and PolicyEngine gating."
+        },
+        {
+          "category": "editor",
+          "categoryLabel": "Editor & UI",
+          "title": "Orbital Cobalt Surface Elevation & Theme Parity",
+          "detail": "Establishes the Orbital Cobalt (#4F7CFF) palette and 4pt/8pt token scale across Orbit Dark, Nebula Light, and Midnight Slate."
+        },
+        {
+          "category": "ai",
+          "categoryLabel": "AI & Agent",
+          "title": "@mcp Capability Guidance & Native Rust LSP Sync",
+          "detail": "Injects [ACTIVE MCP CAPABILITIES] context for local models and links VFS shadow edits directly to rust-analyzer, pyright, and gopls."
+        }
+      ]
+    },
+    {
+      "version": "v2.4.1",
+      "date": "2026-11-15",
+      "tierLabel": "Memory & Glass UI",
+      "isModernEra": false,
+      "expandedByDefault": false,
+      "title": "Knowledge Directory, Follow-up Queueing & Light Mode Overhaul",
+      "summary": "Delivers centralized Workspace Memory management, Apple HIG glass drawers, Light Mode parity, and queue vs. send-immediately follow-up execution.",
+      "items": [
+        {
+          "category": "ai",
+          "categoryLabel": "AI & Agent",
+          "title": "Workspace Memory & Knowledge Directory",
+          "detail": "Centralized modal for Core Memory rules, workspace dependencies, semantic code graph context, and 1–5 star priority tagging."
+        },
+        {
+          "category": "editor",
+          "categoryLabel": "Editor & UI",
+          "title": "Full Light Theme Overhaul & Universal Modal Dismissal",
+          "detail": "Complete Nebula Light contrast parity for Notification Center and Knowledge Directory plus Escape/backdrop dismissal across dialogs."
+        },
+        {
+          "category": "security",
+          "categoryLabel": "Rust & Security",
+          "title": "Agent Tool Isolation & Ghost File Elimination",
+          "detail": "Hardened tool-call filters to eliminate duplicate partial file artifacts and enforce clean singular response cards."
+        }
+      ]
+    },
+    {
+      "version": "v2.3.2",
+      "date": "2026-11-04",
+      "tierLabel": "Explorer & Feedback",
+      "isModernEra": false,
+      "expandedByDefault": false,
+      "title": "Explorer File Operations, Task Inspector & Feedback Loop",
+      "summary": "Adds full Cut/Copy/Paste and Drag-and-Drop in the Explorer tree, interactive Task List Inspector, and response rating diagnostics.",
+      "items": [
+        {
+          "category": "editor",
+          "categoryLabel": "Editor & UI",
+          "title": "Explorer Cut/Copy/Paste & Drag-and-Drop",
+          "detail": "Recursive file and folder moves/copies with context menus and standard Ctrl+X / Ctrl+C / Ctrl+V / Esc keyboard bindings."
+        },
+        {
+          "category": "ai",
+          "categoryLabel": "AI & Agent",
+          "title": "Task List Inspector & Diagnostic Feedback Loop",
+          "detail": "Interactive roadmap modal inspecting completed steps, active tasks, and thumbs-up/down diagnostics that feed corrections into future turns."
+        }
+      ]
+    },
+    {
+      "version": "v2.3.1",
+      "date": "2026-11-03",
+      "tierLabel": "Speculative Engine",
+      "isModernEra": false,
+      "expandedByDefault": false,
+      "title": "Multi-Model Speculative Streaming & Time-Travel Journal",
+      "summary": "Introduces dual-model speculative completions, live sysinfo CPU/RAM/VRAM telemetry, and VFS Time-Travel rollback.",
+      "items": [
+        {
+          "category": "ai",
+          "categoryLabel": "AI & Agent",
+          "title": "Multi-Model Speculative Streaming & Strict Context Allocation",
+          "detail": "Pairs fast draft models (0.5B–3B) with verifier models (7B–14B) and honors exact user-configured context window sizes without silent clamping."
+        },
+        {
+          "category": "security",
+          "categoryLabel": "Rust & Security",
+          "title": "Time-Travel Agent Journal & Zero-Allocation HUD Telemetry",
+          "detail": "Captures atomic VFS snapshot patches before and after every turn alongside real-time Rust sysinfo CPU, RAM, and VRAM meters."
+        }
+      ]
+    },
+    {
+      "version": "v2.2.8",
+      "date": "2026-11-01",
+      "tierLabel": "Updater & Hardening",
+      "isModernEra": false,
+      "expandedByDefault": false,
+      "title": "Native Auto-Updater, Leak Fixes & Docs Hub Launch",
+      "summary": "Ships Tauri native update checks, Monaco model disposal fixes, change-journal eviction caps, and the Issue Reporter portal.",
+      "items": [
+        {
+          "category": "editor",
+          "categoryLabel": "Editor & UI",
+          "title": "Monaco Model Disposal & Change Journal Cap",
+          "detail": "Prevents unbounded editor memory growth on tab close and caps change-journal retention at 100 entries."
+        },
+        {
+          "category": "security",
+          "categoryLabel": "Rust & Security",
+          "title": "Native Rust Updater IPC & API Key Obfuscation",
+          "detail": "Exposes check_for_updates, download_update, and install_update commands and secures stored provider keys."
+        }
+      ]
+    }
+  ]
 }
