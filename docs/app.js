@@ -18,6 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initGitHubReleaseSync();
   initDocsSearch();
   initKeyboardShortcutsSheet();
+  initFeatureShowcaseTabs();
 });
 
 
@@ -1198,4 +1199,287 @@ function initKeyboardShortcutsSheet() {
   });
 
   setOs(detectOs());
+}
+
+// 13. Interactive 4-Pillar Feature Showcase Tabs (index.html #64)
+function initFeatureShowcaseTabs() {
+  const widget = document.getElementById('feature-showcase-widget');
+  if (!widget) return;
+
+  const tabs = Array.from(widget.querySelectorAll('.feature-showcase-tab[data-showcase-tab]'));
+  const panelsRoot = document.getElementById('feature-showcase-panels');
+  const panels = Array.from(widget.querySelectorAll('.feature-showcase-panel[data-showcase-panel]'));
+  const statusEl = document.getElementById('showcase-status');
+  const fallbackEl = document.getElementById('showcase-empty-fallback');
+
+  if (!tabs.length || !panels.length) {
+    if (fallbackEl) fallbackEl.hidden = false;
+    return;
+  }
+
+  const validKeys = new Set(panels.map((p) => p.dataset.showcasePanel).filter(Boolean));
+  let activeKey = tabs[0].dataset.showcaseTab;
+  let resizeRafId = null;
+
+  const announce = (msg) => {
+    if (statusEl) statusEl.textContent = msg;
+  };
+
+  const syncPanelsMinHeight = () => {
+    if (!panelsRoot) return;
+    panelsRoot.style.minHeight = '';
+    let maxHeight = 0;
+
+    panels.forEach((panel) => {
+      const wasHidden = panel.hidden;
+      if (wasHidden) {
+        panel.hidden = false;
+      }
+      const h = panel.offsetHeight;
+      if (h > maxHeight) maxHeight = h;
+      if (wasHidden) {
+        panel.hidden = true;
+      }
+    });
+
+    if (maxHeight > 0) {
+      panelsRoot.style.minHeight = `${maxHeight}px`;
+    }
+  };
+
+  const activatePillar = (requestedKey, options = {}) => {
+    const normalized = typeof requestedKey === 'string' ? requestedKey.trim().toLowerCase() : '';
+    const resolvedKey = validKeys.has(normalized) ? normalized : tabs[0].dataset.showcaseTab;
+    const isFallback = Boolean(normalized) && !validKeys.has(normalized);
+
+    activeKey = resolvedKey;
+
+    tabs.forEach((tab) => {
+      const isSelected = tab.dataset.showcaseTab === resolvedKey;
+      tab.classList.toggle('is-active', isSelected);
+      tab.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      tab.setAttribute('tabindex', isSelected ? '0' : '-1');
+      if (isSelected && options.focus) {
+        tab.focus();
+      }
+    });
+
+    panels.forEach((panel) => {
+      panel.hidden = panel.dataset.showcasePanel !== resolvedKey;
+    });
+
+    if (fallbackEl) {
+      fallbackEl.hidden = !isFallback;
+    }
+
+    const activeTab = tabs.find((t) => t.dataset.showcaseTab === resolvedKey);
+    const activeTitle = activeTab?.querySelector('.feature-showcase-tab-title')?.textContent?.trim() || resolvedKey;
+    announce(`Showing ${activeTitle} preview.`);
+  };
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => {
+      activatePillar(tab.dataset.showcaseTab);
+    });
+
+    tab.addEventListener('keydown', (event) => {
+      let nextIndex = null;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+        nextIndex = (index + 1) % tabs.length;
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+        nextIndex = (index - 1 + tabs.length) % tabs.length;
+      } else if (event.key === 'Home') {
+        nextIndex = 0;
+      } else if (event.key === 'End') {
+        nextIndex = tabs.length - 1;
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        activatePillar(tab.dataset.showcaseTab);
+        return;
+      }
+
+      if (nextIndex !== null) {
+        event.preventDefault();
+        activatePillar(tabs[nextIndex].dataset.showcaseTab, { focus: true });
+      }
+    });
+  });
+
+  // Pillar 1: Slash command sub-preview switcher
+  const agentCmdMap = {
+    commit: {
+      title: 'Smart Conventional Commit · Secret Scan Clean',
+      badge: 'DEV MODE · READY',
+      code: [
+        '$ /commit',
+        '• Scanned 2 staged files (docs/index.html, docs/app.js) — 0 leaked secrets',
+        '• Generated message: feat(website): add interactive 4-pillar feature showcase tabs',
+        '• Pre-commit Rust LSP diagnostics: 0 errors, 0 warnings',
+      ].join('\n'),
+    },
+    pr: {
+      title: 'Pull Request Brief · Auto-Summarized Diff',
+      badge: 'PR BRIEF GENERATED',
+      code: [
+        '$ /pr',
+        '• Title: feat(website): add interactive 4-pillar feature showcase (#64)',
+        '• Summary: WAI-ARIA tablist + Agent, Diff & Terminal previews',
+        '• Verification: 0 console errors · Orbit Dark / Nebula Light / Midnight Slate',
+      ].join('\n'),
+    },
+    worktree: {
+      title: 'Isolated Git Worktree · Parallel Branch Sandbox',
+      badge: 'WORKTREE ACTIVE',
+      code: [
+        '$ /worktree create feat/lsp-shadow-sync',
+        '• Created isolated worktree at ../.worktrees/feat-lsp-shadow-sync',
+        '• Shared .git object store · clean build cache preserved',
+        '• Ready for parallel subagent execution without touching main',
+      ].join('\n'),
+    },
+    rewind: {
+      title: 'Persistent Turn Checkpoints · Atomic Restore',
+      badge: '3 SNAPSHOTS AVAILABLE',
+      code: [
+        '$ /rewind',
+        '• Turn #14 (22:14) — src-tauri/src/policy.rs (+12 / -4) [Baseline Saved]',
+        '• Turn #13 (22:09) — docs/index.html (+48 / -2)',
+        '• Restoring a turn reverts edited files and removes newly created files cleanly',
+      ].join('\n'),
+    },
+  };
+
+  const agentBtns = Array.from(widget.querySelectorAll('[data-agent-cmd]'));
+  const agentTitleEl = document.getElementById('showcase-agent-card-title');
+  const agentBadgeEl = document.getElementById('showcase-agent-card-badge');
+  const agentCodeEl = document.getElementById('showcase-agent-code');
+
+  agentBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cmdKey = btn.dataset.agentCmd;
+      const spec = agentCmdMap[cmdKey];
+      if (!spec) return;
+      agentBtns.forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      if (agentTitleEl) agentTitleEl.textContent = spec.title;
+      if (agentBadgeEl) agentBadgeEl.textContent = spec.badge;
+      if (agentCodeEl) agentCodeEl.textContent = spec.code;
+      announce(`Previewing ${cmdKey} slash command output.`);
+    });
+  });
+
+  // Pillar 2: Interactive Diff Accept / Reject preview
+  const acceptBtn = document.getElementById('showcase-diff-accept');
+  const rejectBtn = document.getElementById('showcase-diff-reject');
+  const diffStatusEl = document.getElementById('showcase-diff-status');
+  const diffNoteEl = document.getElementById('showcase-diff-note');
+
+  const setDiffState = (state) => {
+    if (!diffStatusEl || !diffNoteEl) return;
+    diffStatusEl.className = 'showcase-status-badge';
+    if (state === 'accepted') {
+      diffStatusEl.textContent = 'COMMITTED VIA 2PC';
+      diffNoteEl.textContent = 'Shadow diff committed atomically · rust-analyzer 0 diagnostics';
+      announce('Diff preview marked accepted.');
+    } else if (state === 'rejected') {
+      diffStatusEl.classList.add('is-danger');
+      diffStatusEl.textContent = 'REVERTED TO BASELINE';
+      diffNoteEl.textContent = 'Pre-turn Rust baseline restored · working tree unchanged';
+      announce('Diff preview reverted to baseline.');
+    } else {
+      diffStatusEl.classList.add('is-info');
+      diffStatusEl.textContent = 'PENDING REVIEW';
+      diffNoteEl.textContent = 'VFS Shadow Buffer · 1 hunk (+3 / -1 lines)';
+    }
+  };
+
+  acceptBtn?.addEventListener('click', () => {
+    setDiffState(diffStatusEl?.textContent === 'COMMITTED VIA 2PC' ? 'pending' : 'accepted');
+  });
+  rejectBtn?.addEventListener('click', () => {
+    setDiffState(diffStatusEl?.textContent === 'REVERTED TO BASELINE' ? 'pending' : 'rejected');
+  });
+
+  // Pillar 3: MCP Terminal Logs vs Server Cards switcher
+  const mcpViewBtns = Array.from(widget.querySelectorAll('[data-mcp-view]'));
+  const mcpTermEl = document.getElementById('showcase-mcp-terminal');
+  const mcpCardsEl = document.getElementById('showcase-mcp-cards');
+
+  mcpViewBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const view = btn.dataset.mcpView;
+      const showCards = view === 'servers';
+      mcpViewBtns.forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      if (mcpTermEl) mcpTermEl.hidden = showCards;
+      if (mcpCardsEl) mcpCardsEl.hidden = !showCards;
+      announce(`Switched MCP preview to ${showCards ? 'Server Cards' : 'Terminal Logs'}.`);
+    });
+  });
+
+  // Pillar 4: Portable USB OS Launcher Terminal switcher
+  const portableMap = {
+    win: [
+      'E:\\Orbital-X-Portable> .\\launch-portable.bat',
+      '[portable] Detected USB root: E:\\Orbital-X-Portable\\Data',
+      '[portable] Bound config: Data\\mcp.json, Data\\memory.json, Data\\checkpoints\\',
+      '[ollama] Connected to host http://127.0.0.1:11434 (qwen2.5-coder:7b)',
+      '[ready] Orbital X v2.7.0 launched in 280ms · 0 bytes written to C:\\',
+    ].join('\n'),
+    mac: [
+      '/Volumes/ORBITAL_X$ open "Orbital X.app" # or ./launch-mac.command',
+      '[portable] Detected USB root: /Volumes/ORBITAL_X/Data',
+      '[portable] Bound config: Data/mcp.json, Data/memory.json, Data/checkpoints/',
+      '[ollama] Connected to host http://127.0.0.1:11434 (Apple Silicon Metal)',
+      '[ready] Orbital X v2.7.0 launched · 0 files written to ~/Library',
+    ].join('\n'),
+    linux: [
+      '/media/usb/Orbital-X-Portable$ ./launch-linux.sh',
+      '[portable] Detected USB root: /media/usb/Orbital-X-Portable/Data',
+      '[portable] Bound config: Data/mcp.json, Data/memory.json, Data/checkpoints/',
+      '[ollama] Connected to host http://127.0.0.1:11434 (qwen2.5-coder:7b)',
+      '[ready] Orbital X v2.7.0 AppImage active · 0 files written to ~/.config',
+    ].join('\n'),
+  };
+
+  const portableBtns = Array.from(widget.querySelectorAll('[data-portable-os]'));
+  const portableCodeEl = document.getElementById('showcase-portable-code');
+
+  portableBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const osKey = btn.dataset.portableOs;
+      const output = portableMap[osKey];
+      if (!output) return;
+      portableBtns.forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      if (portableCodeEl) portableCodeEl.textContent = output;
+      announce(`Showing Portable USB terminal preview for ${btn.textContent.trim()}.`);
+    });
+  });
+
+  // Expose safe programmatic selector for hash/deep-link handling & edge-case tests
+  const hashMatch = (window.location.hash || '').match(/^#showcase-([a-z0-9-]+)$/i);
+  activatePillar(hashMatch ? hashMatch[1] : tabs[0].dataset.showcaseTab);
+  syncPanelsMinHeight();
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(syncPanelsMinHeight).catch(() => {});
+  }
+
+  window.addEventListener('resize', () => {
+    if (resizeRafId !== null) return;
+    resizeRafId = window.requestAnimationFrame(() => {
+      resizeRafId = null;
+      syncPanelsMinHeight();
+    });
+  });
 }
