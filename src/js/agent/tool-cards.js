@@ -436,6 +436,17 @@ export function renderRichToolResult(toolCall, result) {
           });
         });
       }, 20);
+    } else if (name === 'rename_symbol_workspace') {
+      const refs = result.totalOccurrences ?? result.total_occurrences ?? 0;
+      const filesCnt = result.filesAffected ?? result.files_affected ?? 0;
+      const lspTag = (result.usedLsp || result.used_lsp) ? ' · LSP' : '';
+      const fList = Array.isArray(result.files) ? result.files.slice(0, 6) : [];
+      const pills = fList.map(f => `<span style="display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:4px;background:rgba(255,255,255,0.05);font-size:10px;"><code>${esc10((f.filePath || f.file_path || '').split(/[/\\]/).pop())}</code> (${f.occurrencesCount ?? f.occurrences_count ?? 1})</span>`).join(' ');
+      html = `<div style="font-size: 10.5px;">
+        <span style="color: var(--accent-green); font-weight: 600;">✓ Renamed <code>${esc10(result.oldName || result.old_name || '')}</code> → <code>${esc10(result.newName || result.new_name || '')}</code></span>
+        <span style="color: var(--text-muted); margin-left: 6px;">${refs} ref${refs === 1 ? '' : 's'} across ${filesCnt} file${filesCnt === 1 ? '' : 's'}${lspTag} (staged in VFS)</span>
+        ${pills ? `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;">${pills}</div>` : ''}
+      </div>`;
     } else if (name === 'run_command' || name === 'run_tests' || name === 'get_diagnostics' || name === 'validate_changes') {
       const ok = result.success !== false;
       const isSandboxBlocked = result.sandbox_blocked || (result.stderr && result.stderr.includes('[SANDBOX VIOLATION]'));
@@ -728,7 +739,7 @@ export function requestUserApproval(approvalData) {
 }
 
 export function riskLabelFor(toolName) {
-  if (['write_file', 'patch_file', 'create_directory', 'rename_file'].includes(toolName)) return 'file writes';
+  if (['write_file', 'patch_file', 'create_directory', 'rename_file', 'rename_symbol_workspace'].includes(toolName)) return 'file writes';
   if (toolName === 'run_command') return 'this exact command';
   return 'this action';
 }
@@ -753,7 +764,7 @@ export function getToolCategory(toolName) {
   if (toolName && toolName.startsWith('mcp__')) {
     return { id: 'mcp', label: 'MCP TOOL', icon: '🔌', class: 'cat-mcp' };
   }
-  if (['write_file', 'patch_file', 'create_file', 'apply_patch', 'create_directory'].includes(toolName)) {
+  if (['write_file', 'patch_file', 'create_file', 'apply_patch', 'create_directory', 'rename_symbol_workspace'].includes(toolName)) {
     return { id: 'create', label: 'CREATE / WRITE', icon: '✏️', class: 'cat-create' };
   }
   if (['read_file', 'read_file_lines', 'read_multiple_files', 'workspace_info', 'list_files', 'search_files', 'find_symbol', 'get_project_structure', 'git_status', 'git_diff', 'git_log'].includes(toolName)) {

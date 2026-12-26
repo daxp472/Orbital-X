@@ -528,7 +528,7 @@ impl PolicyEngine {
                     "write_file" | "patch_file" | "create_file" | "apply_patch"
                     | "vfs_shadow_write" | "vfs_create_checkpoint" | "vfs_checkpoint" | "vfs_rollback" | "vfs_discard" | "vfs_commit"
                     | "undo_agent_change" | "save_project_memory" | "delete_project_memory"
-                    | "create_directory" | "rename_file" | "copy_file" => {
+                    | "create_directory" | "rename_file" | "rename_symbol_workspace" | "copy_file" => {
                         PolicyDecision {
                             allowed: true,
                             requires_approval: false,
@@ -633,12 +633,12 @@ impl PolicyEngine {
                             reason: "File modifications require user approval in Dev Mode".into(),
                         }
                     }
-                    "run_project_tests" | "git_workflow_tool" => {
+                    "run_project_tests" | "git_workflow_tool" | "rename_symbol_workspace" => {
                         PolicyDecision {
                             allowed: true,
                             requires_approval: false,
-                            risk: ToolRisk::Low,
-                            reason: "Non-watch project test runner allowed in Dev Mode".into(),
+                            risk: ToolRisk::Medium,
+                            reason: "Workspace refactor/test stages cleanly without unreviewed disk commits in Dev Mode".into(),
                         }
                     }
                     // Commands, deletions, and git commits require approval
@@ -701,7 +701,7 @@ impl PolicyEngine {
                     // File edits and deletions require confirmation
                     "write_file" | "patch_file" | "create_file" | "apply_patch"
                     | "vfs_shadow_write" | "vfs_create_checkpoint" | "vfs_checkpoint" | "vfs_rollback" | "vfs_discard" | "vfs_commit"
-                    | "create_directory" | "rename_file" | "copy_file" | "delete_file" | "delete_directory"
+                    | "create_directory" | "rename_file" | "rename_symbol_workspace" | "copy_file" | "delete_file" | "delete_directory"
                     | "delete_folder" | "batch_delete_files" | "delete_path" => {
                         PolicyDecision {
                             allowed: true,
@@ -757,7 +757,7 @@ impl PolicyEngine {
                     }
                     // ALL filesystem writes, edits, deletions, and commands are strictly prohibited in Ask mode!
                     "write_file" | "patch_file" | "create_file" | "apply_patch"
-                    | "create_directory" | "rename_file" | "copy_file" | "delete_file"
+                    | "create_directory" | "rename_file" | "rename_symbol_workspace" | "copy_file" | "delete_file"
                     | "delete_directory" | "delete_folder" | "batch_delete_files" | "delete_path"
                     | "undo_agent_change" | "save_project_memory" | "delete_project_memory"
                     | "run_command" | "run_tests" | "run_build" | "run_linter" | "git_commit" | "git_push" => {

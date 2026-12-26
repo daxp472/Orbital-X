@@ -334,6 +334,39 @@ pub fn get_available_tool_schemas() -> serde_json::Value {
         {
             "type": "function",
             "function": {
+                "name": "rename_symbol_workspace",
+                "description": "Safely rename a symbol (function, class, variable, type) across all workspace files and imports using LSP references + boundary-safe scanning, staging diffs atomically into VFS with pre-edit rollback baselines.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "filePath": {
+                            "type": "string",
+                            "description": "Workspace-relative path of the file containing the symbol"
+                        },
+                        "line": {
+                            "type": "integer",
+                            "description": "Optional 1-based line number of the symbol declaration or usage"
+                        },
+                        "oldName": {
+                            "type": "string",
+                            "description": "Existing symbol identifier to rename"
+                        },
+                        "newName": {
+                            "type": "string",
+                            "description": "New symbol identifier (must not collide with existing symbols)"
+                        },
+                        "dryRun": {
+                            "type": "boolean",
+                            "description": "If true, preview matching files and hunks without staging in VFS"
+                        }
+                    },
+                    "required": ["oldName", "newName"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "create_directory",
                 "description": "Create a directory (and all parent directories) in the workspace.",
                 "parameters": {

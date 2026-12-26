@@ -13,6 +13,7 @@ pub fn register(reg: &ToolRegistry) {
     reg.register(Arc::new(BatchDeleteFilesTool));
     reg.register(Arc::new(CopyFileTool));
     reg.register(Arc::new(RenameFileTool));
+    reg.register(Arc::new(RenameSymbolWorkspaceTool));
     reg.register(Arc::new(CreateDirectoryTool));
     reg.register(Arc::new(SearchFilesTool));
     reg.register(Arc::new(FindSymbolTool));
@@ -198,6 +199,76 @@ impl ToolHandler for RenameFileTool {
             let mut ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
             let msg = ws.rename_file(from, to)?;
             Ok(ToolOutput::new(serde_json::json!({ "success": true, "message": msg })))
+        })
+    }
+}
+
+struct RenameSymbolWorkspaceTool;
+impl ToolHandler for RenameSymbolWorkspaceTool {
+    fn name(&self) -> &'static str { "rename_symbol_workspace" }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::WriteFile }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            use tauri::Manager;
+            let file_path = args
+                .get("filePath")
+                .or_else(|| args.get("file_path"))
+                .or_else(|| args.get("path"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let line = args.get("line").and_then(|v| v.as_u64()).map(|n| n as u32);
+            let old_name = args
+                .get("oldName")
+                .or_else(|| args.get("old_name"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| ToolError::InvalidArgs("rename_symbol_workspace requires 'oldName'".into()))?;
+            let new_name = args
+                .get("newName")
+                .or_else(|| args.get("new_name"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| ToolError::InvalidArgs("rename_symbol_workspace requires 'newName'".into()))?;
+            let dry_run = args.get("dryRun").or_else(|| args.get("dry_run")).and_then(|v| v.as_bool()).unwrap_or(false);
+
+            let root = ctx.workspace_root()?;
+            let vfs_engine = ctx.get_or_create_vfs_engine()?;
+            let res = crate::engines::refactor_engine::preview_or_apply_symbol_rename(
+                &root,
+                file_path,
+                line,
+                old_name,
+                new_name,
+                dry_run,
+                Some(&ctx.lsp_manager),
+                Some(&vfs_engine),
+                Some(&ctx.turn_checkpoints),
+            )
+            .await
+            .map_err(ToolError::InvalidArgs)?;
+
+            let app_state = ctx.app.state::<crate::AppState>();
+            if let Ok(mut logger) = app_state.daily_logger.lock() {
+                logger.log_agentic(
+                    crate::logger::AgenticLogEntry {
+                        event_type: "ENGINE:REFACTOR".to_string(),
+                        target_path: file_path.map(|s| s.to_string()),
+                        policy_decision: Some(if res.staged_in_vfs { "STAGED_IN_VFS".into() } else if dry_run { "DRY_RUN".into() } else { "NO_MATCHES".into() }),
+                        details: Some(format!(
+                            "[ENGINE:REFACTOR] {} -> {} ({} occurrence(s) across {} file(s), lsp={}, checkpoint={})",
+                            res.old_name,
+                            res.new_name,
+                            res.total_occurrences,
+                            res.files_affected,
+                            res.used_lsp,
+                            res.checkpoint_id.as_deref().unwrap_or("none")
+                        )),
+                        ..Default::default()
+                    },
+                    true,
+                );
+            }
+
+            Ok(ToolOutput::new(serde_json::to_value(&res).unwrap_or_default()))
         })
     }
 }

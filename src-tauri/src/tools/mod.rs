@@ -391,6 +391,7 @@ impl ToolRegistry {
             "patch_file",
             "delete_file",
             "rename_file",
+            "rename_symbol_workspace",
             "create_directory",
             "search_files",
             "find_symbol",
