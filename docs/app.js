@@ -1467,10 +1467,27 @@ function initFeatureShowcaseTabs() {
     });
   });
 
-  // Expose safe programmatic selector for hash/deep-link handling & edge-case tests
-  const hashMatch = (window.location.hash || '').match(/^#showcase-([a-z0-9-]+)$/i);
-  activatePillar(hashMatch ? hashMatch[1] : tabs[0].dataset.showcaseTab);
+  // Expose safe programmatic selector for hash/query deep-link handling & edge-case tests
+  const resolveRequestedPillar = () => {
+    const hashMatch = (window.location.hash || '').match(/^#(?:showcase|pillar)-([a-z0-9-]+)$/i);
+    if (hashMatch) return hashMatch[1];
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const queryPillar = params.get('pillar');
+      if (queryPillar) return queryPillar.replace(/^pillar-/i, '');
+    } catch (_) {}
+    return tabs[0].dataset.showcaseTab;
+  };
+
+  activatePillar(resolveRequestedPillar());
   syncPanelsMinHeight();
+
+  window.addEventListener('hashchange', () => {
+    const hashMatch = (window.location.hash || '').match(/^#(?:showcase|pillar)-([a-z0-9-]+)$/i);
+    if (hashMatch && validKeys.has(hashMatch[1].toLowerCase())) {
+      activatePillar(hashMatch[1]);
+    }
+  });
 
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(syncPanelsMinHeight).catch(() => {});
@@ -1721,4 +1738,3 @@ async function initChangelogTimeline() {
   activeCategory = VALID_CATEGORIES.has(initialCat.toLowerCase()) ? initialCat.toLowerCase() : 'all';
   renderTimeline();
 }
-
