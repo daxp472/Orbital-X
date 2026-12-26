@@ -346,15 +346,7 @@ function getMenuItems(menuId) {
           label: 'Toggle Terminal',
           shortcut: 'Ctrl+`',
           action: () => {
-            const bottom = document.getElementById('bottom-panel');
-            const isCollapsed = bottom?.classList.contains('collapsed');
-            if (isCollapsed) {
-              bottom?.classList.remove('collapsed');
-              document.querySelector('.panel-tab[data-tab="terminal"]')?.click();
-              import('./terminal.js').then(m => m.focusActiveTerminalInput());
-            } else {
-              bottom?.classList.add('collapsed');
-            }
+            import('./terminal.js').then(m => m.toggleBottomPanel());
           }
         },
         {

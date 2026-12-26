@@ -6,7 +6,7 @@
 import { state } from '../state/store.js';
 import { invoke } from '../services/tauri.js';
 import { showToast } from '../services/notifications.js';
-import { executeTerminalCommand } from './terminal.js';
+import { executeTerminalCommand, setBottomPanelOpen } from './terminal.js';
 
 let debugState = {
   activeFile: null,
@@ -78,18 +78,7 @@ function openTerminalAndRun(cmd) {
   debugState.lastCommand = cmd;
   debugState.isRunning = true;
 
-  // Reveal bottom terminal panel if hidden
-  const bottomPanel = document.getElementById('bottom-panel');
-  if (bottomPanel) {
-    bottomPanel.classList.remove('hidden');
-    bottomPanel.style.display = 'flex';
-  }
-  const toggleBtn = document.getElementById('btn-toggle-bottom');
-  if (toggleBtn) toggleBtn.classList.add('active');
-
-  // Switch to terminal tab in bottom panel
-  const termTab = document.querySelector('.panel-tab[data-tab="terminal"]');
-  termTab?.click();
+  setBottomPanelOpen(true, { tab: 'terminal', focus: false });
 
   // Execute in terminal
   executeTerminalCommand(cmd);

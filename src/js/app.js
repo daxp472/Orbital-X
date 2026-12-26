@@ -2,7 +2,7 @@ import { state, loadPersistedState, persistState, setActiveModel } from './state
 import { initMonaco, saveActiveFile, renderTabs } from './editor/monaco.js';
 import { loadWorkspace, refreshFileTree, initFileTreeHeaderActions } from './components/file-tree.js';
 import { initAgent, switchMode } from './components/agent.js';
-import { initTerminal, getActiveSession, executeTerminalCommand, renderPanes } from './components/terminal.js';
+import { initTerminal, getActiveSession, executeTerminalCommand, renderPanes, setBottomPanelOpen, toggleBottomPanel } from './components/terminal.js';
 import { initMemory, refreshMemories } from './components/memory.js';
 import { initSettings, cycleTheme, applyTheme } from './components/settings.js';
 import { initOnboarding } from './onboarding/wizard.js';
@@ -304,8 +304,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   btnToggleBottom?.addEventListener('click', () => {
-    bottomPanelEl?.classList.toggle('collapsed');
-    btnToggleBottom.classList.toggle('active', !bottomPanelEl?.classList.contains('collapsed'));
+    toggleBottomPanel();
   });
 
   btnToggleAgent?.addEventListener('click', () => {
@@ -964,15 +963,7 @@ function initActivityRail() {
 
   // Toggle Terminal Panel from rail
   document.getElementById('rail-terminal')?.addEventListener('click', () => {
-    const bottom = document.getElementById('bottom-panel');
-    const isCollapsed = bottom?.classList.contains('collapsed');
-    if (isCollapsed) {
-      bottom?.classList.remove('collapsed');
-      document.querySelector('.panel-tab[data-tab="terminal"]')?.click();
-      import('./components/terminal.js').then(m => m.focusActiveTerminalInput());
-    } else {
-      bottom?.classList.add('collapsed');
-    }
+    toggleBottomPanel();
   });
 
   document.getElementById('rail-settings')?.addEventListener('click', () => {
@@ -1080,17 +1071,12 @@ function initGlobalShortcuts() {
     'app.splitEditor': () => import('./editor/monaco.js').then(m => m.toggleSplitEditor()),
     'app.commandPalette': () => import('./components/command-palette.js').then(m => m.openPalette()),
     'app.toggleTerminal': () => {
-      const bottom = document.getElementById('bottom-panel');
-      const isCollapsed = bottom?.classList.contains('collapsed');
-      if (isCollapsed) {
-        bottom?.classList.remove('collapsed');
-        document.querySelector('.panel-tab[data-tab="terminal"]')?.click();
-        import('./components/terminal.js').then(m => m.focusActiveTerminalInput());
-      } else {
-        bottom?.classList.add('collapsed');
-      }
+      toggleBottomPanel();
     },
-    'app.newTerminal': () => import('./components/terminal.js').then(m => m.createTerminalInstance()),
+    'app.newTerminal': () => {
+      setBottomPanelOpen(true, { focus: true });
+      import('./components/terminal.js').then(m => m.createTerminalInstance());
+    },
     'app.toggleSidebar': () => document.getElementById('btn-toggle-sidebar')?.click(),
     'app.toggleAgent': () => document.getElementById('rail-agent')?.click(),
     'app.focusChat': () => {

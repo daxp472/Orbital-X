@@ -283,9 +283,8 @@ function renderInstalled(root, list, query = '') {
         <span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${esc(c.command)}">${esc(c.title)} <span style="color: var(--text-muted);">· ${esc(c.pack)}</span></span>
         <button class="btn btn-secondary btn-sm ext-run-cmd" style="padding: 1px 8px; font-size: 10px; flex-shrink: 0;">Run</button>`;
       row.querySelector('.ext-run-cmd')?.addEventListener('click', async () => {
-        const { executeTerminalCommand } = await import('./terminal.js');
-        const bottom = document.getElementById('bottom-panel');
-        bottom?.classList.remove('collapsed');
+        const { executeTerminalCommand, setBottomPanelOpen } = await import('./terminal.js');
+        setBottomPanelOpen(true, { tab: 'terminal', focus: true });
         executeTerminalCommand(c.command);
       });
       section.appendChild(row);

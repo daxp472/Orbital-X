@@ -347,13 +347,19 @@ class TerminalSession {
     this.runningCmd = null;
     this.isAgent = false;
     this.agentSlot = 1;
+    this.callId = null;
+    this.startedAtMs = 0;
+    this.timeoutSecs = 0;
+    this.lastExitCode = null;
+    this.lastTimedOut = false;
+    this.finishedElapsedSecs = null;
     this.isBackendConnected = false;
   }
 
   profileName() {
     const p = SHELL_PROFILES.find(x => x.shell === this.shell || x.id === this.shell);
     if (p) return p.label;
-    if (/powershell/i.test(this.shell)) return 'PowerShell';
+    if (/powershell|pwsh/i.test(this.shell)) return 'PowerShell';
     if (/cmd/i.test(this.shell)) return 'cmd';
     if (/bash/i.test(this.shell)) return 'bash';
     if (/wsl/i.test(this.shell)) return 'wsl';
@@ -365,13 +371,10 @@ class TerminalSession {
     if (this.isAgent) {
       const slot = this.agentSlot || 1;
       const purposeTag = this.purpose ? ` · ${this.purpose}` : '';
-      const status = this.isRunning
-        ? (this.runningCmd ? ` (● ${this.runningCmd.slice(0, 14)}…)` : ' (● Running)')
-        : ' (Idle)';
-      return `🤖 Agent ${slot}${purposeTag}${status}`;
+      return `🤖 Agent ${slot}${purposeTag}`;
     }
     const isCmd = /cmd\.exe|cmd$/i.test(this.shell);
-    const isPwsh = /powershell/i.test(this.shell);
+    const isPwsh = /powershell|pwsh/i.test(this.shell);
     const isBash = /bash/i.test(this.shell);
     const typeLabel = isCmd ? 'cmd' : isPwsh ? 'pwsh' : isBash ? 'bash' : this.profileName();
     const cwd = (this.cwd || state.workspace.rootPath || '').replace(/[\\/]+$/, '');
@@ -381,15 +384,23 @@ class TerminalSession {
   }
 
   async killRunningProcess() {
+    const wasAgent = this.isAgent;
+    const slot = this.agentSlot || 1;
     this.isRunning = false;
     this.runningCmd = null;
     this.buffer += `\r\n\x1b[31m[Process stopped by user]\x1b[0m\r\n`;
     try {
-      if (this.isBackendConnected) {
+      if (wasAgent) {
+        await invoke('kill_agent_terminal_slot', { slot });
+      } else if (this.isBackendConnected) {
         await invoke('send_terminal_input', { sessionId: this.sessionId, input: '\x03' });
       }
     } catch (_) {}
+    stopAgentTimerIfIdle();
+    updateAgentTerminalStatusPill();
+    updatePanelBadges();
     renderPanes();
+    renderAiAgentsPanel();
     showToast(`Stopped process in ${this.name}`, 'info', 2000);
   }
 
@@ -433,6 +444,81 @@ let terminalInstances = [];
 let activeTerminalId = 1;
 let pollTimer = null;
 let renameTimer = null;
+let agentTimerIntervalId = null;
+
+function normWsKey(rootPath) {
+  const clean = String(rootPath || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  return `orbital_ws_terminal_state::${clean || '__global__'}`;
+}
+
+export function saveWorkspaceTerminalState() {
+  try {
+    const bottomPanel = document.getElementById('bottom-panel');
+    const isOpen = Boolean(bottomPanel && !bottomPanel.classList.contains('collapsed'));
+    const userSessions = terminalInstances.filter(t => !t.isAgent);
+    const activeUserIdx = Math.max(0, userSessions.findIndex(t => t.id === activeTerminalId));
+    const payload = {
+      isOpen,
+      splitMode: Boolean(state.terminal?.splitMode),
+      splitRatio: normalizeTerminalSplitRatio(state.terminal?.splitRatio),
+      activeUserIdx,
+      sessions: userSessions.map(t => ({
+        name: t.name,
+        shell: t.shell,
+        pane: t.pane || 'A',
+        cwd: t.cwd || state.workspace?.rootPath || '',
+      })),
+    };
+    localStorage.setItem(normWsKey(state.workspace?.rootPath), JSON.stringify(payload));
+  } catch (_) {}
+}
+
+function ensureDefaultUserTerminal({ spawnShell = true } = {}) {
+  if (terminalInstances.some(t => !t.isAgent)) return;
+  const defaultProfile = SHELL_PROFILES.find(p => p.id === state.terminal.defaultShell) || SHELL_PROFILES[0];
+  const first = new TerminalSession(nextTerminalId(), defaultProfile.shell, 'A');
+  terminalInstances.push(first);
+  activeTerminalId = first.id;
+  if (spawnShell) first.startBackendShell();
+}
+
+export function setBottomPanelOpen(open, { persist = true, focus = false, tab = null } = {}) {
+  const bottomPanel = document.getElementById('bottom-panel');
+  const resizer = document.getElementById('resizer-bottom');
+  const toggleBtn = document.getElementById('btn-toggle-bottom');
+  if (!bottomPanel) return;
+
+  if (open) {
+    bottomPanel.classList.remove('collapsed', 'hidden');
+    if (resizer) resizer.style.display = '';
+    if (toggleBtn) toggleBtn.classList.add('active');
+    if (terminalInstances.length === 0) {
+      ensureDefaultUserTerminal({ spawnShell: true });
+      renderPanes();
+    }
+    if (tab) {
+      const tabBtn = document.querySelector(`.panel-tab[data-tab="${tab}"]`);
+      tabBtn?.click();
+    }
+    if (focus) {
+      setTimeout(() => focusActiveTerminalInput(), 20);
+    }
+  } else {
+    bottomPanel.classList.add('collapsed');
+    bottomPanel.classList.remove('maximized');
+    if (resizer) resizer.style.display = 'none';
+    if (toggleBtn) toggleBtn.classList.remove('active');
+  }
+  if (persist) {
+    saveWorkspaceTerminalState();
+  }
+}
+
+export function toggleBottomPanel() {
+  const bottomPanel = document.getElementById('bottom-panel');
+  const currentlyOpen = Boolean(bottomPanel && !bottomPanel.classList.contains('collapsed'));
+  setBottomPanelOpen(!currentlyOpen, { persist: true, focus: !currentlyOpen });
+}
 
 export function initTerminal() {
   loadCommandHistory();
@@ -441,17 +527,24 @@ export function initTerminal() {
   const clearBtn = document.getElementById('btn-clear-terminal');
   const collapseBtn = document.getElementById('btn-collapse-panel');
   const newTerminalBtn = document.getElementById('btn-new-terminal');
+  const newProfileBtn = document.getElementById('btn-new-terminal-profile');
   const splitTerminalBtn = document.getElementById('btn-split-terminal');
   const splitRatioSelect = document.getElementById('terminal-split-ratio');
   const sidebarNewBtn = document.getElementById('btn-sidebar-new-terminal');
   const bottomPanel = document.getElementById('bottom-panel');
 
-  if (terminalInstances.length === 0) {
-    const defaultProfile = SHELL_PROFILES.find(p => p.id === state.terminal.defaultShell) || SHELL_PROFILES[0];
-    const first = new TerminalSession(1, defaultProfile.shell, 'A');
-    terminalInstances.push(first);
-    activeTerminalId = 1;
-    first.startBackendShell();
+  // Keep resizer & toggle button synced if anything toggles .collapsed directly
+  if (bottomPanel && !bottomPanel.dataset.obsWired) {
+    bottomPanel.dataset.obsWired = '1';
+    const syncPanelChrome = () => {
+      const isClosed = bottomPanel.classList.contains('collapsed');
+      const resizer = document.getElementById('resizer-bottom');
+      const toggleBtn = document.getElementById('btn-toggle-bottom');
+      if (resizer) resizer.style.display = isClosed ? 'none' : '';
+      if (toggleBtn) toggleBtn.classList.toggle('active', !isClosed);
+    };
+    syncPanelChrome();
+    new MutationObserver(syncPanelChrome).observe(bottomPanel, { attributes: true, attributeFilter: ['class'] });
   }
 
   // Bottom panel tab switching (terminal / ai-agents / validation)
@@ -460,7 +553,9 @@ export function initTerminal() {
     tab.addEventListener('click', () => {
       tabs.forEach(t => t.classList.remove('active'));
       tab.classList.add('active');
-      bottomPanel?.classList.remove('collapsed');
+      if (bottomPanel?.classList.contains('collapsed')) {
+        setBottomPanelOpen(true, { persist: true, focus: false });
+      }
       const target = tab.dataset.tab;
       const termContent = document.getElementById('tab-content-terminal');
       const valContent = document.getElementById('tab-content-validation');
@@ -481,17 +576,36 @@ export function initTerminal() {
 
   // Build the terminal DOM into #terminal-mount FIRST before wiring event listeners!
   buildTerminalDom();
-  restoreTerminalSplitState();
+
+  // Do NOT open #bottom-panel on cold boot; only restore if global non-workspace explicitly saved open
+  try {
+    const savedGlobal = JSON.parse(localStorage.getItem(normWsKey('')) || 'null');
+    if (savedGlobal && savedGlobal.isOpen && Array.isArray(savedGlobal.sessions) && savedGlobal.sessions.length > 0) {
+      restoreSavedSessionsList(savedGlobal, '');
+      setBottomPanelOpen(true, { persist: false, focus: false });
+    } else {
+      setBottomPanelOpen(false, { persist: false, focus: false });
+    }
+  } catch (_) {
+    setBottomPanelOpen(false, { persist: false, focus: false });
+  }
 
   // Per-pane inline prompt wiring — each pane owns its own input + run button
   wireInlinePrompt('A');
   wireInlinePrompt('B');
 
-  newTerminalBtn?.addEventListener('click', (e) => {
-    bottomPanel?.classList.remove('collapsed');
+  newTerminalBtn?.addEventListener('click', async () => {
+    setBottomPanelOpen(true, { persist: true, focus: false });
+    await createTerminalInstance(defaultShellPath(), activeInPane('B') && getActiveSession()?.pane === 'B' ? 'B' : 'A');
+  });
+  newProfileBtn?.addEventListener('click', (e) => {
+    setBottomPanelOpen(true, { persist: true, focus: false });
     openProfileMenu(e, 'A');
   });
-  splitTerminalBtn?.addEventListener('click', () => toggleTerminalSplit());
+  splitTerminalBtn?.addEventListener('click', () => {
+    setBottomPanelOpen(true, { persist: false, focus: false });
+    toggleTerminalSplit();
+  });
   if (splitRatioSelect) {
     splitRatioSelect.value = String(state.terminal.splitRatio);
     splitRatioSelect.addEventListener('change', () => {
@@ -499,7 +613,7 @@ export function initTerminal() {
     });
   }
   sidebarNewBtn?.addEventListener('click', (e) => {
-    bottomPanel?.classList.remove('collapsed');
+    setBottomPanelOpen(true, { persist: true, focus: false });
     openProfileMenu(e, 'A');
   });
 
@@ -507,7 +621,7 @@ export function initTerminal() {
 
   const shellBadge = document.getElementById('terminal-shell-badge');
   shellBadge?.addEventListener('click', (e) => {
-    bottomPanel?.classList.remove('collapsed');
+    setBottomPanelOpen(true, { persist: true, focus: false });
     openProfileMenu(e, 'A');
   });
 
@@ -540,7 +654,17 @@ export function initTerminal() {
   });
 
   collapseBtn?.addEventListener('click', () => {
-    bottomPanel?.classList.toggle('collapsed');
+    setBottomPanelOpen(false, { persist: true });
+  });
+
+  // Wire clickable status bar pill to jump directly to running AI terminal
+  const sbAgentPill = document.getElementById('sb-agent-terminal-pill');
+  sbAgentPill?.addEventListener('click', () => {
+    const runningAgent = terminalInstances.find(t => t.isAgent && t.isRunning) || terminalInstances.find(t => t.isAgent);
+    setBottomPanelOpen(true, { persist: true, tab: 'terminal' });
+    if (runningAgent) {
+      switchTerminalInstance(runningAgent.id);
+    }
   });
 
   // Focus stealth input when clicking on stdout panes
@@ -565,6 +689,7 @@ export function initTerminal() {
   applyTerminalAppearance();
   renderPanes();
   startOutputPolling();
+  ensureAgentBashTerminalStream();
 }
 
 // --- Per-pane inline prompt wiring ------------------------------------------
@@ -779,6 +904,7 @@ export function toggleTerminalSplit(ratio = state.terminal.splitRatio) {
     if (firstA) activeTerminalId = firstA.id;
   }
   renderPanes();
+  saveWorkspaceTerminalState();
   return true;
 }
 
@@ -918,7 +1044,9 @@ export async function createTerminalInstance(shell, pane = 'A') {
   terminalInstances.push(newSession);
   await newSession.startBackendShell();
   activeTerminalId = newSession.id;
+  setBottomPanelOpen(true, { persist: false, focus: true, tab: 'terminal' });
   renderPanes();
+  saveWorkspaceTerminalState();
 }
 
 export function switchTerminalInstance(id) {
@@ -932,24 +1060,50 @@ export async function closeTerminalInstance(id, event) {
   if (event) event.stopPropagation();
   const target = terminalInstances.find(t => t.id === id);
   if (target) {
+    if (target.isAgent && target.isRunning) {
+      try {
+        await invoke('kill_agent_terminal_slot', { slot: target.agentSlot });
+      } catch (_) {}
+    }
     await target.closeBackendShell();
   }
   const pane = target ? target.pane : 'A';
-  const paneSessions = terminalInstances.filter(t => t.pane === pane);
-  if (paneSessions.length <= 1) {
-    const session = paneSessions[0];
-    if (session) {
-      session.buffer = '';
-      renderPanes();
-      return;
-    }
-  }
   terminalInstances = terminalInstances.filter(t => t.id !== id);
+
+  // If split pane B has no terminals left, exit split mode cleanly
+  if (pane === 'B' && !terminalInstances.some(t => t.pane === 'B') && state.terminal?.splitMode) {
+    state.terminal.splitMode = false;
+    persistTerminalMeta();
+    const paneA = document.getElementById('terminal-pane-A');
+    const paneB = document.getElementById('terminal-pane-B');
+    const resizer = document.getElementById('terminal-split-resizer');
+    if (paneA) paneA.style.flex = '1';
+    if (paneB) {
+      paneB.style.flex = '1';
+      paneB.style.display = 'none';
+    }
+    if (resizer) resizer.style.display = 'none';
+  }
+
+  if (terminalInstances.length === 0) {
+    activeTerminalId = 1;
+    stopAgentTimerIfIdle();
+    updateAgentTerminalStatusPill();
+    updatePanelBadges();
+    renderPanes();
+    setBottomPanelOpen(false, { persist: true });
+    return;
+  }
+
   if (activeTerminalId === id) {
     const next = terminalInstances.find(t => t.pane === pane) || terminalInstances[0];
-    activeTerminalId = next ? next.id : 1;
+    activeTerminalId = next ? next.id : terminalInstances[0].id;
   }
+  stopAgentTimerIfIdle();
+  updateAgentTerminalStatusPill();
+  updatePanelBadges();
   renderPanes();
+  saveWorkspaceTerminalState();
 }
 
 function clearActiveTerminal(pane) {
@@ -1005,12 +1159,27 @@ function renderPaneTabs(pane) {
     const item = document.createElement('div');
     item.className = `terminal-tab ${isActive ? 'active' : ''} ${term.isAgent ? 'terminal-agent-tab' : ''}`;
     const killBtnHtml = term.isRunning
-      ? `<span class="terminal-kill-btn" title="Kill running process" style="margin-left: 4px; padding: 0 4px; border-radius: 3px; background: rgba(239, 68, 68, 0.25); color: #ef4444; font-size: 9px; cursor: pointer; font-weight: 700;">⏹ Kill</span>`
+      ? `<span class="terminal-kill-btn" title="Kill running process" style="margin-left: 4px; padding: 0 5px; border-radius: 3px; background: rgba(239, 68, 68, 0.22); color: #ef4444; font-size: 9px; cursor: pointer; font-weight: 700;">⏹ Kill</span>`
       : '';
+    let timerPillHtml = '';
+    if (term.isAgent) {
+      if (term.isRunning && term.startedAtMs) {
+        const elapsed = Math.max(0, Math.floor((Date.now() - term.startedAtMs) / 1000));
+        const cap = term.timeoutSecs || 60;
+        const warnCls = elapsed >= Math.floor(cap * 0.8) ? 'is-warn' : '';
+        timerPillHtml = `<span class="term-timer-pill ${warnCls}" data-agent-timer-slot="${term.agentSlot}" title="Running (${elapsed}s / ${cap}s timeout)">⏱ ${elapsed}s/${cap}s</span>`;
+      } else if (term.lastTimedOut) {
+        timerPillHtml = `<span class="term-timer-pill is-warn" title="Timer ended — auto-captured output">⏱ ${term.timeoutSecs || 60}s</span>`;
+      } else if (term.lastExitCode !== null && term.lastExitCode !== undefined) {
+        const ok = term.lastExitCode === 0;
+        timerPillHtml = `<span class="term-timer-pill ${ok ? 'is-done' : 'is-warn'}">${ok ? '✓ 0' : `✗ ${term.lastExitCode}`}</span>`;
+      }
+    }
 
     item.innerHTML = `
       <span class="terminal-shell-dot" style="background:${term.isAgent ? 'var(--accent-cyan)' : shellDot(term.shell)};" title="${term.name}"></span>
-      <span class="terminal-tab-label" title="${term.name} · ${term.cwd || ''}">${term.id}: ${term.tabTitle()}</span>
+      <span class="terminal-tab-label" title="${escapeHtmlText(term.name)} · ${escapeHtmlText(term.cwd || '')}">${term.id}: ${escapeHtmlText(term.tabTitle())}</span>
+      ${timerPillHtml}
       ${killBtnHtml}
       <span class="terminal-tab-close" title="Close terminal">✕</span>
     `;
@@ -1025,7 +1194,7 @@ function renderPaneTabs(pane) {
       }
     });
     // E1: double-click to rename inline
-    item.querySelector('.terminal-tab-label').addEventListener('dblclick', (e) => {
+    item.querySelector('.terminal-tab-label')?.addEventListener('dblclick', (e) => {
       e.stopPropagation();
       const label = e.target;
       const input = document.createElement('input');
@@ -1222,49 +1391,73 @@ function updatePromptDisplay() {
   }
 }
 
+async function restoreSavedSessionsList(saved, workspacePath) {
+  state.terminal.splitMode = Boolean(saved.splitMode);
+  state.terminal.splitRatio = normalizeTerminalSplitRatio(saved.splitRatio);
+  const ratioSelect = document.getElementById('terminal-split-ratio');
+  if (ratioSelect) ratioSelect.value = String(state.terminal.splitRatio);
+
+  const paneB = document.getElementById('terminal-pane-B');
+  const resizer = document.getElementById('terminal-split-resizer');
+  if (state.terminal.splitMode) {
+    if (paneB) paneB.style.display = 'flex';
+    if (resizer) resizer.style.display = '';
+    applyTerminalSplitRatio();
+  } else {
+    if (paneB) paneB.style.display = 'none';
+    if (resizer) resizer.style.display = 'none';
+    const paneA = document.getElementById('terminal-pane-A');
+    if (paneA) paneA.style.flex = '1';
+  }
+
+  for (let i = 0; i < saved.sessions.length; i++) {
+    const spec = saved.sessions[i];
+    const sess = new TerminalSession(i + 1, spec.shell || defaultShellPath(), spec.pane === 'B' && state.terminal.splitMode ? 'B' : 'A');
+    if (spec.name) sess.name = spec.name;
+    sess.cwd = workspacePath || spec.cwd || '';
+    terminalInstances.push(sess);
+    sess.startBackendShell();
+  }
+  const idx = Number.isInteger(saved.activeUserIdx) ? saved.activeUserIdx : 0;
+  activeTerminalId = terminalInstances[Math.min(Math.max(0, idx), Math.max(0, terminalInstances.length - 1))]?.id || 1;
+  renderPanes();
+}
+
 /**
  * Invoked whenever a workspace is opened or switched.
- * Automatically synchronizes the terminal's working directory to the workspace root.
- * Virgin sessions (unmodified by user commands) restart at the workspace root cleanly.
- * Active sessions with history navigate via `cd /d` (for cmd) to preserve work.
+ * Restores the terminal panel open/closed state & Terminals 1..N ONLY if this workspace
+ * previously had terminals open; otherwise keeps #bottom-panel completely closed (0px).
  */
 export async function onWorkspaceOpened(workspacePath) {
   if (!workspacePath) return;
   state.workspace.rootPath = workspacePath;
 
   for (const session of terminalInstances) {
-    session.cwd = workspacePath;
-    if (session.history.length === 0) {
-      session.buffer = '';
-      if (session.isBackendConnected) {
-        await session.closeBackendShell();
-      }
-      await session.startBackendShell();
-    } else if (session.isBackendConnected) {
-      const isCmd = /cmd\.exe|cmd$/i.test(session.shell);
-      const isBash = /bash|sh/i.test(session.shell);
-      if (isCmd) {
-        await invoke('send_terminal_input', {
-          sessionId: session.sessionId,
-          input: `cd /d "${workspacePath}"\r\n`,
-        });
-      } else if (isBash) {
-        await invoke('send_terminal_input', {
-          sessionId: session.sessionId,
-          input: `cd "${workspacePath}"\r\n`,
-        });
-      } else {
-        await invoke('send_terminal_input', {
-          sessionId: session.sessionId,
-          input: `Set-Location "${workspacePath}"\r\n`,
-        });
-      }
-      setTimeout(() => pollActiveTerminalOutput(), 300);
+    if (session.isBackendConnected) {
+      await session.closeBackendShell();
     }
+  }
+  terminalInstances = [];
+  state.terminal.splitMode = false;
+
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(normWsKey(workspacePath)) || 'null');
+  } catch (_) {}
+
+  if (saved && saved.isOpen && Array.isArray(saved.sessions) && saved.sessions.length > 0) {
+    await restoreSavedSessionsList(saved, workspacePath);
+    setBottomPanelOpen(true, { persist: false, focus: false });
+  } else {
+    const paneB = document.getElementById('terminal-pane-B');
+    const resizer = document.getElementById('terminal-split-resizer');
+    if (paneB) paneB.style.display = 'none';
+    if (resizer) resizer.style.display = 'none';
+    setBottomPanelOpen(false, { persist: false, focus: false });
+    renderPanes();
   }
 
   updatePromptDisplay();
-  renderPanes();
 }
 
 // --- E4: appearance ----------------------------------------------------------
@@ -1332,8 +1525,11 @@ export async function executeTerminalCommand(cmdString) {
       // In Windows cmd.exe, if command is cd to another drive (e.g. `cd D:\...`), cmd requires /d
       let cmdToSend = command;
       const isCmd = /cmd\.exe|cmd$/i.test(active.shell);
+      const isPwshShell = /powershell|pwsh/i.test(active.shell);
       if (isCmd && /^cd\s+([a-zA-Z]:.*)/i.test(command) && !/^cd\s+\/d\s+/i.test(command)) {
         cmdToSend = command.replace(/^cd\s+/i, 'cd /d ');
+      } else if (isPwshShell && /^(cd|set-location|sl|pushd|popd)\b/i.test(command)) {
+        cmdToSend = `${command}; Write-Output ("__OX_CWD__=" + (Get-Location).Path)`;
       }
       await invoke('send_terminal_input', {
         sessionId: active.sessionId,
@@ -1391,18 +1587,40 @@ async function sendInterruptSignal() {
 let ptyPushWired = false;
 let ptyRenderRaf = null;
 
+function listenTauriEvent(eventName, handler) {
+  if (window.__TAURI__?.event?.listen) {
+    return window.__TAURI__.event.listen(eventName, handler);
+  }
+  return import('@tauri-apps/api/event').then((mod) => mod.listen(eventName, handler));
+}
+
+function consumeRawTerminalOutput(session, rawChunk) {
+  if (!rawChunk) return;
+  const cleanedLines = [];
+  for (const line of String(rawChunk).split(/\r?\n/)) {
+    const cwdMatch = line.match(/^__OX_CWD__=(.+)$/);
+    if (cwdMatch && cwdMatch[1]) {
+      session.cwd = cwdMatch[1].trim();
+      continue;
+    }
+    cleanedLines.push(line);
+  }
+  const cleanText = cleanedLines.join('\n');
+  if (!cleanText) return;
+  session.buffer += cleanText;
+  capBuffer(session);
+}
+
 function wirePtyPushStream() {
   if (ptyPushWired) return false;
-  const listenFn = window.__TAURI__?.event?.listen;
-  if (typeof listenFn !== 'function') return false;
+  if (!window.__TAURI_INTERNALS__ && !window.__TAURI__) return false;
   ptyPushWired = true;
-  listenFn('pty-data', (ev) => {
+  listenTauriEvent('pty-data', (ev) => {
     const payload = ev?.payload;
     if (!payload || !payload.sessionId || !payload.data) return;
-    const session = sessions.find(s => s.sessionId === payload.sessionId);
+    const session = terminalInstances.find(s => s.sessionId === payload.sessionId);
     if (!session) return;
-    session.buffer += payload.data;
-    capBuffer(session);
+    consumeRawTerminalOutput(session, payload.data);
     if (!ptyRenderRaf) {
       ptyRenderRaf = requestAnimationFrame(() => {
         ptyRenderRaf = null;
@@ -1413,6 +1631,7 @@ function wirePtyPushStream() {
             renderCwdBreadcrumb(pane);
           }
         }
+        updatePromptDisplay();
       });
     }
   }).catch(() => { ptyPushWired = false; });
@@ -1430,7 +1649,7 @@ function startOutputPolling() {
     if (termContent && termContent.style.display !== 'none') {
       pollActiveTerminalOutput();
     }
-  }, 200);
+  }, 250);
 }
 
 export async function pollActiveTerminalOutput() {
@@ -1441,10 +1660,10 @@ export async function pollActiveTerminalOutput() {
     try {
       const newOutput = await invoke('poll_terminal_output', { sessionId: session.sessionId });
       if (newOutput && newOutput.length > 0) {
-        session.buffer += newOutput;
-        capBuffer(session);
+        consumeRawTerminalOutput(session, newOutput);
         renderBufferFor(session, pane);
         renderCwdBreadcrumb(pane);
+        updatePromptDisplay();
       }
     } catch (e) { /* session may have died */ }
   }
@@ -1909,24 +2128,195 @@ async function handleTabCompletion(inputElem) {
 // Dedicated AI Terminals (Up to 3: 🤖 Agent 1, 🤖 Agent 2, 🤖 Agent 3)
 // ===========================================================================
 
+let agentStreamWired = false;
+export function ensureAgentBashTerminalStream() {
+  if (agentStreamWired) return;
+  if (!window.__TAURI_INTERNALS__ && !window.__TAURI__) return;
+  agentStreamWired = true;
+  listenTauriEvent('agent-bash-chunk', (ev) => {
+    const p = ev?.payload;
+    if (!p) return;
+    const slot = Math.min(Math.max(1, Number(p.slot) || 1), 3);
+    const term = p.started
+      ? getOrCreateAgentTerminal(slot, p.purpose || 'Command')
+      : terminalInstances.find(t => t.isAgent && t.agentSlot === slot);
+    if (!term) return;
+
+    if (p.started) {
+      startAgentTerminalRun({
+        callId: p.call_id,
+        slot,
+        command: p.command,
+        purpose: p.purpose || 'Command',
+        cwd: p.cwd || state.workspace?.rootPath || '',
+        timeoutSecs: p.timeout_seconds || 60,
+      });
+      return;
+    }
+
+    if (!p.done && p.chunk) {
+      term.buffer += p.stream === 'stderr' ? `\x1b[31m${p.chunk}\x1b[0m` : p.chunk;
+      capBuffer(term);
+      renderBufferFor(activeInPane(term.pane), term.pane);
+      return;
+    }
+
+    if (p.done) {
+      finishAgentTerminalRun({
+        callId: p.call_id,
+        slot,
+        command: p.command,
+        exitCode: p.exit_code,
+        timedOut: Boolean(p.timed_out),
+        durationMs: p.duration_ms,
+        skipAppendOutput: true,
+      });
+    }
+  }).catch(() => { agentStreamWired = false; });
+}
+
+function ensureAgentTimerInterval() {
+  if (agentTimerIntervalId) return;
+  agentTimerIntervalId = setInterval(() => {
+    const runningAgents = terminalInstances.filter(t => t.isAgent && t.isRunning);
+    if (runningAgents.length === 0) {
+      stopAgentTimerIfIdle();
+      return;
+    }
+    for (const term of runningAgents) {
+      const cap = term.timeoutSecs || 60;
+      const elapsed = Math.max(0, Math.floor((Date.now() - (term.startedAtMs || Date.now())) / 1000));
+      document.querySelectorAll(`[data-agent-timer-slot="${term.agentSlot}"]`).forEach((pill) => {
+        pill.textContent = `⏱ ${elapsed}s/${cap}s`;
+        pill.classList.toggle('is-warn', elapsed >= Math.floor(cap * 0.8));
+      });
+    }
+    updateAgentTerminalStatusPill();
+    const agentsView = document.getElementById('tab-content-ai-agents');
+    if (agentsView && agentsView.style.display !== 'none') {
+      renderAiAgentsPanel();
+    }
+  }, 1000);
+}
+
+function stopAgentTimerIfIdle() {
+  const anyRunning = terminalInstances.some(t => t.isAgent && t.isRunning);
+  if (!anyRunning && agentTimerIntervalId) {
+    clearInterval(agentTimerIntervalId);
+    agentTimerIntervalId = null;
+  }
+}
+
+export function updateAgentTerminalStatusPill() {
+  const pill = document.getElementById('sb-agent-terminal-pill');
+  const txt = document.getElementById('sb-agent-terminal-text');
+  if (!pill || !txt) return;
+  const running = terminalInstances.filter(t => t.isAgent && t.isRunning);
+  if (running.length === 0) {
+    pill.style.display = 'none';
+    return;
+  }
+  const primary = running[0];
+  const elapsed = Math.max(0, Math.floor((Date.now() - (primary.startedAtMs || Date.now())) / 1000));
+  const cap = primary.timeoutSecs || 60;
+  const cmdShort = String(primary.runningCmd || primary.purpose || 'command').slice(0, 28);
+  const extra = running.length > 1 ? ` (+${running.length - 1})` : '';
+  txt.textContent = `Agent ${primary.agentSlot}: ${cmdShort} · ⏱ ${elapsed}s/${cap}s${extra}`;
+  pill.style.display = 'inline-flex';
+}
+
 export function getOrCreateAgentTerminal(slot = 1, purpose = '') {
   const safeSlot = Math.min(Math.max(1, slot), 3);
   let term = terminalInstances.find(t => t.isAgent && t.agentSlot === safeSlot);
   if (!term) {
-    const nextId = terminalInstances.length + 1;
     const defaultProfile = SHELL_PROFILES.find(p => p.id === state.terminal?.defaultShell) || SHELL_PROFILES[0];
-    term = new TerminalSession(nextId, defaultProfile.shell, 'A');
+    term = new TerminalSession(nextTerminalId(), defaultProfile.shell, 'A');
     term.isAgent = true;
     term.agentSlot = safeSlot;
     term.purpose = purpose || `Slot ${safeSlot}`;
     term.name = `🤖 Agent ${safeSlot}`;
     terminalInstances.push(term);
-    term.startBackendShell();
     renderPanes();
   } else if (purpose) {
     term.purpose = purpose;
   }
   return term;
+}
+
+export function startAgentTerminalRun({ callId = '', slot = 1, command = '', purpose = 'Command', cwd = '', timeoutSecs = 60 } = {}) {
+  const safeSlot = Math.min(Math.max(1, slot), 3);
+  const term = getOrCreateAgentTerminal(safeSlot, purpose);
+  if (term.isRunning && term.callId && term.callId === callId) {
+    return term;
+  }
+  term.isRunning = true;
+  term.callId = callId || `call_${Date.now()}`;
+  term.runningCmd = command;
+  term.purpose = purpose;
+  term.cwd = cwd || term.cwd || state.workspace?.rootPath || '';
+  term.startedAtMs = Date.now();
+  term.timeoutSecs = Number(timeoutSecs) || 60;
+  term.lastExitCode = null;
+  term.lastTimedOut = false;
+
+  const formattedCwd = term.cwd;
+  term.buffer += `\r\n\x1b[36m🤖 [Agent ${safeSlot} · ${purpose} · Timer ${term.timeoutSecs}s]\x1b[0m \x1b[90m(${formattedCwd})\x1b[0m\r\n\x1b[32m$ ${command}\x1b[0m\r\n`;
+  capBuffer(term);
+
+  setBottomPanelOpen(true, { persist: false, focus: false, tab: 'terminal' });
+  switchTerminalInstance(term.id);
+  ensureAgentTimerInterval();
+  updateAgentTerminalStatusPill();
+  updatePanelBadges();
+  renderPanes();
+  return term;
+}
+
+export function finishAgentTerminalRun({
+  callId = '',
+  slot = 1,
+  exitCode = 0,
+  timedOut = false,
+  durationMs = null,
+  stdout = '',
+  stderr = '',
+  skipAppendOutput = false,
+} = {}) {
+  const safeSlot = Math.min(Math.max(1, slot), 3);
+  const term = terminalInstances.find(t => t.isAgent && t.agentSlot === safeSlot);
+  if (!term) return;
+  if (!term.isRunning && callId && term.callId !== callId) return;
+
+  if (!skipAppendOutput) {
+    const alreadyHasBody = stdout && term.buffer.includes(stdout.slice(0, Math.min(80, stdout.length)));
+    if (stdout && !alreadyHasBody) term.buffer += stdout;
+    if (stderr && !term.buffer.includes(stderr.slice(0, Math.min(80, stderr.length)))) {
+      term.buffer += `\x1b[31m${stderr}\x1b[0m`;
+    }
+  }
+
+  term.isRunning = false;
+  term.runningCmd = null;
+  term.lastExitCode = exitCode ?? (timedOut ? null : 0);
+  term.lastTimedOut = Boolean(timedOut);
+  term.finishedElapsedSecs = term.startedAtMs ? Math.max(0, Math.round((Date.now() - term.startedAtMs) / 1000)) : null;
+
+  const durStr = durationMs ? ` (${durationMs}ms)` : '';
+  if (timedOut) {
+    term.buffer += `\r\n\x1b[33m[⏱ Timer Ended (${term.timeoutSecs || 60}s) — Output auto-captured & returned to AI Agent]\x1b[0m\r\n`;
+  } else if (exitCode !== undefined && exitCode !== null && exitCode !== 0) {
+    term.buffer += `\r\n\x1b[31m[✗ Process exited with code ${exitCode}${durStr}]\x1b[0m\r\n`;
+    showTerminalDebugErrorPill(term, exitCode);
+  } else {
+    term.buffer += `\r\n\x1b[32m[✓ Exited with code ${exitCode ?? 0}${durStr}]\x1b[0m\r\n`;
+  }
+  capBuffer(term);
+
+  stopAgentTimerIfIdle();
+  updateAgentTerminalStatusPill();
+  updatePanelBadges();
+  renderPanes();
+  renderAiAgentsPanel();
 }
 
 export function isCriticalCommand(command) {
@@ -1946,66 +2336,57 @@ export function isCriticalCommand(command) {
 }
 
 export async function sendCommandToUserTerminal(command, explanation = '') {
+  setBottomPanelOpen(true, { persist: true, focus: false, tab: 'terminal' });
+  ensureDefaultUserTerminal({ spawnShell: true });
   const userTerm = terminalInstances.find(t => !t.isAgent) || terminalInstances[0];
   if (!userTerm) return;
-  const bottomPanel = document.getElementById('bottom-panel');
-  bottomPanel?.classList.remove('collapsed');
-  const termTab = document.querySelector('.panel-tab[data-tab="terminal"]');
-  termTab?.click();
   switchTerminalInstance(userTerm.id);
   const inputA = document.getElementById('terminal-command-input-A');
   if (inputA) {
     inputA.value = command;
+    inputA.dispatchEvent(new Event('input', { bubbles: true }));
     inputA.focus();
   }
   const expText = explanation ? ` (${explanation})` : '';
   showToast(`Sent to user terminal: ${command}${expText} — press Enter to run`, 'info', 4000);
 }
 
-export async function executeAgentTerminalCommand(command, cwd = null, slot = 1, purpose = 'Task') {
+export async function executeAgentTerminalCommand(command, cwd = null, slot = 1, purpose = 'Task', timeoutSeconds = 60) {
   const safeSlot = Math.min(Math.max(1, slot), 3);
-  const term = getOrCreateAgentTerminal(safeSlot, purpose);
-  term.isRunning = true;
-  term.runningCmd = command;
-  term.purpose = purpose;
-
-  // Reveal bottom panel & switch to active agent terminal
-  const bottomPanel = document.getElementById('bottom-panel');
-  if (bottomPanel) bottomPanel.classList.remove('collapsed');
-  const termTab = document.querySelector('.panel-tab[data-tab="terminal"]');
-  termTab?.click();
-  switchTerminalInstance(term.id);
-  renderPanes();
-
+  const callId = `agent_exec_${Date.now()}`;
   const formattedCwd = cwd || state.workspace.rootPath || '';
-  term.buffer += `\r\n\x1b[36m🤖 [Agent ${safeSlot} - ${purpose}]\x1b[0m \x1b[90m(${formattedCwd})\x1b[0m\r\n\x1b[32m$ ${command}\x1b[0m\r\n`;
-  renderPanes();
+  startAgentTerminalRun({
+    callId,
+    slot: safeSlot,
+    command,
+    purpose,
+    cwd: formattedCwd,
+    timeoutSecs: timeoutSeconds,
+  });
 
   try {
     const res = await invoke('run_command', {
       command,
       cwd: formattedCwd,
-      timeoutSeconds: 90,
+      timeoutSeconds,
     });
-    if (res.stdout) {
-      term.buffer += res.stdout;
-    }
-    if (res.stderr) {
-      term.buffer += `\x1b[31m${res.stderr}\x1b[0m`;
-    }
-    if (res.exit_code !== undefined && res.exit_code !== 0) {
-      term.buffer += `\r\n\x1b[31m[Process exited with code ${res.exit_code}]\x1b[0m\r\n`;
-      showTerminalDebugErrorPill(term, res.exit_code);
-    }
-    term.isRunning = false;
-    term.runningCmd = null;
-    renderPanes();
+    finishAgentTerminalRun({
+      callId,
+      slot: safeSlot,
+      exitCode: res?.exit_code,
+      timedOut: Boolean(res?.timed_out),
+      durationMs: res?.duration_ms,
+      stdout: res?.stdout || '',
+      stderr: res?.stderr || '',
+    });
     return res;
   } catch (err) {
-    term.buffer += `\r\n\x1b[31mExecution Error: ${err}\x1b[0m\r\n`;
-    term.isRunning = false;
-    term.runningCmd = null;
-    renderPanes();
+    finishAgentTerminalRun({
+      callId,
+      slot: safeSlot,
+      exitCode: -1,
+      stderr: `\nExecution Error: ${err}\n`,
+    });
     throw err;
   }
 }
@@ -2047,23 +2428,30 @@ export function renderAiAgentsPanel() {
   container.innerHTML = agentSlots.map(slot => {
     const term = terminalInstances.find(t => t.isAgent && t.agentSlot === slot);
     const isRunning = term?.isRunning || false;
+    const elapsed = isRunning && term?.startedAtMs ? Math.max(0, Math.floor((Date.now() - term.startedAtMs) / 1000)) : 0;
+    const cap = term?.timeoutSecs || 60;
+    const statusLabel = isRunning
+      ? `● Running · ⏱ ${elapsed}s/${cap}s`
+      : (term?.lastTimedOut
+        ? `⏱ Timer Ended (${cap}s)`
+        : (term?.lastExitCode !== null && term?.lastExitCode !== undefined ? `Exit ${term.lastExitCode}` : 'Idle'));
     const buffer = term?.buffer || '';
     const lastOutput = buffer.trim()
-      ? buffer.trim().split('\n').slice(-4).join('\n')
-      : '(agent terminal standby — ready to run subagent routines)';
+      ? buffer.replace(/\x1b\[[0-9;]*m/g, '').trim().split('\n').slice(-6).join('\n')
+      : '(agent terminal standby — max 3 AI slots)';
     return `
       <div class="agent-terminal-card" style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius-md, 8px); padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); transition: border-color var(--trans-fast);">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
           <div style="display: flex; align-items: center; gap: 8px;">
             <span style="font-weight: 600; font-size: 12px; color: var(--accent-cyan, #39c5bb);">🤖 Agent ${slot} Terminal</span>
-            <span style="font-size: 10px; padding: 2px 8px; border-radius: 9999px; background: ${isRunning ? 'rgba(57,197,187,0.15)' : 'var(--bg-hover)'}; color: ${isRunning ? 'var(--accent-cyan)' : 'var(--text-muted)'}; font-weight: 500;">${isRunning ? '● Running' : 'Idle'}</span>
+            <span style="font-size: 10px; padding: 2px 8px; border-radius: 9999px; background: ${isRunning ? 'rgba(57,197,187,0.15)' : 'var(--bg-hover)'}; color: ${isRunning ? 'var(--accent-cyan)' : 'var(--text-muted)'}; font-weight: 500; font-variant-numeric: tabular-nums;">${escapeHtmlText(statusLabel)}</span>
           </div>
           <div style="display: flex; gap: 6px;">
             <button class="btn btn-secondary btn-sm btn-open-agent-term" data-slot="${slot}" style="font-size: 11px; padding: 3px 10px; border-radius: 6px;">Switch View</button>
             ${isRunning ? `<button class="btn btn-danger btn-sm btn-kill-agent-term" data-slot="${slot}" style="font-size: 11px; padding: 3px 10px; border-radius: 6px;">Kill</button>` : ''}
           </div>
         </div>
-        <div style="font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace; font-size: 11px; line-height: 1.45; color: var(--text-secondary); background: var(--bg-app); border: 1px solid var(--border-subtle); padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; max-height: 90px; overflow-y: auto;">${escapeHtmlText(lastOutput)}</div>
+        <div style="font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace; font-size: 11px; line-height: 1.45; color: var(--text-secondary); background: var(--bg-canvas, var(--bg-app)); border: 1px solid var(--border-subtle); padding: 8px 10px; border-radius: 6px; white-space: pre-wrap; max-height: 110px; overflow-y: auto;">${escapeHtmlText(lastOutput)}</div>
       </div>
     `;
   }).join('');
@@ -2072,7 +2460,7 @@ export function renderAiAgentsPanel() {
     btn.addEventListener('click', () => {
       const slot = parseInt(btn.dataset.slot, 10);
       const term = getOrCreateAgentTerminal(slot);
-      document.querySelector('.panel-tab[data-tab="terminal"]')?.click();
+      setBottomPanelOpen(true, { persist: false, tab: 'terminal' });
       switchTerminalInstance(term.id);
     });
   });
@@ -2091,6 +2479,6 @@ export function updatePanelBadges() {
   const agentsBadge = document.getElementById('panel-badge-agents');
   if (agentsBadge) {
     const runningCount = terminalInstances.filter(t => t.isAgent && t.isRunning).length;
-    agentsBadge.textContent = runningCount > 0 ? `${runningCount} running` : '3';
+    agentsBadge.textContent = runningCount > 0 ? `${runningCount}/3 running` : '3';
   }
 }
