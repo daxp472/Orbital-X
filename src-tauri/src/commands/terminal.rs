@@ -10,7 +10,7 @@ use crate::providers::{
     ProviderService,
 };
 use crate::terminal::{
-    CommandResult, InteractiveSessionInfo, TerminalService,
+    AgentTerminalSlotInfo, CommandResult, InteractiveSessionInfo, TerminalService,
 };
 use crate::usage::{TokenUsageRecord, TokenUsageStats, UsageService};
 use crate::workspace::{FileDiff, FileReadResult, FileTreeNode, WorkspaceMeta};
@@ -56,7 +56,14 @@ pub async fn create_interactive_terminal(
             }
         }
     };
-    state.terminal_mgr.create_session_with_app(session_id, name, Some(effective_cwd), shell, Some(app)).await
+    let app_cb = app.clone();
+    let emit_fn: std::sync::Arc<dyn Fn(&str, &str) + Send + Sync> = std::sync::Arc::new(move |sid: &str, text: &str| {
+        let _ = app_cb.emit("pty-data", serde_json::json!({
+            "sessionId": sid,
+            "data": text,
+        }));
+    });
+    state.terminal_mgr.create_session_with_emitter(session_id, name, Some(effective_cwd), shell, Some(emit_fn)).await
 }
 
 #[tauri::command]
@@ -102,5 +109,27 @@ pub fn kill_bash_command(call_id: String, state: State<'_, AppState>) -> Result<
         }
     }
     Ok(false)
+}
+
+#[tauri::command]
+pub fn get_agent_terminal_slots(state: State<'_, AppState>) -> Result<Vec<AgentTerminalSlotInfo>, String> {
+    Ok(state.agent_terminals.list_slots())
+}
+
+#[tauri::command]
+pub fn kill_agent_terminal_slot(slot: u8, state: State<'_, AppState>) -> Result<Option<AgentTerminalSlotInfo>, String> {
+    let slots = state.agent_terminals.list_slots();
+    if let Some(found) = slots.into_iter().find(|s| s.slot == slot) {
+        if !found.call_id.is_empty() {
+            let op_key = format!("bash:{}", found.call_id);
+            if let Ok(ops) = state.active_ops.lock() {
+                if let Some(tok) = ops.get(&op_key) {
+                    tok.cancel();
+                }
+            }
+        }
+        return Ok(state.agent_terminals.mark_killed(slot));
+    }
+    Ok(None)
 }
 

@@ -216,10 +216,14 @@ impl IsolationEngine {
         let stderr = child.stderr.take();
 
         let timeout_duration = std::time::Duration::from_secs(timeout_secs);
+        let shared_out = Arc::new(tokio::sync::Mutex::new(String::new()));
+        let shared_err = Arc::new(tokio::sync::Mutex::new(String::new()));
 
         let execution = async {
             let cb_out = on_chunk.clone();
             let cb_err = on_chunk.clone();
+            let out_acc_buf = Arc::clone(&shared_out);
+            let err_acc_buf = Arc::clone(&shared_err);
 
             let (out_str, err_str) = tokio::join!(
                 async {
@@ -236,6 +240,10 @@ impl IsolationEngine {
                                         cb("stdout", &line);
                                     }
                                     acc.push_str(&line);
+                                    let mut guard = out_acc_buf.lock().await;
+                                    if guard.len() < 256 * 1024 {
+                                        guard.push_str(&line);
+                                    }
                                 }
                             }
                         }
@@ -256,6 +264,10 @@ impl IsolationEngine {
                                         cb("stderr", &line);
                                     }
                                     acc.push_str(&line);
+                                    let mut guard = err_acc_buf.lock().await;
+                                    if guard.len() < 128 * 1024 {
+                                        guard.push_str(&line);
+                                    }
                                 }
                             }
                         }
@@ -281,11 +293,17 @@ impl IsolationEngine {
                 let _ = job_sandbox.terminate();
                 let _ = child.kill().await;
                 let duration_ms = start.elapsed().as_millis();
+                let cap_out = shared_out.lock().await.clone();
+                let mut cap_err = shared_err.lock().await.clone();
+                if !cap_err.is_empty() && !cap_err.ends_with('\n') {
+                    cap_err.push('\n');
+                }
+                cap_err.push_str("Process killed by user or kill_agent_terminal.");
                 Ok(IsolatedCommandResult {
                     command: command_str.to_string(),
                     exit_code: Some(-1),
-                    stdout: String::new(),
-                    stderr: "Process killed by user.".to_string(),
+                    stdout: cap_out,
+                    stderr: cap_err,
                     duration_ms,
                     timed_out: false,
                     success: false,
@@ -317,12 +335,21 @@ impl IsolationEngine {
                         let _ = job_sandbox.terminate();
                         let _ = child.kill().await;
                         let duration_ms = start.elapsed().as_millis();
+                        let cap_out = shared_out.lock().await.clone();
+                        let mut cap_err = shared_err.lock().await.clone();
+                        if !cap_err.is_empty() && !cap_err.ends_with('\n') {
+                            cap_err.push('\n');
+                        }
+                        cap_err.push_str(&format!(
+                            "[TIMER ENDED after {}s — auto-captured streamed output before terminating]",
+                            timeout_secs
+                        ));
 
                         Ok(IsolatedCommandResult {
                             command: command_str.to_string(),
                             exit_code: None,
-                            stdout: String::new(),
-                            stderr: format!("Sandboxed execution timed out after {} seconds.", timeout_secs),
+                            stdout: cap_out,
+                            stderr: cap_err,
                             duration_ms,
                             timed_out: true,
                             success: false,

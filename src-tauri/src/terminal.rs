@@ -61,16 +61,16 @@ impl InteractiveTerminalManager {
         cwd: Option<String>,
         shell_override: Option<String>,
     ) -> Result<InteractiveSessionInfo, String> {
-        self.create_session_with_app(session_id_opt, name, cwd, shell_override, None).await
+        self.create_session_with_emitter(session_id_opt, name, cwd, shell_override, None).await
     }
 
-    pub async fn create_session_with_app(
+    pub async fn create_session_with_emitter(
         &self,
         session_id_opt: Option<String>,
         name: Option<String>,
         cwd: Option<String>,
         shell_override: Option<String>,
-        app_handle: Option<tauri::AppHandle>,
+        on_pty_data: Option<Arc<dyn Fn(&str, &str) + Send + Sync>>,
     ) -> Result<InteractiveSessionInfo, String> {
         let session_id = session_id_opt.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         #[cfg(target_os = "windows")]
@@ -85,7 +85,7 @@ impl InteractiveTerminalManager {
         };
 
         #[cfg(target_os = "windows")]
-        let shell_cmd = shell_override.unwrap_or_else(|| "cmd.exe".to_string());
+        let shell_cmd = shell_override.unwrap_or_else(|| "powershell.exe".to_string());
         #[cfg(not(target_os = "windows"))]
         let shell_cmd = shell_override.unwrap_or_else(|| "sh".to_string());
 
@@ -93,8 +93,17 @@ impl InteractiveTerminalManager {
         #[cfg(target_os = "windows")]
         {
             cmd.creation_flags(CREATE_NO_WINDOW);
-            if shell_cmd.contains("powershell") {
-                cmd.args(["-NoLogo"]);
+            let lower_shell = shell_cmd.to_ascii_lowercase();
+            if lower_shell.contains("powershell") || lower_shell.contains("pwsh") {
+                cmd.args([
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NoExit",
+                    "-File",
+                    "-",
+                ]);
+            } else if lower_shell.ends_with("cmd.exe") || lower_shell == "cmd" {
+                cmd.args(["/Q", "/K", "chcp 65001 >nul"]);
             }
         }
 
@@ -117,23 +126,24 @@ impl InteractiveTerminalManager {
         if let Some(mut stream) = stdout {
             let buf = Arc::clone(&output_buffer);
             let alive = Arc::clone(&is_alive);
-            let app_opt = app_handle.clone();
+            let emit_opt = on_pty_data.clone();
             let sid = session_id.clone();
             tokio::spawn(async move {
-                use tauri::Emitter;
                 let mut temp = [0u8; 4096];
                 while alive.load(Ordering::Relaxed) {
                     match stream.read(&mut temp).await {
                         Ok(n) if n > 0 => {
-                            if let Some(ref app) = app_opt {
-                                let text = String::from_utf8_lossy(&temp[..n]).to_string();
-                                let _ = app.emit("pty-data", serde_json::json!({
-                                    "sessionId": sid,
-                                    "data": text,
-                                }));
-                            } else {
+                            {
                                 let mut lock = buf.lock().await;
                                 lock.extend_from_slice(&temp[..n]);
+                                if lock.len() > 128 * 1024 {
+                                    let drain = lock.len() - 96 * 1024;
+                                    lock.drain(..drain);
+                                }
+                            }
+                            if let Some(ref emit_cb) = emit_opt {
+                                let text = String::from_utf8_lossy(&temp[..n]).to_string();
+                                emit_cb(&sid, &text);
                             }
                         }
                         _ => break,
@@ -146,23 +156,24 @@ impl InteractiveTerminalManager {
         if let Some(mut stream) = stderr {
             let buf = Arc::clone(&output_buffer);
             let alive = Arc::clone(&is_alive);
-            let app_opt = app_handle.clone();
+            let emit_opt = on_pty_data.clone();
             let sid = session_id.clone();
             tokio::spawn(async move {
-                use tauri::Emitter;
                 let mut temp = [0u8; 4096];
                 while alive.load(Ordering::Relaxed) {
                     match stream.read(&mut temp).await {
                         Ok(n) if n > 0 => {
-                            if let Some(ref app) = app_opt {
-                                let text = String::from_utf8_lossy(&temp[..n]).to_string();
-                                let _ = app.emit("pty-data", serde_json::json!({
-                                    "sessionId": sid,
-                                    "data": text,
-                                }));
-                            } else {
+                            {
                                 let mut lock = buf.lock().await;
                                 lock.extend_from_slice(&temp[..n]);
+                                if lock.len() > 128 * 1024 {
+                                    let drain = lock.len() - 96 * 1024;
+                                    lock.drain(..drain);
+                                }
+                            }
+                            if let Some(ref emit_cb) = emit_opt {
+                                let text = String::from_utf8_lossy(&temp[..n]).to_string();
+                                emit_cb(&sid, &text);
                             }
                         }
                         _ => break,
@@ -202,8 +213,17 @@ impl InteractiveTerminalManager {
 
         let mut stdin_lock = session.stdin.lock().await;
         if let Some(stdin) = stdin_lock.as_mut() {
+            #[cfg(target_os = "windows")]
+            let payload: std::borrow::Cow<'_, str> = if input.ends_with('\n') && !input.ends_with("\r\n") {
+                std::borrow::Cow::Owned(format!("{}\r\n", &input[..input.len() - 1]))
+            } else {
+                std::borrow::Cow::Borrowed(input)
+            };
+            #[cfg(not(target_os = "windows"))]
+            let payload: std::borrow::Cow<'_, str> = std::borrow::Cow::Borrowed(input);
+
             stdin
-                .write_all(input.as_bytes())
+                .write_all(payload.as_bytes())
                 .await
                 .map_err(|e| format!("Failed to write to terminal stdin: {}", e))?;
             stdin
@@ -228,25 +248,49 @@ impl InteractiveTerminalManager {
     }
 
     pub async fn close_session(&self, session_id: &str) -> Result<(), String> {
-        let mut lock = self.sessions.lock().await;
-        if let Some(session) = lock.remove(session_id) {
+        let removed = {
+            let mut lock = self.sessions.lock().await;
+            lock.remove(session_id)
+        };
+        if let Some(session) = removed {
             session.is_alive.store(false, Ordering::SeqCst);
+            // Drop stdin pipe first so shells blocked on stdin unstick immediately
+            *session.stdin.lock().await = None;
             let mut child_lock = session.child.lock().await;
             if let Some(mut child) = child_lock.take() {
-                let _ = child.kill().await;
+                Self::kill_child_tree(&mut child).await;
             }
         }
         Ok(())
     }
 
+    async fn kill_child_tree(child: &mut Child) {
+        #[cfg(target_os = "windows")]
+        if let Some(pid) = child.id() {
+            let mut tk = Command::new("taskkill");
+            tk.creation_flags(CREATE_NO_WINDOW);
+            tk.args(["/PID", &pid.to_string(), "/T", "/F"]);
+            tk.stdin(Stdio::null());
+            tk.stdout(Stdio::null());
+            tk.stderr(Stdio::null());
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(800), tk.status()).await;
+        }
+        let _ = child.start_kill();
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), child.wait()).await;
+    }
+
     /// Terminates all interactive terminal sessions for strict workspace isolation.
     pub async fn close_all_sessions(&self) -> Result<(), String> {
-        let mut lock = self.sessions.lock().await;
-        for (_, session) in lock.drain() {
+        let drained: Vec<ActiveSession> = {
+            let mut lock = self.sessions.lock().await;
+            lock.drain().map(|(_, s)| s).collect()
+        };
+        for session in drained {
             session.is_alive.store(false, Ordering::SeqCst);
+            *session.stdin.lock().await = None;
             let mut child_lock = session.child.lock().await;
             if let Some(mut child) = child_lock.take() {
-                let _ = child.kill().await;
+                Self::kill_child_tree(&mut child).await;
             }
         }
         Ok(())
@@ -425,5 +469,228 @@ mod tests {
         // Should succeed even when no sessions exist
         assert!(mgr.close_all_sessions().await.is_ok());
         assert!(mgr.list_sessions().await.is_empty());
+    }
+
+    #[test]
+    fn test_agent_terminal_registry_enforces_3_slot_limit() {
+        let reg = AgentTerminalRegistry::new();
+        assert_eq!(reg.allocate_and_start(None, "c1", "npm test", "Test", 30).unwrap(), 1);
+        assert_eq!(reg.allocate_and_start(None, "c2", "npm run lint", "Lint", 30).unwrap(), 2);
+        assert_eq!(reg.allocate_and_start(None, "c3", "cargo check", "Build", 30).unwrap(), 3);
+        let err = reg.allocate_and_start(None, "c4", "echo 4", "Extra", 30).unwrap_err();
+        assert!(err.contains("3 AI terminal slots"));
+        reg.finish_slot(2, "c2", "finished", Some(0));
+        assert_eq!(reg.allocate_and_start(None, "c4", "echo 4", "Reuse", 30).unwrap(), 2);
+    }
+}
+
+// ===========================================================================
+// 3-Slot AI Agent Terminal Registry (Max 3 concurrent AI terminals)
+// ===========================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTerminalSlotInfo {
+    pub slot: u8,
+    pub active: bool,
+    pub status: String, // "idle" | "running" | "finished" | "timed_out" | "killed"
+    pub command: String,
+    pub purpose: String,
+    pub call_id: String,
+    pub timeout_secs: u64,
+    pub elapsed_secs: u64,
+    pub remaining_secs: u64,
+    pub exit_code: Option<i32>,
+    pub output_tail: String,
+}
+
+#[derive(Debug, Clone)]
+struct AgentSlotState {
+    slot: u8,
+    active: bool,
+    status: String,
+    command: String,
+    purpose: String,
+    call_id: String,
+    started_at: Option<Instant>,
+    timeout_secs: u64,
+    exit_code: Option<i32>,
+    output_buf: String,
+}
+
+impl AgentSlotState {
+    fn new(slot: u8) -> Self {
+        Self {
+            slot,
+            active: false,
+            status: "idle".to_string(),
+            command: String::new(),
+            purpose: String::new(),
+            call_id: String::new(),
+            started_at: None,
+            timeout_secs: 0,
+            exit_code: None,
+            output_buf: String::new(),
+        }
+    }
+
+    fn to_info(&self) -> AgentTerminalSlotInfo {
+        let elapsed_secs = if self.active {
+            self.started_at.map(|s| s.elapsed().as_secs()).unwrap_or(0)
+        } else {
+            0
+        };
+        let remaining_secs = if self.active && self.timeout_secs > elapsed_secs {
+            self.timeout_secs - elapsed_secs
+        } else {
+            0
+        };
+        let tail_start = self.output_buf.len().saturating_sub(4096);
+        let tail = if tail_start > 0 {
+            let mut idx = tail_start;
+            while idx < self.output_buf.len() && !self.output_buf.is_char_boundary(idx) {
+                idx += 1;
+            }
+            self.output_buf[idx..].to_string()
+        } else {
+            self.output_buf.clone()
+        };
+        AgentTerminalSlotInfo {
+            slot: self.slot,
+            active: self.active,
+            status: self.status.clone(),
+            command: self.command.clone(),
+            purpose: self.purpose.clone(),
+            call_id: self.call_id.clone(),
+            timeout_secs: self.timeout_secs,
+            elapsed_secs,
+            remaining_secs,
+            exit_code: self.exit_code,
+            output_tail: tail,
+        }
+    }
+}
+
+pub struct AgentTerminalRegistry {
+    slots: std::sync::Mutex<Vec<AgentSlotState>>,
+}
+
+impl Default for AgentTerminalRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AgentTerminalRegistry {
+    pub fn new() -> Self {
+        Self {
+            slots: std::sync::Mutex::new(vec![
+                AgentSlotState::new(1),
+                AgentSlotState::new(2),
+                AgentSlotState::new(3),
+            ]),
+        }
+    }
+
+    pub fn allocate_and_start(
+        &self,
+        requested_slot: Option<u8>,
+        call_id: &str,
+        command: &str,
+        purpose: &str,
+        timeout_secs: u64,
+    ) -> Result<u8, String> {
+        let mut guard = self.slots.lock().map_err(|_| "AgentTerminalRegistry poisoned".to_string())?;
+        let target_idx = if let Some(s) = requested_slot {
+            if !(1..=3).contains(&s) {
+                return Err(format!("AI terminals are capped at 3 slots (1..=3); requested slot {}.", s));
+            }
+            let idx = (s - 1) as usize;
+            if guard[idx].active {
+                // Fallback to any free slot if requested slot is busy
+                match guard.iter().position(|st| !st.active) {
+                    Some(free) => free,
+                    None => {
+                        return Err("All 3 AI terminal slots (1, 2, 3) are currently running. Call kill_agent_terminal or wait for an active slot to finish.".into());
+                    }
+                }
+            } else {
+                idx
+            }
+        } else {
+            match guard.iter().position(|st| !st.active) {
+                Some(free) => free,
+                None => {
+                    return Err("All 3 AI terminal slots (1, 2, 3) are currently running. Call kill_agent_terminal or wait for an active slot to finish.".into());
+                }
+            }
+        };
+
+        let st = &mut guard[target_idx];
+        st.active = true;
+        st.status = "running".to_string();
+        st.call_id = call_id.to_string();
+        st.command = command.to_string();
+        st.purpose = if purpose.trim().is_empty() {
+            format!("Slot {}", st.slot)
+        } else {
+            purpose.to_string()
+        };
+        st.started_at = Some(Instant::now());
+        st.timeout_secs = timeout_secs;
+        st.exit_code = None;
+        st.output_buf.clear();
+        Ok(st.slot)
+    }
+
+    pub fn append_output(&self, slot: u8, chunk: &str) {
+        if !(1..=3).contains(&slot) || chunk.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = self.slots.lock() {
+            let st = &mut guard[(slot - 1) as usize];
+            st.output_buf.push_str(chunk);
+            if st.output_buf.len() > 24 * 1024 {
+                let mut cut = st.output_buf.len() - 16 * 1024;
+                while cut < st.output_buf.len() && !st.output_buf.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                st.output_buf.drain(..cut);
+            }
+        }
+    }
+
+    pub fn finish_slot(&self, slot: u8, call_id: &str, status: &str, exit_code: Option<i32>) {
+        if !(1..=3).contains(&slot) {
+            return;
+        }
+        if let Ok(mut guard) = self.slots.lock() {
+            let st = &mut guard[(slot - 1) as usize];
+            if st.call_id == call_id || call_id.is_empty() {
+                st.active = false;
+                st.status = status.to_string();
+                st.exit_code = exit_code;
+            }
+        }
+    }
+
+    pub fn list_slots(&self) -> Vec<AgentTerminalSlotInfo> {
+        self.slots
+            .lock()
+            .map(|guard| guard.iter().map(|s| s.to_info()).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn mark_killed(&self, slot: u8) -> Option<AgentTerminalSlotInfo> {
+        if !(1..=3).contains(&slot) {
+            return None;
+        }
+        if let Ok(mut guard) = self.slots.lock() {
+            let st = &mut guard[(slot - 1) as usize];
+            st.active = false;
+            st.status = "killed".to_string();
+            return Some(st.to_info());
+        }
+        None
     }
 }

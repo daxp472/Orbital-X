@@ -31,7 +31,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use tauri::{AppHandle, Emitter, Manager};
-use terminal::InteractiveTerminalManager;
+use terminal::{AgentTerminalRegistry, InteractiveTerminalManager};
 use tokio_util::sync::CancellationToken;
 use workspace::WorkspaceService;
 
@@ -39,6 +39,7 @@ pub struct AppState {
     pub workspace: Arc<Mutex<WorkspaceService>>,
     pub active_mode: Arc<RwLock<AgentMode>>,
     pub terminal_mgr: InteractiveTerminalManager,
+    pub agent_terminals: Arc<AgentTerminalRegistry>,
     /// Cancellation tokens for cancellable long-running operations (agent
     /// turns, model pulls), keyed by an id supplied by the frontend.
     pub active_ops: Arc<Mutex<HashMap<String, CancellationToken>>>,
@@ -75,6 +76,7 @@ impl AppState {
             workspace: Arc::new(Mutex::new(WorkspaceService::new())),
             active_mode: Arc::new(RwLock::new(AgentMode::Dev)),
             terminal_mgr: InteractiveTerminalManager::new(),
+            agent_terminals: Arc::new(AgentTerminalRegistry::new()),
             active_ops: Arc::new(Mutex::new(HashMap::new())),
             isolation_engine: Arc::new(RwLock::new(None)),
             semantic_graph: Arc::new(RwLock::new(None)),
@@ -308,6 +310,8 @@ pub fn run() {
             commands::agent::cancel_agent_operation,
             commands::policy::execute_tool,
             commands::terminal::kill_bash_command,
+            commands::terminal::get_agent_terminal_slots,
+            commands::terminal::kill_agent_terminal_slot,
             commands::agent::save_memory_entry,
             commands::agent::list_memories,
             commands::agent::delete_memory,
