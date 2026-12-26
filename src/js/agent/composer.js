@@ -5,6 +5,7 @@ import { showInputDialog } from '../services/dialogs.js';
 import { getDragSession } from '../components/file-tree.js';
 import { getInstalledSkills } from '../components/skills.js';
 import { runtimeState, estimateTokens, getEffectiveNumCtx, clearAgentContext, compactAgentContext, buildContextWindow, getCompressionStats, getLastPromptBreakdown, estimateCostCents, refreshCheckpointsView, exportChatToMarkdown } from './context-engine.js';
+import { openLatestExecutionInspector } from './execution-inspector.js';
 import { escapeHtml, getModeDisplayName, MODE_DESCRIPTIONS, updateStatusBarAgentStatus, updateTokenEstimate, formatRamUsageHuman, appendTimelineCard, appendSessionSummaryCard } from './stream-renderer.js';
 import { setAgentFlags, getAgentFlags, getSubagentTelemetry, saveGlobalAgentConfig } from './state-machine.js';
 
@@ -688,6 +689,7 @@ export const SLASH_COMMANDS = [
   // SESSION
   { cmd: '/clear', desc: 'Clear conversation history and context window', tier: 1, section: 'SESSION', instant: true },
   { cmd: '/rewind', desc: 'Open checkpoints view to restore a prior snapshot', tier: 1, section: 'SESSION', instant: true },
+  { cmd: '/inspect', desc: 'Toggle Execution & Architecture Inspector on latest turn', tier: 1, section: 'SESSION', instant: true },
   { cmd: '/compact', desc: 'Compact context window (optional focus text)', tier: 1, section: 'SESSION' },
   { cmd: '/tokens', desc: 'Show session token usage and cost breakdown', tier: 1, section: 'SESSION', instant: true },
   { cmd: '/export', desc: 'Export chat session to Markdown', tier: 1, section: 'SESSION', instant: true },
@@ -752,6 +754,7 @@ export function expandSlashCommand(raw) {
   switch (cmdLower) {
     case '/clear': return { text: '', handler: 'clear' };
     case '/rewind': return { text: '', handler: 'rewind' };
+    case '/inspect': return { text: '', handler: 'inspect' };
     case '/compact': return { text: '', handler: 'compact', arg };
     case '/model': return { text: '', handler: 'model' };
     case '/effort': return { text: '', handler: 'effort' };
@@ -823,6 +826,7 @@ function getSlashCommandSvg(cmd, item) {
   switch (cmd) {
     case '/clear': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14H6L5 6"></path></svg>';
     case '/rewind': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>';
+    case '/inspect': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>';
     case '/compact': return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>';
     case '/tokens':
     case '/status':
@@ -881,6 +885,13 @@ export async function executeSlashCommandHandler(expanded, inputEl) {
     }
     case 'compact': {
       await compactAgentContext(false);
+      return;
+    }
+    case 'inspect': {
+      const opened = openLatestExecutionInspector();
+      if (!opened) {
+        showToast('No execution pipeline data yet — run an agent task first', 'info', 2400);
+      }
       return;
     }
     case 'export': {

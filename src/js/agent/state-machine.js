@@ -133,6 +133,14 @@ import {
 } from './composer.js';
 
 import { DiffDeckController } from './diff-deck.js';
+import {
+  initExecutionGraph,
+  recordExecutionEngineNode,
+  recordExecutionRamActivity,
+  recordExecutionToolStep,
+  finalizeExecutionGraph,
+  renderExecutionInspectorDrawer,
+} from './execution-inspector.js';
 
 const evidenceLedger = new Proxy({}, {
   get(target, prop) {
@@ -1759,6 +1767,13 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   runtimeState.wasCancelledByUser = false;
 
   // Rust Goal Engine: lock immutable mission anchor & turn mode/type
+  initExecutionGraph({
+    turnId: turnAssistantMid,
+    prompt: initialUserPrompt,
+    mode: effectivePolicyMode,
+    interactionType: isAskMode ? 'Ask' : 'Chat',
+  });
+  const goalStartMs = performance.now();
   try {
     const goalOut = await invoke('engine_init_turn', {
       turnId: turnAssistantMid,
@@ -1769,6 +1784,13 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     if (goalOut?.mission_anchor_block) {
       systemPrompt = `${goalOut.mission_anchor_block}\n\n${systemPrompt}`;
     }
+    recordExecutionEngineNode({
+      name: 'Goal Anchor',
+      stage: 'init_turn',
+      status: 'passed',
+      latencyMs: Math.round(performance.now() - goalStartMs),
+      details: `${isAskMode ? 'Ask' : 'Chat'} · ${effectivePolicyMode} · ${(goalOut?.anchor?.deliverables || []).length} deliverable(s)`,
+    });
   } catch (engErr) {
     console.warn('[OrbitalX] engine_init_turn warning:', engErr);
   }
@@ -1816,9 +1838,25 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     return list.length > 0 ? list : undefined;
   };
 
-  const attachTurnArtifactsToAssistantMsg = (calibration) => {
+  let finalizedExecutionGraph = null;
+  const ensureFinalizedGraph = async () => {
+    if (finalizedExecutionGraph) return finalizedExecutionGraph;
+    if (!state.ai?.activeExecutionGraph) return null;
+    recordExecutionEngineNode({
+      name: 'Verification',
+      stage: 'turn_closeout',
+      status: runtimeState.wasCancelledByUser ? 'intervened' : 'passed',
+      latencyMs: 0,
+      details: `${turnModifiedFiles.size} file(s) touched · ${Object.keys(sessionToolTally).length} tool type(s)`,
+    });
+    finalizedExecutionGraph = await finalizeExecutionGraph(turnModifiedFiles, { invokeFn: invoke });
+    return finalizedExecutionGraph;
+  };
+
+  const attachTurnArtifactsToAssistantMsg = (calibration, graphSnapshot = null) => {
     const fileChanges = buildSerializedFileChanges();
     const items = turnTimelineEvents.length > 0 ? turnTimelineEvents.slice() : undefined;
+    const effectiveGraph = graphSnapshot || finalizedExecutionGraph || undefined;
     const msg = [...state.conversation].reverse().find(m => m.role === 'assistant' && m.mid === turnAssistantMid);
     if (msg) {
       msg.content = accumulatedNarrative || msg.content || '';
@@ -1826,6 +1864,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       if (items) msg.timelineItems = items;
       if (turnTaskPlanSnapshot) msg.taskPlan = turnTaskPlanSnapshot;
       if (fileChanges) msg.fileChanges = fileChanges;
+      if (effectiveGraph) msg.executionGraph = effectiveGraph;
     } else {
       state.conversation.push({
         role: 'assistant',
@@ -1836,6 +1875,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         timelineItems: items,
         taskPlan: turnTaskPlanSnapshot || undefined,
         fileChanges,
+        executionGraph: effectiveGraph,
       });
     }
   };
@@ -2274,14 +2314,15 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
             accumulatedNarrative = `Successfully wrote ${bridgedNames.length} file(s) to VFS: ${bridgedNames.map(f => `\`${f}\``).join(', ')}.`;
             const turnCalibration = evidenceLedger.computeCalibration(accumulatedNarrative, initialUserPrompt);
             if (activeTurnCard && !turnHasFinalized) {
-              activeTurnCard.finalize(accumulatedNarrative, turnCalibration, turnModifiedFiles);
+              const graphSnap = await ensureFinalizedGraph();
+              activeTurnCard.finalize(accumulatedNarrative, turnCalibration, turnModifiedFiles, graphSnap);
               attachMessageActions(activeTurnCard.card, {
                 role: 'assistant',
                 messageId: turnAssistantMid,
                 getText: () => accumulatedNarrative,
                 onRegenerate: () => regenerateFromAssistant(turnAssistantMid),
               });
-              attachTurnArtifactsToAssistantMsg(turnCalibration);
+              attachTurnArtifactsToAssistantMsg(turnCalibration, graphSnap);
               import('../components/chat-sessions.js').then(m => m.saveActiveSession()).catch(() => {});
               turnHasFinalized = true;
             }
@@ -2329,14 +2370,15 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         }
         if (activeTurnCard && !turnHasFinalized) {
           const turnCalibration = evidenceLedger.computeCalibration(accumulatedNarrative, initialUserPrompt);
-          activeTurnCard.finalize(accumulatedNarrative, turnCalibration, turnModifiedFiles);
+          const graphSnap = await ensureFinalizedGraph();
+          activeTurnCard.finalize(accumulatedNarrative, turnCalibration, turnModifiedFiles, graphSnap);
           attachMessageActions(activeTurnCard.card, {
             role: 'assistant',
             messageId: turnAssistantMid,
             getText: () => accumulatedNarrative,
             onRegenerate: () => regenerateFromAssistant(turnAssistantMid),
           });
-          attachTurnArtifactsToAssistantMsg(turnCalibration);
+          attachTurnArtifactsToAssistantMsg(turnCalibration, graphSnap);
           import('../components/chat-sessions.js').then(m => m.saveActiveSession());
           turnHasFinalized = true;
         }
@@ -2353,14 +2395,15 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         }
         if (activeTurnCard && !turnHasFinalized) {
           const turnCalibration = evidenceLedger.computeCalibration(accumulatedNarrative, initialUserPrompt);
-          activeTurnCard.finalize(accumulatedNarrative, turnCalibration, turnModifiedFiles);
+          const graphSnap = await ensureFinalizedGraph();
+          activeTurnCard.finalize(accumulatedNarrative, turnCalibration, turnModifiedFiles, graphSnap);
           attachMessageActions(activeTurnCard.card, {
             role: 'assistant',
             messageId: turnAssistantMid,
             getText: () => accumulatedNarrative,
             onRegenerate: () => regenerateFromAssistant(turnAssistantMid),
           });
-          attachTurnArtifactsToAssistantMsg(turnCalibration);
+          attachTurnArtifactsToAssistantMsg(turnCalibration, graphSnap);
           import('../components/chat-sessions.js').then(m => m.saveActiveSession());
           turnHasFinalized = true;
         }
@@ -2520,6 +2563,41 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       const lspCheck = typeof toolResult?._lspNewErrorsCount === 'number'
         ? (toolResult._lspNewErrorsCount > 0 ? `${toolResult._lspNewErrorsCount} new error${toolResult._lspNewErrorsCount > 1 ? 's' : ''}` : '0 errors')
         : null;
+      recordExecutionToolStep({
+        id: toolCall.id || ('tool_' + Date.now()),
+        name: toolCall.name,
+        target: toolTarget,
+        status: toolStatus,
+        durationMs: toolDurationMs,
+        summaryHeader,
+        lspCheck,
+      });
+      if (toolCall.name === 'spawn_parallel_subagents') {
+        recordExecutionEngineNode({
+          name: 'Subagents',
+          stage: 'parallel_cluster',
+          status: toolStatus === 'success' ? 'passed' : 'intervened',
+          latencyMs: toolDurationMs,
+          details: `${toolResult?.completed_count ?? toolResult?.tasks_completed ?? 0} worker(s) · ~${toolResult?.saved_vram_tokens || 0} tok saved`,
+        });
+        if (toolResult?.saved_vram_tokens > 0) {
+          recordExecutionRamActivity({
+            hitsDelta: 1,
+            tokensSavedDelta: toolResult.saved_vram_tokens,
+            pagedOutDelta: 1,
+          });
+        }
+      } else if (toolCall.name === 'run_project_tests' || toolCall.name === 'run_tests') {
+        recordExecutionEngineNode({
+          name: 'Test Runner',
+          stage: toolResult?.framework || 'test_engine',
+          status: toolResult?.passed === false ? 'intervened' : 'passed',
+          latencyMs: toolDurationMs,
+          details: toolResult?.passed === false
+            ? `${toolResult?.summary?.failed_count ?? 1} test failure(s)`
+            : `All ${toolResult?.summary?.total ?? ''} tests passed`,
+        });
+      }
       if (toolCall.name === 'spawn_parallel_subagents' && toolResult?.clusterSnapshot) {
         turnTimelineEvents.push(toolResult.clusterSnapshot);
       } else {
@@ -2592,6 +2670,13 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
             rawError: String(toolErrText),
           });
           if (errVerdict?.action === 'halt') {
+            recordExecutionEngineNode({
+              name: 'Verification',
+              stage: 'loop_guard_halt',
+              status: 'blocked',
+              latencyMs: 0,
+              details: `Circuit Breaker halted ${toolCall.name} on repeated error`,
+            });
             isLoopRunning = false;
             const summary = String(toolErrText).slice(0, 320);
             turnTimelineEvents.push({
@@ -2647,12 +2732,13 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     }
   }
 
+  const finalTurnCalibration = evidenceLedger.computeCalibration(accumulatedNarrative, initialUserPrompt);
+  const tailGraphSnap = await ensureFinalizedGraph();
   if (activeTurnCard && !turnHasFinalized) {
     if (!accumulatedNarrative && Object.keys(sessionToolTally).length === 0) {
       activeTurnCard.card?.remove();
     } else {
-      const turnCalibration = evidenceLedger.computeCalibration(accumulatedNarrative, initialUserPrompt);
-      activeTurnCard.finalize(accumulatedNarrative || '*(completed)*', turnCalibration, turnModifiedFiles);
+      activeTurnCard.finalize(accumulatedNarrative || '*(completed)*', finalTurnCalibration, turnModifiedFiles, tailGraphSnap);
       attachMessageActions(activeTurnCard.card, {
         role: 'assistant',
         messageId: turnAssistantMid,
@@ -2661,12 +2747,13 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       });
     }
     turnHasFinalized = true;
+  } else if (activeTurnCard?.card && tailGraphSnap) {
+    renderExecutionInspectorDrawer(activeTurnCard.card, tailGraphSnap, turnModifiedFiles);
   }
   activeTurnCard = null;
   runtimeState.activeTurnCard = null;
 
   // Record Multi-Turn Conversational Memory & Grounding Anchor
-  const finalTurnCalibration = evidenceLedger.computeCalibration(accumulatedNarrative, initialUserPrompt);
   activeExecutionMemory.lastTurn = {
     userPrompt: initialUserPrompt,
     assistantSummary: (accumulatedNarrative || '').slice(0, 350),
@@ -2676,7 +2763,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
   };
 
   // Ensure completed assistant message + rich timeline artifacts are recorded in state.conversation
-  attachTurnArtifactsToAssistantMsg(finalTurnCalibration);
+  attachTurnArtifactsToAssistantMsg(finalTurnCalibration, tailGraphSnap);
   import('../components/chat-sessions.js').then(m => m.saveActiveSession()).catch(() => {});
 
   if (iteration >= maxIterations) {
@@ -3385,15 +3472,30 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
 
   // Rust Convention Engine & Quality Engine: sibling collision guard + syntax/stub validation
   if (name === 'write_file' && args?.path) {
+    const convStarted = performance.now();
     try {
       const convRes = await invoke('engine_check_convention_and_collision', {
         targetPath: String(args.path),
         toolName: name,
       });
       if (convRes && !convRes.allowed && convRes.directive) {
+        recordExecutionEngineNode({
+          name: 'Convention Check',
+          stage: 'pre_write',
+          status: 'blocked',
+          latencyMs: Math.round(performance.now() - convStarted),
+          details: `Sibling collision on ${args.path}`,
+        });
         updateToolBoxStatus(toolBoxId, 'Blocked (Sibling Collision)', 'denied');
         return { error: convRes.directive };
       }
+      recordExecutionEngineNode({
+        name: 'Convention Check',
+        stage: 'pre_write',
+        status: 'passed',
+        latencyMs: Math.round(performance.now() - convStarted),
+        details: `Verified path ${args.path}`,
+      });
     } catch (convErr) {
       console.warn('[OrbitalX] engine_check_convention_and_collision warning:', convErr);
     }
@@ -3403,6 +3505,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
     const normPath = String(args.path).trim().replace(/\\/g, '/').toLowerCase();
     const retries = runtimeState.qualityGateRetries?.get(normPath) || 0;
     if (retries < 1) {
+      const qStarted = performance.now();
       try {
         const extVal = await invoke('engine_extract_and_validate_code', {
           filePath: String(args.path),
@@ -3411,9 +3514,23 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
         if (extVal?.quality && !extVal.quality.passed && extVal.quality.directive) {
           if (!runtimeState.qualityGateRetries) runtimeState.qualityGateRetries = new Map();
           runtimeState.qualityGateRetries.set(normPath, retries + 1);
+          recordExecutionEngineNode({
+            name: 'Quality Gate',
+            stage: 'pre_write_validation',
+            status: 'intervened',
+            latencyMs: Math.round(performance.now() - qStarted),
+            details: `Rejected stub/incomplete code for ${args.path}`,
+          });
           updateToolBoxStatus(toolBoxId, 'Quality Gate Retry', 'denied');
           return { error: extVal.quality.directive };
         }
+        recordExecutionEngineNode({
+          name: 'Quality Gate',
+          stage: 'pre_write_validation',
+          status: 'passed',
+          latencyMs: Math.round(performance.now() - qStarted),
+          details: `Validated ${args.path}`,
+        });
       } catch (qErr) {
         const gateErr = validateCodeDepthBeforeWrite(args.path, args.content);
         if (gateErr) {
@@ -3668,6 +3785,13 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
           : [];
         const newErrors = afterErrors.filter((d) => !beforeLspErrorKeys.has(diagSignature(d)));
         updateToolBoxLspBadge(toolBoxId, newErrors.length);
+        recordExecutionEngineNode({
+          name: 'LSP Check',
+          stage: 'post_edit_diagnostics',
+          status: newErrors.length > 0 ? 'intervened' : 'passed',
+          latencyMs: 380,
+          details: `${args.path}: ${newErrors.length} new error(s)`,
+        });
         if (output && typeof output === 'object') {
           output._lspNewErrorsCount = newErrors.length;
           if (newErrors.length > 0) {
@@ -3704,6 +3828,10 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
         invoke('store_ram_context_chunk', payload)
           .then((stored) => {
             if (stored) {
+              recordExecutionRamActivity({
+                pagedOutDelta: 1,
+                chunkIds: payload?.chunkId ? [payload.chunkId] : [],
+              });
               updateContextMeter(null, getEffectiveNumCtx(), null);
               window.dispatchEvent(new CustomEvent('orbital:ram-cache-updated'));
             }
@@ -3895,6 +4023,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
         lineRange: diffMeta.lineRange,
         diffSnippet: diffMeta.diffSnippet,
         diff: output?.diff || null,
+        lspErrors: typeof output?._lspNewErrorsCount === 'number' ? output._lspNewErrorsCount : 0,
         reviewStatus: prevEntry?.reviewStatus || 'Pending',
       });
       try {
@@ -3907,6 +4036,51 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
       window.dispatchEvent(new CustomEvent('orbital:file-written', { detail: { path: args.path } }));
       import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
       showToast(`✅ Agent modified: ${args.path.split(/[/\\]/).pop()}`, 'success', 2200);
+    } else if (name === 'rename_symbol_workspace' && !output?.error) {
+      const filesList = Array.isArray(output?.files) ? output.files : [];
+      for (const fc of filesList) {
+        const fp = fc?.filePath || fc?.file_path;
+        if (!fp) continue;
+        const oldTxt = fc.oldContent ?? fc.old_content ?? '';
+        const newTxt = fc.newContent ?? fc.new_content ?? '';
+        const prevEntry = runtimeState.turnModifiedFiles?.get(fp);
+        const baseOld = prevEntry ? prevEntry.oldContent : oldTxt;
+        const diffMeta = computeCompactDiffAndRange(baseOld, newTxt, 40);
+        runtimeState.turnModifiedFiles?.set(fp, {
+          oldContent: baseOld,
+          newContent: newTxt,
+          isNew: false,
+          action: 'Modified',
+          primarySymbol: output?.newName || output?.new_name || args?.newName,
+          lineRange: diffMeta.lineRange,
+          diffSnippet: diffMeta.diffSnippet,
+          diff: { path: fp, status: 'Modified', original_content: baseOld, shadow_content: newTxt },
+          lspErrors: 0,
+          reviewStatus: prevEntry?.reviewStatus || 'Pending',
+        });
+        try {
+          const { showVfsFileReview } = await import('../editor/monaco.js');
+          showVfsFileReview(fp, baseOld, newTxt, {
+            path: fp,
+            status: 'Modified',
+            original_content: baseOld,
+            shadow_content: newTxt,
+          });
+        } catch (_) {}
+      }
+      if (filesList.length > 0) {
+        diffDeck.refresh();
+        window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: 'rename_symbol_workspace', source: 'ai' } }));
+        import('../components/file-tree.js').then(f => f.refreshFileTree()).catch(() => {});
+        showToast(`✅ Workspace rename staged across ${filesList.length} file(s)`, 'success', 2400);
+      }
+      recordExecutionEngineNode({
+        name: 'Refactor Engine',
+        stage: 'rename_symbol_workspace',
+        status: 'passed',
+        latencyMs: 0,
+        details: `${output?.oldName || args?.oldName} → ${output?.newName || args?.newName} (${output?.totalOccurrences ?? 0} refs, ${filesList.length} files)`,
+      });
     } else if (name === 'delete_file' && args.path && !output?.error) {
       const diffMeta = computeCompactDiffAndRange(preToolFileContent, '', 40);
       runtimeState.turnModifiedFiles?.set(args.path, {

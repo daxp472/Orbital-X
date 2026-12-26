@@ -3,6 +3,7 @@ import { invoke } from '../services/tauri.js';
 import { showToast } from '../services/notifications.js';
 import { showConfirmDialog } from '../services/dialogs.js';
 import { getFeedbackData } from '../services/feedback.js';
+import { recordExecutionEngineNode, recordExecutionRamActivity } from './execution-inspector.js';
 
 const MENTION_LINE_CAP = 300;
 function escapeHtml(str) {
@@ -457,6 +458,7 @@ export async function buildParallelTurnContext({
     ]);
 
   const execMode = (state.agentMode === 'agent_pro' || state.agentMode === 'dev' || state.agentMode === 'user') ? state.agentMode : 'dev';
+  const retrievalStarted = performance.now();
   const [memRes, infoRes, ramRes, graphRes] = await Promise.allSettled([
     workspaceRoot
       ? withBudget(invoke('execute_tool', { name: 'search_project_memory', arguments: { query: queryStr }, mode: execMode }), [])
@@ -492,6 +494,20 @@ export async function buildParallelTurnContext({
   }
 
   const ramHits = ramRes.status === 'fulfilled' && Array.isArray(ramRes.value) ? ramRes.value : [];
+  if (ramHits.length > 0) {
+    recordExecutionRamActivity({
+      hitsDelta: ramHits.length,
+      pagedInDelta: ramHits.length,
+      chunkIds: ramHits.map(h => h.chunkId || h.filePath).filter(Boolean),
+    });
+  }
+  recordExecutionEngineNode({
+    name: 'Pre-Flight Context',
+    stage: 'parallel_retrieval',
+    status: 'passed',
+    latencyMs: Math.round(performance.now() - retrievalStarted),
+    details: `${mems.length} memories, ${infoRecords.length} knowledge, ${ramHits.length} RAM hits`,
+  });
   for (const h of ramHits.slice(0, 3)) {
     const label = h.filePath || h.chunkId;
     const key = `ram:${String(label || '').toLowerCase()}`;
@@ -1053,6 +1069,12 @@ export async function autoPageInRelevantRamChunks({
   }
 
   const blockText = `[HOT-SWAPPED FROM SYSTEM RAM POOL — Ephemeral for this step]\n${injectedSections.join('\n\n')}`;
+  recordExecutionRamActivity({
+    hitsDelta: injectedSections.length,
+    tokensSavedDelta: swappedTokens,
+    pagedInDelta: injectedSections.length,
+    chunkIds: chunkLabels,
+  });
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('orbital:ram-cache-updated'));
   }

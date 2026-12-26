@@ -88,6 +88,7 @@ export const state = {
     // Cache of per-model facts fetched from /api/show — never fabricated.
     modelInfo: {},
     activeTaskPlan: null,
+    activeExecutionGraph: null,
     isGenerating: false,
     activeSubprocess: null,
   },

@@ -3211,4 +3211,377 @@ input:checked + .settings-toggle-slider:before {
   font-style: italic;
 }
 
+/* ==========================================================================
+   Interactive Agent Execution & Architecture Inspector (Apple-HIG)
+   ========================================================================== */
+.ox-inspect-toggle-btn {
+  appearance: none;
+  background: rgba(79, 124, 255, 0.1);
+  border: 1px solid rgba(79, 124, 255, 0.25);
+  color: #93c5fd;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ox-inspect-toggle-btn:hover,
+.ox-inspect-toggle-btn.is-open {
+  background: rgba(79, 124, 255, 0.2);
+  border-color: rgba(79, 124, 255, 0.45);
+  color: #dbeafe;
+}
+
+.ox-exec-inspector {
+  margin: 8px 0 10px;
+  border-radius: 10px;
+  background: var(--bg-elevated, #161A23);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.ox-ei-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.02);
+  flex-wrap: wrap;
+}
+
+.ox-ei-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.ox-ei-tab {
+  appearance: none;
+  background: transparent;
+  border: none;
+  color: var(--text-muted, #8b95a7);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.ox-ei-tab.is-active {
+  background: rgba(79, 124, 255, 0.22);
+  color: #e6edf7;
+}
+
+.ox-ei-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ox-ei-btn-accept-all,
+.ox-ei-btn-accept {
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  color: #34d399;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.ox-ei-btn-reject-all,
+.ox-ei-btn-reject {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #f87171;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.ox-ei-metrics-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11px;
+  color: var(--text-secondary, #cbd5e1);
+  font-variant-numeric: tabular-nums;
+}
+
+.ox-ei-metric.is-dur {
+  margin-left: auto;
+  color: var(--text-muted, #8b95a7);
+}
+
+.ox-ei-body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ox-ei-sec-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted, #8b95a7);
+  margin-bottom: 6px;
+}
+
+.ox-ei-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.ox-ei-node {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ox-ei-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  margin-top: 5px;
+  flex-shrink: 0;
+  margin-left: -12px;
+  background: #34d399;
+}
+
+.ox-ei-dot.is-intervened { background: #fbbf24; }
+.ox-ei-dot.is-blocked { background: #f87171; }
+
+.ox-ei-node-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.ox-ei-node-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ox-ei-node-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary, #e6edf7);
+}
+
+.ox-ei-stage {
+  font-size: 10px;
+  color: var(--text-muted, #8b95a7);
+  font-family: var(--font-mono, monospace);
+}
+
+.ox-ei-pill,
+.ox-ei-status-pill {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+
+.ox-ei-pill.is-passed,
+.ox-ei-status-pill.is-accepted {
+  background: rgba(34, 197, 94, 0.14);
+  color: #34d399;
+}
+
+.ox-ei-pill.is-intervened {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+}
+
+.ox-ei-pill.is-blocked,
+.ox-ei-status-pill.is-rejected {
+  background: rgba(239, 68, 68, 0.14);
+  color: #f87171;
+}
+
+.ox-ei-ms {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--text-muted, #8b95a7);
+  font-variant-numeric: tabular-nums;
+}
+
+.ox-ei-node-detail {
+  font-size: 11px;
+  color: var(--text-secondary, #cbd5e1);
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.ox-ei-ram-strip {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(11, 13, 18, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.ox-ei-ram-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ox-ei-ram-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #93c5fd;
+}
+
+.ox-ei-ram-stats {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ox-ei-chunks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.ox-ei-chunks code {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+}
+
+.ox-ei-tool-list,
+.ox-ei-files-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ox-ei-tool-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.ox-ei-tool-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.ox-ei-lsp-tag,
+.ox-ei-lsp-ok,
+.ox-ei-lsp-err {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ox-ei-lsp-ok { background: rgba(34, 197, 94, 0.12); color: #34d399; }
+.ox-ei-lsp-err { background: rgba(239, 68, 68, 0.15); color: #f87171; }
+.ox-ei-lsp-tag { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; }
+
+.ox-ei-file-card {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ox-ei-file-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.ox-ei-file-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #93c5fd;
+  font-weight: 600;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ox-ei-file-link:hover { text-decoration: underline; }
+
+.ox-ei-file-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ox-ei-file-path {
+  font-size: 10px;
+  color: var(--text-muted, #8b95a7);
+  font-family: var(--font-mono, monospace);
+}
+
+.ox-ei-importers {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.ox-ei-importers.is-none {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.ox-ei-importers code {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(79, 124, 255, 0.14);
+  color: #bfdbfe;
+}
+
+.ox-ei-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 

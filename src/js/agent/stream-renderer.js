@@ -6,6 +6,7 @@ import { handleLikeResponse, handleDislikeResponse, getFeedbackDirectivesForProm
 import { getActiveEvidenceLedger, renderEvidenceBadge } from '../services/evidence-engine.js';
 import { openDiffModal, openFileInTab, showVfsFileReview, getActiveEditor, revealLineInEditor } from '../editor/monaco.js';
 import { linkifyEscapedText, bindFileLineLinks } from '../utils/linkifier.js';
+import { renderExecutionInspectorDrawer } from './execution-inspector.js';
 import {
   runtimeState,
   activeExecutionMemory,
@@ -907,7 +908,7 @@ export function renderFullTimeline(messages = []) {
     if (msg.role !== 'assistant') return;
 
     const storedItems = msg.timelineItems || msg.timelineEvents;
-    const hasRich = Boolean((storedItems && storedItems.length) || msg.taskPlan || (msg.fileChanges && msg.fileChanges.length));
+    const hasRich = Boolean((storedItems && storedItems.length) || msg.taskPlan || msg.executionGraph || (msg.fileChanges && msg.fileChanges.length));
     // Intermediate tool-only turn whose mid also appears on the final consolidated assistant message
     if (!msg.content && !hasRich && msg.mid && midsWithRichEvents.has(msg.mid)) {
       return;
@@ -928,7 +929,7 @@ export function renderFullTimeline(messages = []) {
       : [];
 
     const events = Array.isArray(storedItems) ? storedItems : legacyEvents;
-    if (!msg.content && events.length === 0 && !msg.taskPlan && (!msg.fileChanges || msg.fileChanges.length === 0)) {
+    if (!msg.content && events.length === 0 && !msg.taskPlan && !msg.executionGraph && (!msg.fileChanges || msg.fileChanges.length === 0)) {
       return;
     }
 
@@ -939,14 +940,18 @@ export function renderFullTimeline(messages = []) {
         events,
         taskPlan: msg.taskPlan,
         fileChanges: msg.fileChanges,
+        executionGraph: msg.executionGraph,
       });
     }
   });
 }
 
-function renderRehydratedTurnArtifacts(card, { events = [], taskPlan = null, fileChanges = [] } = {}) {
+function renderRehydratedTurnArtifacts(card, { events = [], taskPlan = null, fileChanges = [], executionGraph = null } = {}) {
   if (!card) return;
   const anchor = card.querySelector('.timeline-body') || card.querySelector('.message-body') || card.querySelector('.msg-action-bar');
+  if (executionGraph) {
+    renderExecutionInspectorDrawer(card, executionGraph, null);
+  }
 
   if (taskPlan && Array.isArray(taskPlan.tasks) && taskPlan.tasks.length > 0) {
     upsertTaskPlanCard({
@@ -1788,7 +1793,7 @@ export function beginStreamingCard(opts = {}) {
       if (statusEl) statusEl.textContent = '';
       if (activityStatus) activityStatus.innerHTML = `<span style="color: var(--accent-red);">✗ Error</span>`;
     },
-    finalize(fullText, calibration = null, modifiedFilesMap = null) {
+    finalize(fullText, calibration = null, modifiedFilesMap = null, executionGraph = null) {
       if (raf) cancelAnimationFrame(raf);
       if (thinkTimer) clearInterval(thinkTimer);
       const isCancelled = fullText === '*(stopped)*';
@@ -1835,6 +1840,9 @@ export function beginStreamingCard(opts = {}) {
 
       if (modifiedFilesMap && modifiedFilesMap.size > 0) {
         renderTurnFileReviewDeck(card, modifiedFilesMap);
+      }
+      if (executionGraph) {
+        renderExecutionInspectorDrawer(card, executionGraph, modifiedFilesMap);
       }
       activeReconCluster = null;
     },

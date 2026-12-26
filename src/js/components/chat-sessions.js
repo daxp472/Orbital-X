@@ -338,10 +338,11 @@ export function saveActiveSession() {
               : ev;
           })
         : undefined;
-      if (!Array.isArray(m.timelineItems) && !Array.isArray(m.timelineEvents)) return m;
+      if (!Array.isArray(m.timelineItems) && !Array.isArray(m.timelineEvents) && !m.executionGraph) return m;
       const out = { ...m };
       if (Array.isArray(m.timelineItems)) out.timelineItems = capItems(m.timelineItems);
       if (Array.isArray(m.timelineEvents)) out.timelineEvents = capItems(m.timelineEvents);
+      if (m.executionGraph) out.executionGraph = m.executionGraph;
       return out;
     });
   current.mode = state.agentMode;
