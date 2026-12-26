@@ -2860,3 +2860,121 @@ body.theme-light .settings-sidebar,
   transform: scale(0.98);
 }
 
+/* ==========================================================================
+   F2 Smart Workspace Rename Overlay
+   ========================================================================== */
+.ox-refactor-rename-bar {
+  position: fixed;
+  z-index: 950;
+  width: 450px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-elevated, #161A23);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ox-refactor-hdr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.ox-refactor-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ox-refactor-old {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.ox-refactor-close {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 4px;
+  line-height: 1;
+}
+
+.ox-refactor-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
+
+.ox-refactor-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.ox-refactor-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-primary, #0d1117);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: var(--text-primary);
+  font-family: var(--font-mono, monospace);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.ox-refactor-input:focus {
+  border-color: var(--accent-blue, #4f7cff);
+  box-shadow: 0 0 0 2px rgba(79, 124, 255, 0.2);
+}
+
+.ox-refactor-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ox-refactor-status.is-neutral { color: var(--text-muted); }
+.ox-refactor-status.is-ready { color: #34d399; font-weight: 500; }
+.ox-refactor-status.is-error { color: #f87171; font-weight: 500; }
+
+.ox-refactor-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ox-refactor-file-chip,
+.ox-refactor-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ox-refactor-imp {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(79, 124, 255, 0.18);
+  color: #93c5fd;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+

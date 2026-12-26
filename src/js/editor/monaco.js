@@ -1703,6 +1703,12 @@ function bindEditorCommands(ed) {
     keybindings: [S2 | K2.F12],
     run: (e) => openOrbitalPeekWidget(e, 'references'),
   });
+  ed.addAction({
+    id: 'orbital.renameSymbolWorkspace',
+    label: 'Rename Symbol Across Workspace',
+    keybindings: [K2.F2],
+    run: (e) => openWorkspaceRenameOverlay(e),
+  });
 }
 
 export function toggleWordWrap() {
@@ -5803,4 +5809,184 @@ export function previewVfsDiff(diff, onCommit, onRollback) {
 
 export function openDiffModal(filePath, oldContent, newContent, onAccept, onReject) {
   showVfsFileReview(filePath, oldContent, newContent);
+}
+
+// ---------------------------------------------------------------------------
+// F2 — Workspace-Wide Smart Symbol Rename (LSP + Boundary Scan + VFS Diffs)
+// ---------------------------------------------------------------------------
+export async function openWorkspaceRenameOverlay(ed) {
+  const editor = ed || editors[getActivePanel()];
+  const model = editor?.getModel();
+  const activePath = getActiveTabPath();
+  if (!editor || !model || !activePath) return;
+
+  const pos = editor.getPosition();
+  const wordInfo = pos ? model.getWordAtPosition(pos) : null;
+  const oldName = wordInfo?.word || '';
+  if (!oldName) {
+    const { showToast } = await import('../services/notifications.js');
+    showToast('Place the cursor on a symbol identifier to rename across workspace', 'info', 2200);
+    return;
+  }
+
+  document.getElementById('ox-refactor-rename-bar')?.remove();
+  const visPos = editor.getScrolledVisiblePosition({ lineNumber: pos.lineNumber, column: pos.column });
+  const domRect = editor.getDomNode()?.getBoundingClientRect();
+  const topPx = domRect ? Math.max(46, Math.min(window.innerHeight - 170, domRect.top + (visPos?.top ?? 40) - 68)) : 96;
+  const leftPx = domRect ? Math.max(20, Math.min(window.innerWidth - 490, domRect.left + Math.max(36, (visPos?.left ?? 48) - 24))) : 120;
+
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  const bar = document.createElement('div');
+  bar.id = 'ox-refactor-rename-bar';
+  bar.className = 'ox-refactor-rename-bar';
+  bar.style.top = `${topPx}px`;
+  bar.style.left = `${leftPx}px`;
+  bar.innerHTML = `
+    <div class="ox-refactor-hdr">
+      <span class="ox-refactor-title">Rename Symbol Across Workspace</span>
+      <span class="ox-refactor-old"><code>${esc(oldName)}</code> · Ln ${pos.lineNumber}</span>
+      <button type="button" class="ox-refactor-close" title="Cancel (Esc)">✕</button>
+    </div>
+    <div class="ox-refactor-row">
+      <input type="text" class="ox-refactor-input" value="${esc(oldName)}" aria-label="New symbol name" spellcheck="false" />
+      <button type="button" class="btn btn-primary btn-sm ox-refactor-apply" disabled>Stage VFS Diff</button>
+    </div>
+    <div class="ox-refactor-meta">
+      <span class="ox-refactor-status is-neutral">Type a new identifier name…</span>
+    </div>
+    <div class="ox-refactor-files"></div>
+  `;
+  document.body.appendChild(bar);
+
+  const input = bar.querySelector('.ox-refactor-input');
+  const applyBtn = bar.querySelector('.ox-refactor-apply');
+  const statusEl = bar.querySelector('.ox-refactor-status');
+  const filesEl = bar.querySelector('.ox-refactor-files');
+  const closeBtn = bar.querySelector('.ox-refactor-close');
+
+  const closeOverlay = () => {
+    bar.remove();
+    editor.focus();
+  };
+
+  closeBtn?.addEventListener('click', closeOverlay);
+
+  let previewTimer = null;
+  let previewSeq = 0;
+
+  const runPreview = async () => {
+    const newName = (input?.value || '').trim();
+    const seq = ++previewSeq;
+    if (!newName || newName === oldName) {
+      if (applyBtn) applyBtn.disabled = true;
+      if (statusEl) {
+        statusEl.className = 'ox-refactor-status is-neutral';
+        statusEl.textContent = newName === oldName ? 'Enter a different symbol name' : 'Identifier cannot be empty';
+      }
+      if (filesEl) filesEl.innerHTML = '';
+      return;
+    }
+
+    try {
+      const { invoke } = await import('../services/tauri.js');
+      const res = await invoke('refactor_preview_symbol_rename', {
+        filePath: activePath,
+        line: pos.lineNumber,
+        oldName,
+        newName,
+      });
+      if (seq !== previewSeq || !bar.isConnected) return;
+
+      const refs = res.totalOccurrences ?? 0;
+      const filesCount = res.filesAffected ?? 0;
+      if (applyBtn) applyBtn.disabled = refs === 0;
+      if (statusEl) {
+        statusEl.className = refs > 0 ? 'ox-refactor-status is-ready' : 'ox-refactor-status is-neutral';
+        statusEl.textContent = refs > 0
+          ? `${refs} reference${refs === 1 ? '' : 's'} across ${filesCount} file${filesCount === 1 ? '' : 's'}${res.usedLsp ? ' · LSP' : ''}`
+          : '0 matching references found';
+      }
+      if (filesEl) {
+        const list = Array.isArray(res.files) ? res.files : [];
+        filesEl.innerHTML = list.slice(0, 6).map((f) => {
+          const base = String(f.filePath || '').split(/[\\/]/).pop() || f.filePath;
+          const impBadge = f.importUpdated ? '<span class="ox-refactor-imp">import</span>' : '';
+          return `<span class="ox-refactor-file-chip" title="${esc(f.filePath)}">${esc(base)} <em>(${f.occurrencesCount})</em>${impBadge}</span>`;
+        }).join('') + (list.length > 6 ? `<span class="ox-refactor-more">+${list.length - 6} more</span>` : '');
+      }
+    } catch (err) {
+      if (seq !== previewSeq || !bar.isConnected) return;
+      if (applyBtn) applyBtn.disabled = true;
+      if (statusEl) {
+        statusEl.className = 'ox-refactor-status is-error';
+        statusEl.textContent = String(err).replace(/^\[ENGINE:REFACTOR\]\s*/i, '');
+      }
+      if (filesEl) filesEl.innerHTML = '';
+    }
+  };
+
+  const applyRename = async () => {
+    const newName = (input?.value || '').trim();
+    if (!newName || newName === oldName) return;
+    if (applyBtn) {
+      applyBtn.disabled = true;
+      applyBtn.textContent = 'Staging…';
+    }
+    try {
+      const { invoke } = await import('../services/tauri.js');
+      const { showToast } = await import('../services/notifications.js');
+      const res = await invoke('refactor_apply_symbol_rename', {
+        filePath: activePath,
+        line: pos.lineNumber,
+        oldName,
+        newName,
+      });
+
+      const list = Array.isArray(res.files) ? res.files : [];
+      for (const fc of list) {
+        if (fc?.filePath && typeof fc.newContent === 'string') {
+          showVfsFileReview(fc.filePath, fc.oldContent || '', fc.newContent, {
+            path: fc.filePath,
+            status: 'Modified',
+            original_content: fc.oldContent || '',
+            shadow_content: fc.newContent,
+          });
+        }
+      }
+      closeOverlay();
+      showToast(
+        `Staged rename '${oldName}' → '${newName}' (${res.totalOccurrences || 0} refs across ${res.filesAffected || 0} files). Accept (Alt+Y) or Reject All (Alt+N).`,
+        'success',
+        3600
+      );
+    } catch (err) {
+      if (applyBtn) {
+        applyBtn.disabled = false;
+        applyBtn.textContent = 'Stage VFS Diff';
+      }
+      if (statusEl) {
+        statusEl.className = 'ox-refactor-status is-error';
+        statusEl.textContent = String(err).replace(/^\[ENGINE:REFACTOR\]\s*/i, '');
+      }
+    }
+  };
+
+  input?.addEventListener('input', () => {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(runPreview, 130);
+  });
+  input?.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      closeOverlay();
+    } else if (ev.key === 'Enter' && !applyBtn?.disabled) {
+      ev.preventDefault();
+      applyRename();
+    }
+  });
+  applyBtn?.addEventListener('click', applyRename);
+
+  input?.focus();
+  input?.select();
 }
