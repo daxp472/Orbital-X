@@ -5,6 +5,7 @@ node_modules/
 dist/
 dist-ssr/
 release/*.exe
+release/*.msi
 release/*.dmg
 release/*.AppImage
 release/*.deb
