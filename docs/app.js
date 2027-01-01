@@ -66,10 +66,10 @@ function initOSDetection() {
     ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital.X_2.8.0_x64-setup.exe';
   } else if (ua.includes('mac')) {
     ctaLabel.textContent = 'Download for macOS (Apple Silicon & Intel)';
-    ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_aarch64.dmg';
+    ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital.X_2.8.0_aarch64.dmg';
   } else if (ua.includes('linux')) {
     ctaLabel.textContent = 'Download for Linux (.AppImage)';
-    ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_amd64.AppImage';
+    ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital.X_2.8.0_amd64.AppImage';
   } else {
     ctaLabel.textContent = 'Download Orbital X (v2.8.0)';
     ctaBtn.href = 'https://github.com/daxp472/Orbital-X/releases/tag/v2.8.0';

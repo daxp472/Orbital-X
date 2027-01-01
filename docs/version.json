@@ -4,13 +4,13 @@
   "release_date": "2027-01-01",
   "download_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital.X_2.8.0_x64-setup.exe",
   "msi_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital.X_2.8.0_x64_en-US.msi",
-  "portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital-X-2.8.0-Windows-Portable.zip",
+  "portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital-X-Portable.zip",
   "win_portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital-X-2.8.0-Windows-Portable.zip",
   "standalone_exe_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/orbital-x.exe",
-  "macos_dmg_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_aarch64.dmg",
-  "macos_tar_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_aarch64.app.tar.gz",
-  "linux_appimage_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_amd64.AppImage",
-  "linux_deb_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_amd64.deb",
+  "macos_dmg_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital.X_2.8.0_aarch64.dmg",
+  "macos_tar_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital.X_aarch64.app.tar.gz",
+  "linux_appimage_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital.X_2.8.0_amd64.AppImage",
+  "linux_deb_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital.X_2.8.0_amd64.deb",
   "changelog": "v2.8.0 (Day 50 Milestone): Next-Edit Tab-to-Jump Autocomplete, Per-Hunk Inline Accept/Reject Diffs (Alt+Shift+Y/N), 8+ Modular Rust Engines, Execution & Architecture Inspector (/inspect), F2 Workspace Symbol Rename, Git Worktrees + Smart /commit & /pr, Automated TDD Test Runner, Persistent Checkpoints & /rewind, and VS Code-grade Terminal Overhaul.",
   "releases": [
     {
