@@ -1,18 +1,53 @@
 {
-  "version": "2.7.0",
-  "tag": "v2.7.0",
-  "release_date": "2026-12-15",
-  "download_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_x64-setup.exe",
-  "msi_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_x64_en-US.msi",
-  "portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital-X-Portable.zip",
-  "win_portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_portable_win64.zip",
-  "standalone_exe_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/orbital-x.exe",
+  "version": "2.8.0",
+  "tag": "v2.8.0",
+  "release_date": "2027-01-01",
+  "download_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital.X_2.8.0_x64-setup.exe",
+  "msi_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital.X_2.8.0_x64_en-US.msi",
+  "portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital-X-2.8.0-Windows-Portable.zip",
+  "win_portable_zip_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/Orbital-X-2.8.0-Windows-Portable.zip",
+  "standalone_exe_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.8.0/orbital-x.exe",
   "macos_dmg_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_aarch64.dmg",
   "macos_tar_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_aarch64.app.tar.gz",
   "linux_appimage_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_amd64.AppImage",
   "linux_deb_url": "https://github.com/daxp472/Orbital-X/releases/download/v2.7.0/Orbital.X_2.7.0_amd64.deb",
-  "changelog": "v2.7.0: Active Virtual Memory Pager (1-4 GB System RAM Pool with 65% VRAM page-out & <2ms recall), Parallel Multi-Agent Subagent Orchestration, ~100-200 MB Idle / 382 MB Active RAM Footprint, Dual-Protocol XML <file> + Native Tool Calling, Stub Quality Gate, [ERROR CAUSE]/[FIX BLOCKS] Recovery Engine, 16K Fast Default Local Context, Live Task Roadmap Sync, and Daily Diagnostic & Audit Logs (C:\\OrbitalX\\logs).",
+  "changelog": "v2.8.0 (Day 50 Milestone): Next-Edit Tab-to-Jump Autocomplete, Per-Hunk Inline Accept/Reject Diffs (Alt+Shift+Y/N), 8+ Modular Rust Engines, Execution & Architecture Inspector (/inspect), F2 Workspace Symbol Rename, Git Worktrees + Smart /commit & /pr, Automated TDD Test Runner, Persistent Checkpoints & /rewind, and VS Code-grade Terminal Overhaul.",
   "releases": [
+    {
+      "version": "v2.8.0",
+      "date": "2027-01-01",
+      "tierLabel": "Latest · Day 50 Milestone",
+      "isModernEra": true,
+      "expandedByDefault": true,
+      "title": "Next-Edit Tab-to-Jump, Per-Hunk Diffs, 8+ Rust Engines & Terminal Overhaul",
+      "summary": "Introduces predictive Tab-to-Jump ripple edits, per-hunk Monaco ViewZone controls, 8+ modular Rust engines, Execution Inspector (/inspect), F2 workspace rename, Git worktrees, TDD test runner, persistent checkpoints (/rewind), and a 3-slot AI terminal overhaul.",
+      "items": [
+        {
+          "category": "editor",
+          "categoryLabel": "Editor & UI",
+          "title": "Next-Edit Tab-to-Jump & Per-Hunk Inline Diffs",
+          "detail": "Predicts ripple edits across the file with Tab-to-Jump pills, multi-line crimson/emerald replacement previews, live ms telemetry, and Alt+Shift+Y / Alt+Shift+N per-hunk ViewZone review."
+        },
+        {
+          "category": "ai",
+          "categoryLabel": "AI & Agent",
+          "title": "8+ Modular Rust Engines, TDD Runner & Execution Inspector",
+          "detail": "Goal Anchor, Convention/Collision Guard, Semantic Loop Breaker, Parser, Quality Gate, Recovery, Automated TDD Test Runner (Vitest/Jest/Node/Pytest/Cargo), and /inspect drawer."
+        },
+        {
+          "category": "ai",
+          "categoryLabel": "AI & Agent",
+          "title": "F2 Workspace Symbol Rename, Git Worktrees & Smart /commit + /pr",
+          "detail": "LSP + token-boundary workspace rename staged in VFS, isolated /worktree agent sessions, secret-scanned /commit, and /pr brief generation."
+        },
+        {
+          "category": "security",
+          "categoryLabel": "Rust & Security",
+          "title": "Persistent Turn Checkpoints (/rewind) & Terminal Overhaul",
+          "detail": "Atomic C:\\OrbitalX\\checkpoints\\ rewind & Reject All baseline safety, zero-sliver collapsed terminal, per-workspace tab restore, and 3-slot AI terminals with live timers."
+        }
+      ]
+    },
     {
       "version": "v2.7.0",
       "date": "2026-12-15",

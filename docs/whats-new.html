@@ -3,41 +3,49 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>What's New in Orbital X v2.7.0 — Release Highlights</title>
-  <meta name="description" content="Explore what's new in Orbital X v2.7.0: Active 1-4 GB Virtual Memory Pager, Parallel Multi-Agent Subagents, Dual-Protocol XML File Writing, Daily Diagnostic Logs, and ~100-200 MB Idle RAM.">
+  <title>What's New in Orbital X v2.8.0 — Release Highlights</title>
+  <meta name="description" content="Explore what's new in Orbital X v2.8.0 (Day 50 Milestone): Next-Edit Tab-to-Jump Autocomplete, Per-Hunk Inline Diffs, 8+ Modular Rust Engines, F2 Workspace Rename, Git Worktrees, Execution Inspector, and ~100-200 MB Idle RAM.">
   <link rel="icon" type="image/png" href="logo.png">
   <link rel="stylesheet" href="style.css">
-  <meta property="og:title" content="What's New in Orbital X v2.7.0 — Release Highlights">
-  <meta property="og:description" content="Active 1-4 GB Virtual Memory Pager, Parallel Multi-Agent Subagents, Dual-Protocol File Writing, Daily Diagnostic Logs, and Ultra-Low Memory Footprint.">
+  <meta property="og:title" content="What's New in Orbital X v2.8.0 — Release Highlights">
+  <meta property="og:description" content="Next-Edit Tab-to-Jump, Per-Hunk Inline Diffs, 8+ Modular Rust Engines, Execution Inspector, Checkpoints & Rewind, and Ultra-Low Memory Footprint.">
   <meta property="og:image" content="https://daxp472.github.io/Orbital-X/logo.png">
   <meta property="og:site_name" content="Orbital X" />
   <meta property="og:locale" content="en_US" />
   <link rel="canonical" href="https://daxp472.github.io/Orbital-X/whats-new.html" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="What's New in Orbital X v2.7.0 — Release Highlights" />
-  <meta name="twitter:description" content="Active 1-4 GB Virtual Memory Pager, Parallel Multi-Agent Subagents, Dual-Protocol File Writing, Daily Diagnostic Logs, and Ultra-Low Memory Footprint." />
+  <meta name="twitter:title" content="What's New in Orbital X v2.8.0 — Release Highlights" />
+  <meta name="twitter:description" content="Next-Edit Tab-to-Jump, Per-Hunk Inline Diffs, 8+ Modular Rust Engines, Execution Inspector, Checkpoints & Rewind, and Ultra-Low Memory Footprint." />
   <meta name="twitter:image" content="https://daxp472.github.io/Orbital-X/logo.png" />
 </head>
 <body>
   <!-- Navigation Header -->
   <nav class="navbar">
-    <div class="container nav-content">
-      <a href="index.html" class="brand">
-        <img src="logo.png" alt="Orbital X" class="brand-logo">
-        <span class="brand-text">Orbital X</span>
-        <span class="nav-version-pill" data-gh-tag>v2.7.0</span>
+    <div class="nav-container">
+      <a href="index.html" class="nav-logo">
+        <img src="logo.png" alt="Orbital X Logo" class="brand-logo-img" />
+        <span>Orbital X</span>
+        <span class="nav-version-pill" data-gh-tag>v2.8.0</span>
       </a>
-      <div class="nav-links">
-        <a href="index.html">Home</a>
-        <a href="whats-new.html" class="active">What's New</a>
-        <a href="download.html">Download</a>
-        <a href="docs.html">Documentation</a>
-        <a href="https://github.com/daxp472/Orbital-X" target="_blank" rel="noopener" class="nav-github-link">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+      <ul class="nav-links">
+        <li><a href="index.html">Home</a></li>
+        <li><a href="whats-new.html" class="active">What's New</a></li>
+        <li><a href="download.html">Download</a></li>
+        <li><a href="docs.html">Docs</a></li>
+      </ul>
+      <div class="nav-actions">
+        <a href="https://github.com/daxp472/Orbital-X" target="_blank" rel="noopener" class="btn btn-secondary btn-sm nav-btn-gh" title="GitHub Repository">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
             <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
           </svg>
-          GitHub
+          <span>GitHub</span>
         </a>
+        <a href="download.html" class="btn btn-primary btn-sm">Download</a>
+        <button class="mobile-nav-toggle" id="mobile-nav-toggle" aria-label="Toggle Navigation Menu" aria-expanded="false">
+          <span class="hamburger-bar"></span>
+          <span class="hamburger-bar"></span>
+          <span class="hamburger-bar"></span>
+        </button>
       </div>
     </div>
   </nav>
@@ -47,19 +55,19 @@
     <div class="container">
       <div class="download-os-pill">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-        <span>v2.5.2+ Highlights &amp; Changelog • <strong data-gh-tag>v2.7.0</strong></span>
+        <span>January 1, 2027 • Day 50 Milestone Release • <strong data-gh-tag>v2.8.0</strong></span>
       </div>
 
       <h1 style="font-size: 2.8rem; font-weight: 800; letter-spacing: -0.03em; margin-bottom: 16px;">
-        What's New in Orbital X v2.7.0
+        What's New in Orbital X v2.8.0
       </h1>
-      <p style="font-size: 1.15rem; color: var(--text-secondary); max-width: 720px; margin: 0 auto;">
-        Welcome to Orbital X v2.7.0 — featuring our Active 1–4 GB Virtual Memory Pager, Parallel Multi-Agent Subagent Orchestration, Dual-Protocol XML + Tool File Writing, Quality &amp; Stub Gates, Daily Diagnostic &amp; Audit Logs (`C:\OrbitalX\logs\`), Live Task Roadmap Sync, and ~100–200 MB idle RAM efficiency.
+      <p style="font-size: 1.15rem; color: var(--text-secondary); max-width: 760px; margin: 0 auto;">
+        Our biggest architectural leap yet — featuring <strong>Next-Edit Tab-to-Jump Autocomplete</strong>, <strong>Per-Hunk Inline Diffs</strong>, <strong>8+ Modular Rust Engines</strong>, the <strong>Execution &amp; Architecture Inspector</strong>, <strong>Git Worktrees &amp; Smart <code>/commit</code></strong>, <strong><code>F2</code> Workspace Rename</strong>, <strong>Persistent Checkpoints &amp; <code>/rewind</code></strong>, and a complete <strong>VS Code-grade Terminal Overhaul</strong> at ~100–200 MB idle RAM.
       </p>
 
-      <div style="display: flex; justify-content: center; gap: 14px; margin-top: 30px;">
-        <a href="download.html" class="btn btn-primary" style="padding: 12px 24px;">Download v2.7.0</a>
-        <a href="https://github.com/daxp472/Orbital-X/releases/tag/v2.7.0" target="_blank" rel="noopener" class="btn btn-secondary" style="padding: 12px 24px;">View on GitHub ↗</a>
+      <div style="display: flex; justify-content: center; gap: 14px; margin-top: 30px; flex-wrap: wrap;">
+        <a href="download.html" class="btn btn-primary" style="padding: 12px 24px;">Download v2.8.0</a>
+        <a href="https://github.com/daxp472/Orbital-X/releases/tag/v2.8.0" target="_blank" rel="noopener" class="btn btn-secondary" style="padding: 12px 24px;">View on GitHub ↗</a>
       </div>
     </div>
   </header>
@@ -67,6 +75,82 @@
   <!-- Detailed Feature Cards Grid -->
   <main class="container whatsnew-section">
     <div class="whatsnew-grid">
+
+      <!-- v2.8.0 Highlight 1: Next-Edit Tab Autocomplete (Tab-to-Jump) -->
+      <div class="whatsnew-card">
+        <div>
+          <div class="whatsnew-header">
+            <div class="whatsnew-icon-box">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            </div>
+            <div>
+              <div class="whatsnew-pill">v2.8.0 • Next-Edit AI</div>
+              <div class="whatsnew-title">Next-Edit Tab Autocomplete (Tab-to-Jump)</div>
+            </div>
+          </div>
+          <div class="whatsnew-points">
+            <div class="whatsnew-point-row"><span class="whatsnew-point-label">Ripple Predictions:</span><span>Predicts follow-up edits elsewhere in the file (<code>Tab ⇥ Jump to line N</code>) and applies multi-line replacement ghost diffs on the second <code>Tab</code>.</span></div>
+            <div class="whatsnew-point-row"><span class="whatsnew-point-label">Precision Control:</span><span><code>Ctrl+Right</code> word-by-word acceptance, crimson strikethrough replacement previews, and live <code>ms</code> latency telemetry in the status bar.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- v2.8.0 Highlight 2: Per-Hunk Inline Accept / Reject Controls -->
+      <div class="whatsnew-card">
+        <div>
+          <div class="whatsnew-header">
+            <div class="whatsnew-icon-box">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            </div>
+            <div>
+              <div class="whatsnew-pill">v2.8.0 • Granular Diffs</div>
+              <div class="whatsnew-title">Per-Hunk Inline Accept &amp; Reject Controls</div>
+            </div>
+          </div>
+          <div class="whatsnew-points">
+            <div class="whatsnew-point-row"><span class="whatsnew-point-label">Hunk CodeLens:</span><span>Floating <code>✓ Accept Hunk</code> / <code>✕ Reject Hunk</code> controls inside Monaco ViewZones with <code>Alt+Shift+Y</code> and <code>Alt+Shift+N</code> shortcuts.</span></div>
+            <div class="whatsnew-point-row"><span class="whatsnew-point-label">Atomic Sync:</span><span>Partial-file recomposition keeps VFS shadow buffers and disk baselines in sync automatically.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- v2.8.0 Highlight 3: 8+ Modular Rust Engines -->
+      <div class="whatsnew-card">
+        <div>
+          <div class="whatsnew-header">
+            <div class="whatsnew-icon-box">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+            </div>
+            <div>
+              <div class="whatsnew-pill">v2.8.0 • Rust Core</div>
+              <div class="whatsnew-title">8+ Modular Rust Engines &amp; TDD Test Runner</div>
+            </div>
+          </div>
+          <div class="whatsnew-points">
+            <div class="whatsnew-point-row"><span class="whatsnew-point-label">Engine Pipeline:</span><span>Goal Anchor, Convention &amp; Collision Guard, Semantic Loop Breaker, Multi-Format Parser, Pre-Write Quality Gate, and Structured Recovery Engine.</span></div>
+            <div class="whatsnew-point-row"><span class="whatsnew-point-label">TDD &amp; Refactoring:</span><span><code>run_project_tests</code> (Vitest, Jest, Node, Pytest, Cargo), Git Worktrees + <code>/commit</code> + <code>/pr</code>, and <code>F2</code> Workspace Symbol Rename (<code>refactor_engine.rs</code>).</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- v2.8.0 Highlight 4: Execution Inspector, Checkpoints & Terminal Overhaul -->
+      <div class="whatsnew-card">
+        <div>
+          <div class="whatsnew-header">
+            <div class="whatsnew-icon-box">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"/></svg>
+            </div>
+            <div>
+              <div class="whatsnew-pill">v2.8.0 • Inspector &amp; Terminal</div>
+              <div class="whatsnew-title">Execution Inspector, Checkpoints &amp; Terminal Overhaul</div>
+            </div>
+          </div>
+          <div class="whatsnew-points">
+            <div class="whatsnew-point-row"><span class="whatsnew-point-label">/inspect &amp; /rewind:</span><span>Live pipeline tree, RAM page hit telemetry, dependency caller map, per-file diff approval, and atomic <code>C:\OrbitalX\checkpoints\</code> rewind.</span></div>
+            <div class="whatsnew-point-row"><span class="whatsnew-point-label">Terminal &amp; Logs:</span><span>Zero-sliver closed panel, per-workspace tab restore, 3-slot AI terminals with live countdown timers, and secret-redacted <code>C:\OrbitalX\logs\YYYY-MM-DD\</code>.</span></div>
+          </div>
+        </div>
+      </div>
 
       <!-- Feature Highlight: Dual-Model Speculative Streamline & Virtual Memory Pager -->
       <div class="whatsnew-card" style="grid-column: 1 / -1; background: #10131A; border-color: rgba(79, 124, 255, 0.35);">
@@ -260,7 +344,7 @@
     <div style="margin-top: 60px; padding: 40px; background: linear-gradient(135deg, rgba(13, 18, 28, 0.9) 0%, rgba(22, 28, 42, 0.8) 100%); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); text-align: center;">
       <h3 style="font-size: 1.8rem; font-weight: 700; margin-bottom: 12px;">Experience the next level of private AI coding.</h3>
       <p style="font-size: 1rem; color: var(--text-secondary); max-width: 600px; margin: 0 auto 24px;">
-        Download Orbital X v2.7.0 today. Choose the official installer for your operating system or try the zero-install Portable USB package.
+        Download Orbital X v2.8.0 today. Choose the official installer for your operating system or try the zero-install Portable USB package.
       </p>
       <div style="display: flex; justify-content: center; gap: 14px; flex-wrap: wrap;">
         <a href="download.html" class="btn btn-primary" style="padding: 12px 28px;">Open Download Center</a>
@@ -277,7 +361,7 @@
           <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
             <img src="logo.png" alt="Orbital X" style="width: 24px; height: 24px; border-radius: 50%;">
             <span style="font-weight: 700; color: #fff;">Orbital X</span>
-            <span style="font-size: 0.75rem; color: var(--accent-cyan); background: rgba(57, 197, 187, 0.15); padding: 2px 6px; border-radius: 4px;" data-gh-tag>v2.7.0</span>
+            <span style="font-size: 0.75rem; color: var(--accent-cyan); background: rgba(57, 197, 187, 0.15); padding: 2px 6px; border-radius: 4px;" data-gh-tag>v2.8.0</span>
           </div>
           <div class="footer-copy">
             Open-Source Community Desktop IDE Project. Licensed under the MIT License.
