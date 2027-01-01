@@ -604,7 +604,7 @@ export async function loadGlobalAgentConfig() {
             state.ai.settings.ramCacheEnabled = ramEnabled;
             state.ai.settings.ramCacheGb = ramGb;
           }
-          await invoke('configure_ram_context_cache', { enabled: ramEnabled, allocGb: ramGb }).catch(() => {});
+          await invoke('configure_ram_context_cache', { enabled: ramEnabled, allocGb: ramGb }).catch((e) => console.warn('[OrbitalX] configure_ram_context_cache failed:', e));
         }
       } catch (_) {}
       await reconcileInstalledModelsWithOllama();
