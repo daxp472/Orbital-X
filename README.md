@@ -10,7 +10,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2.0-blueviolet.svg?logo=tauri)](https://tauri.app)
 [![Rust](https://img.shields.io/badge/Rust-1.90%2B-orange.svg?logo=rust)](https://www.rust-lang.org)
-[![Latest Release](https://img.shields.io/badge/Release-v2.7.0-emerald.svg)](https://github.com/daxp472/Orbital-X/releases/latest)
+[![Latest Release](https://img.shields.io/badge/Release-v2.8.0-emerald.svg)](https://github.com/daxp472/Orbital-X/releases/latest)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-0078d4.svg)](https://github.com/daxp472/Orbital-X/releases/latest)
 [![YouTube Live Series](https://img.shields.io/badge/YouTube-Built%20Live%20(47%2B%20Days)-FF0000.svg?logo=youtube&logoColor=white)](https://youtube.com/playlist?list=PLIEa1ZjuqpL4&si=nJUWtpqBm_BONnl5)
 

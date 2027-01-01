@@ -6,6 +6,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [v2.8.0] — 2027-01-01 (Day 50 Milestone)
+
+### Added & Upgraded
+- **Next-Edit Tab Autocomplete (`Tab-to-Jump`):** Ripple-edit cursor predictions (`Tab ⇥ Jump to line N`), multi-line crimson/emerald replacement ghost diffs, `Ctrl+Right` word acceptance, and live `ms` latency telemetry in the Status Bar.
+- **Per-Hunk Inline `Accept Hunk` / `Reject Hunk` Controls (`Alt+Shift+Y` / `Alt+Shift+N`):** Granular hunk-level review inside Monaco ViewZones with partial-file recomposition and atomic VFS shadow sync.
+- **8+ Modular Rust Engines (`src-tauri/src/engines/`):** Goal Anchor, Codebase Convention & Collision Guard, Semantic Loop Circuit Breaker, Multi-Format Parser, Pre-Write Quality Gate, Structured Recovery Engine, Automated TDD Test Runner (`run_project_tests`), Git Worktree & Smart `/commit` + `/pr` Engine, and Workspace-Wide `F2` Symbol Rename (`refactor_engine.rs`).
+- **Interactive Agent Execution & Architecture Inspector (`/inspect`):** Real-time pipeline tree, RAM page hit telemetry, dependency caller map (`graph_get_callers`), and per-file/batch VFS approval controls.
+- **Persistent Turn Checkpoints, `/rewind` & `Reject All` Baseline Safety (`C:\OrbitalX\checkpoints\`):** Authoritative pre-edit baselines across `AgentPro`, `Developer`, and `User` modes.
+- **VS Code / Antigravity-Grade Terminal Overhaul:** Zero-sliver collapsed bottom panel, per-workspace terminal tab persistence, live PTY streaming, and 3-slot AI agent terminals with countdown timers & automatic output capture.
+
+---
+
 ## [v2.7.0] — 2026-12-15
 
 ### Added & Upgraded
