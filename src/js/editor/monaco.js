@@ -2618,11 +2618,12 @@ export async function openOrbitalPeekWidget(ed, mode = 'definition') {
 
   if (results.length === 0 && mode === 'references') {
     try {
-      const callers = await invoke('graph_get_callers', { symbol: word });
+      const callers = await invoke('graph_get_callers', { target: word });
       const list = Array.isArray(callers) ? callers : (callers?.callers || []);
       for (const c of list.slice(0, 12)) {
-        if (c.file || c.path) {
-          results.push({ path: c.file || c.path, line: c.line || 1, kind: 'caller' });
+        const fp = c.file_path || c.file || c.path;
+        if (fp) {
+          results.push({ path: fp, line: c.line || 1, kind: 'caller' });
         }
       }
     } catch (_) {}
