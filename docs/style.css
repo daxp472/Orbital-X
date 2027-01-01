@@ -152,13 +152,54 @@ body {
   height: 28px;
 }
 
-.brand-logo-img {
+.nav-logo img,
+.brand-logo-img,
+.brand-logo {
   width: 32px;
   height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  max-width: 32px;
+  max-height: 32px;
   border-radius: 9px;
-  object-fit: cover;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
   box-shadow: 0 0 16px rgba(57, 197, 187, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.25);
   transition: transform var(--trans), box-shadow var(--trans);
+}
+
+.footer-brand img {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  max-width: 24px;
+  max-height: 24px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.nav-content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 1.15rem;
+  color: var(--text-primary-bright);
+  letter-spacing: -0.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .nav-logo:hover .brand-logo-img {
