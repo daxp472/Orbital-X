@@ -7,6 +7,7 @@ import { getActiveEvidenceLedger, renderEvidenceBadge } from '../services/eviden
 import { openDiffModal, openFileInTab, showVfsFileReview, getActiveEditor, revealLineInEditor } from '../editor/monaco.js';
 import { linkifyEscapedText, bindFileLineLinks } from '../utils/linkifier.js';
 import { renderExecutionInspectorDrawer } from './execution-inspector.js';
+import { StreamFrameScheduler, splitStableMarkdownBlocks, isPinnedNearBottom } from '../utils/stream-scheduler.js';
 import {
   runtimeState,
   activeExecutionMemory,
@@ -453,7 +454,9 @@ export function formatRamUsageHuman(usedBytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function updateContextMeter(promptTokens, numCtx, tokensPerSecond) {
+let lastRenderedPromptEvalMs = null;
+
+export function updateContextMeter(promptTokens, numCtx, tokensPerSecond, metrics = null) {
   if (typeof promptTokens === 'number' && Number.isFinite(promptTokens)) {
     lastRenderedPromptTokens = Math.max(0, promptTokens);
   }
@@ -462,24 +465,32 @@ export function updateContextMeter(promptTokens, numCtx, tokensPerSecond) {
   } else {
     lastRenderedNumCtx = getEffectiveNumCtx();
   }
-  if (tokensPerSecond !== undefined && tokensPerSecond !== null) {
-    lastRenderedTps = tokensPerSecond;
+  const effectiveTps = (metrics?.evalTokPerSec !== undefined && metrics?.evalTokPerSec !== null)
+    ? metrics.evalTokPerSec
+    : tokensPerSecond;
+  if (effectiveTps !== undefined && effectiveTps !== null) {
+    lastRenderedTps = effectiveTps;
+  }
+  if (metrics && typeof metrics.promptEvalMs === 'number' && Number.isFinite(metrics.promptEvalMs)) {
+    lastRenderedPromptEvalMs = Math.max(0, Math.round(metrics.promptEvalMs));
   }
 
   const el = document.getElementById('sb-ctx-meter');
   const used = lastRenderedPromptTokens;
-  const effectiveCtx = lastRenderedNumCtx || getEffectiveNumCtx() || 32768;
+  const effectiveCtx = lastRenderedNumCtx || getEffectiveNumCtx() || 16384;
   const pct = effectiveCtx ? Math.min(100, Math.round((used / effectiveCtx) * 100)) : 0;
-  const tps = lastRenderedTps ? ` · ${lastRenderedTps} tok/s` : '';
+  const tpsVal = lastRenderedTps ? Number(lastRenderedTps).toFixed(1).replace(/\.0$/, '') : '';
+  const tps = tpsVal ? ` · ${tpsVal} tok/s` : '';
+  const prefill = lastRenderedPromptEvalMs !== null ? ` (prefill ${lastRenderedPromptEvalMs}ms)` : '';
 
   const ringColor = pct >= 90
     ? 'var(--accent-red, #ef4444)'
     : (pct >= 75 ? 'var(--accent-orange, #f59e0b)' : 'var(--accent-cyan, #4F7CFF)');
 
   if (el) {
-    el.textContent = `${used.toLocaleString()}/${effectiveCtx.toLocaleString()} ctx${tps}`;
+    el.textContent = `${used.toLocaleString()}/${effectiveCtx.toLocaleString()} ctx${tps}${prefill}`;
     el.style.color = pct >= 90 ? 'var(--accent-red)' : (pct >= 75 ? 'var(--accent-orange)' : '');
-    el.title = `Context window usage: ${pct}% (prompt tokens / effective context size)`;
+    el.title = `Context window usage: ${pct}% (${used.toLocaleString()} / ${effectiveCtx.toLocaleString()} tokens)${tps}${prefill}`;
   }
 
   // Tiny circular context ring next to the Send button
@@ -877,9 +888,30 @@ export function showWelcomeHero() {
   `;
 }
 
+let _timelineScrollLock = { el: null, isUserScrolledUp: false };
+
+export function bindTimelineAutoScrollLock(timelineEl) {
+  if (!timelineEl) return _timelineScrollLock;
+  if (_timelineScrollLock.el === timelineEl) return _timelineScrollLock;
+  _timelineScrollLock = { el: timelineEl, isUserScrolledUp: false };
+  timelineEl.addEventListener(
+    'scroll',
+    () => {
+      _timelineScrollLock.isUserScrolledUp = !isPinnedNearBottom(timelineEl, 80);
+    },
+    { passive: true }
+  );
+  return _timelineScrollLock;
+}
+
+export function resetTimelineAutoScrollLock() {
+  _timelineScrollLock.isUserScrolledUp = false;
+}
+
 export function renderFullTimeline(messages = []) {
   const timeline = document.getElementById('agent-timeline');
   if (!timeline) return;
+  bindTimelineAutoScrollLock(timeline);
   timeline.innerHTML = '';
 
   if (!messages || messages.length === 0) {
@@ -900,18 +932,21 @@ export function renderFullTimeline(messages = []) {
     }
   }
 
-  messages.forEach(msg => {
+  // Build renderable entries and group into logical user/assistant turns
+  const turns = [];
+  let currentTurn = null;
+  for (const msg of messages) {
     if (msg.role === 'user') {
-      appendTimelineCard('user', msg.content, msg.timestamp, { messageId: msg.mid, images: msg.images });
-      return;
+      currentTurn = { userMsg: msg, assistantEntries: [], filesEdited: new Set() };
+      turns.push(currentTurn);
+      continue;
     }
-    if (msg.role !== 'assistant') return;
+    if (msg.role !== 'assistant') continue;
 
     const storedItems = msg.timelineItems || msg.timelineEvents;
     const hasRich = Boolean((storedItems && storedItems.length) || msg.taskPlan || msg.executionGraph || (msg.fileChanges && msg.fileChanges.length));
-    // Intermediate tool-only turn whose mid also appears on the final consolidated assistant message
     if (!msg.content && !hasRich && msg.mid && midsWithRichEvents.has(msg.mid)) {
-      return;
+      continue;
     }
 
     const legacyEvents = (!storedItems && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0)
@@ -930,20 +965,91 @@ export function renderFullTimeline(messages = []) {
 
     const events = Array.isArray(storedItems) ? storedItems : legacyEvents;
     if (!msg.content && events.length === 0 && !msg.taskPlan && !msg.executionGraph && (!msg.fileChanges || msg.fileChanges.length === 0)) {
-      return;
+      continue;
     }
 
-    appendTimelineCard('assistant', msg.content || '', msg.timestamp, { messageId: msg.mid, calibration: msg.calibration });
-    const card = timeline.lastElementChild;
-    if (card) {
-      renderRehydratedTurnArtifacts(card, {
-        events,
-        taskPlan: msg.taskPlan,
-        fileChanges: msg.fileChanges,
-        executionGraph: msg.executionGraph,
+    if (!currentTurn) {
+      currentTurn = { userMsg: null, assistantEntries: [], filesEdited: new Set() };
+      turns.push(currentTurn);
+    }
+    currentTurn.assistantEntries.push({ msg, events });
+    if (Array.isArray(msg.fileChanges)) {
+      for (const fc of msg.fileChanges) {
+        if (fc?.path) currentTurn.filesEdited.add(fc.path);
+      }
+    }
+    for (const ev of events) {
+      if (ev?.target && /write|patch|edit_symbol_body|delete/i.test(ev.name || '')) {
+        currentTurn.filesEdited.add(ev.target);
+      }
+    }
+  }
+
+  const renderTurnInto = (turn, hostContainer, { skipScroll = false } = {}) => {
+    if (turn.userMsg) {
+      appendTimelineCard('user', turn.userMsg.content, turn.userMsg.timestamp, {
+        messageId: turn.userMsg.mid,
+        images: turn.userMsg.images,
+        targetContainer: hostContainer,
+        skipScroll,
       });
     }
-  });
+    for (const entry of turn.assistantEntries) {
+      const { msg, events } = entry;
+      appendTimelineCard('assistant', msg.content || '', msg.timestamp, {
+        messageId: msg.mid,
+        calibration: msg.calibration,
+        targetContainer: hostContainer,
+        skipScroll,
+      });
+      const card = hostContainer.lastElementChild;
+      if (card) {
+        renderRehydratedTurnArtifacts(card, {
+          events,
+          taskPlan: msg.taskPlan,
+          fileChanges: msg.fileChanges,
+          executionGraph: msg.executionGraph,
+        });
+      }
+    }
+  };
+
+  // For long sessions (> 25 turns), keep latest 15 expanded and lazily fold older turns
+  const FOLD_THRESHOLD = 25;
+  const KEEP_RECENT = 15;
+  const splitIdx = turns.length > FOLD_THRESHOLD ? (turns.length - KEEP_RECENT) : 0;
+
+  for (let i = 0; i < turns.length; i++) {
+    const turn = turns[i];
+    if (i < splitIdx) {
+      const turnNumber = i + 1;
+      const rawPrompt = String(turn.userMsg?.content || turn.assistantEntries[0]?.msg?.content || 'Conversation turn').replace(/\s+/g, ' ').trim();
+      const summaryText = rawPrompt.length > 72 ? `${rawPrompt.slice(0, 72)}…` : rawPrompt;
+      const fileCount = turn.filesEdited.size;
+      const fileMeta = fileCount > 0 ? `${fileCount} file${fileCount === 1 ? '' : 's'} edited` : 'discussion';
+
+      const details = document.createElement('details');
+      details.className = 'ox-collapsed-turn';
+      details.innerHTML = `
+        <summary class="ox-collapsed-turn-summary">
+          <span class="ox-collapsed-turn-num">Turn #${turnNumber}</span>
+          <span class="ox-collapsed-turn-title">${escapeHtml(summaryText)}</span>
+          <span class="ox-collapsed-turn-meta">${escapeHtml(fileMeta)} ▸</span>
+        </summary>
+        <div class="ox-collapsed-turn-body"></div>
+      `;
+      const bodyHost = details.querySelector('.ox-collapsed-turn-body');
+      details.addEventListener('toggle', () => {
+        if (details.open && details.dataset.hydrated !== 'true' && bodyHost) {
+          details.dataset.hydrated = 'true';
+          renderTurnInto(turn, bodyHost, { skipScroll: true });
+        }
+      });
+      timeline.appendChild(details);
+    } else {
+      renderTurnInto(turn, timeline, { skipScroll: i < turns.length - 1 });
+    }
+  }
 }
 
 function renderRehydratedTurnArtifacts(card, { events = [], taskPlan = null, fileChanges = [], executionGraph = null } = {}) {
@@ -1601,10 +1707,20 @@ export function beginStreamingCard(opts = {}) {
     <div class="timeline-card-body persistent-streaming-body"></div>
   `;
 
+  const scrollLockState = bindTimelineAutoScrollLock(timeline);
+  scrollLockState.isUserScrolledUp = false;
   timeline.appendChild(card);
   card.scrollIntoView({ behavior: 'smooth' });
 
   const bodyEl = card.querySelector('.persistent-streaming-body');
+  const frozenHostEl = document.createElement('div');
+  frozenHostEl.className = 'ox-stream-frozen-host';
+  const activeTailEl = document.createElement('div');
+  activeTailEl.className = 'ox-stream-active-tail';
+  if (bodyEl) {
+    bodyEl.appendChild(frozenHostEl);
+    bodyEl.appendChild(activeTailEl);
+  }
   const statusEl = card.querySelector('.stream-status');
   const phaseTickerEl = card.querySelector('.ox-live-phase-ticker');
   const phaseTextEl = card.querySelector('.ox-phase-text');
@@ -1623,7 +1739,9 @@ export function beginStreamingCard(opts = {}) {
   let suppressCodeDumps = Boolean(opts.suppressCodeDumps);
   let toolCount = 0;
   let acc = '';
-  let raf = null;
+  let renderedFrozenCount = 0;
+  let wasMaskedDump = false;
+  let lastThinkLen = -1;
   let thinkStartTime = null;
   let thinkTimer = null;
   let thinkCompleted = false;
@@ -1681,21 +1799,20 @@ export function beginStreamingCard(opts = {}) {
     });
   };
 
-  const maskMultiFileDumpsForStream = (markdownText) => {
-    if (!suppressCodeDumps) return { html: formatMarkdown(markdownText, { streaming: true }), masked: false };
+  const shouldMaskDump = (markdownText) => {
+    if (!suppressCodeDumps) return false;
     const text = String(markdownText || '');
     const fenceMatches = [...text.matchAll(/```[a-zA-Z0-9_.-]*\r?\n([\s\S]*?)(?:```|$)/g)];
     const xmlMatches = [...text.matchAll(/<file\s+path=["'][^"']+["']\s*>([\s\S]*?)(?:<\/file>|$)/gi)];
-    if (fenceMatches.length === 0 && xmlMatches.length === 0) {
-      return { html: formatMarkdown(text, { streaming: true }), masked: false };
-    }
+    if (fenceMatches.length === 0 && xmlMatches.length === 0) return false;
     const totalLines = fenceMatches.reduce((sum, m) => sum + String(m[1] || '').split(/\r?\n/).length, 0)
       + xmlMatches.reduce((sum, m) => sum + String(m[1] || '').split(/\r?\n/).length, 0);
     const hasFileHint = xmlMatches.length > 0 || fenceMatches.some((m) => /(?:\/\/|#|\/\*|<!--|--)\s*(?:filepath|filename|file)?\s*[:=]?\s*[a-zA-Z0-9_./ \\-]+\.[a-zA-Z0-9]+/i.test(m[1] || ''));
-    if (fenceMatches.length + xmlMatches.length < 2 && totalLines < 10 && !hasFileHint) {
-      return { html: formatMarkdown(text, { streaming: true }), masked: false };
-    }
-    // Strip raw code fences and <file path="..."> tags, rendering concise prose + routing pill
+    return !(fenceMatches.length + xmlMatches.length < 2 && totalLines < 10 && !hasFileHint);
+  };
+
+  const renderMaskedDumpHtml = (markdownText) => {
+    const text = String(markdownText || '');
     const strippedProse = text
       .replace(/<file\s+path=["'][^"']+["']\s*>[\s\S]*?(?:<\/file>|$)/gi, '\n')
       .replace(/```[a-zA-Z0-9_.-]*\r?\n[\s\S]*?(?:```|$)/g, '\n')
@@ -1703,8 +1820,93 @@ export function beginStreamingCard(opts = {}) {
       .trim();
     const proseHtml = strippedProse ? formatMarkdown(strippedProse, { streaming: true }) : '';
     const pillHtml = `<div class="ox-stream-tool-pill ox-routing-vfs-pill"><span class="ox-pulse-dot"></span>Drafting code changes — routing to VFS file writer…</div>`;
-    return { html: `${proseHtml}${pillHtml}`, masked: true };
+    return `${proseHtml}${pillHtml}`;
   };
+
+  const renderFrame = () => {
+    const { thinking: displayThink, display: displayAnswer } = extractThinking(acc);
+
+    if (acc.includes('<think>')) {
+      if (!thinkStartTime) {
+        thinkStartTime = Date.now();
+        thinkSection.style.display = 'block';
+        if (phaseTextEl) phaseTextEl.textContent = 'Thinking through architecture & edge cases…';
+        thinkTimer = setInterval(() => {
+          if (!thinkCompleted && thinkStartTime) {
+            const s = ((Date.now() - thinkStartTime) / 1000).toFixed(1);
+            if (thinkLabel) thinkLabel.textContent = `Thinking process… ${s}s`;
+          }
+        }, 100);
+      }
+
+      const thinkLen = (displayThink || '').length;
+      if (thinkBody && thinkLen !== lastThinkLen) {
+        lastThinkLen = thinkLen;
+        thinkBody.textContent = displayThink || '';
+      }
+
+      if (acc.slice(acc.lastIndexOf('<think>')).includes('</think>') && !thinkCompleted) {
+        thinkCompleted = true;
+        if (thinkTimer) clearInterval(thinkTimer);
+        const elapsed = ((Date.now() - thinkStartTime) / 1000).toFixed(1);
+        if (thinkLabel) thinkLabel.textContent = `Thought for ${elapsed}s`;
+        if (thinkSpinner) thinkSpinner.style.display = 'none';
+        thinkSection.dataset.populated = 'true';
+        thinkSection.removeAttribute('open');
+      }
+    }
+
+    if (bodyEl) {
+      if (shouldMaskDump(displayAnswer)) {
+        if (!wasMaskedDump) {
+          frozenHostEl.innerHTML = '';
+          renderedFrozenCount = 0;
+          wasMaskedDump = true;
+        }
+        activeTailEl.innerHTML = renderMaskedDumpHtml(displayAnswer);
+        enhanceRenderedBody(activeTailEl);
+      } else {
+        if (wasMaskedDump) {
+          frozenHostEl.innerHTML = '';
+          renderedFrozenCount = 0;
+          wasMaskedDump = false;
+        }
+        const { frozenBlocks, activeTail } = splitStableMarkdownBlocks(displayAnswer);
+        if (frozenBlocks.length < renderedFrozenCount) {
+          frozenHostEl.innerHTML = '';
+          renderedFrozenCount = 0;
+        }
+        // Freeze closed paragraphs / code blocks into immutable DOM children (parsed once only)
+        for (let i = renderedFrozenCount; i < frozenBlocks.length; i++) {
+          const frozenNode = document.createElement('div');
+          frozenNode.className = 'ox-stream-frozen-block';
+          frozenNode.innerHTML = formatMarkdown(frozenBlocks[i], { streaming: false });
+          enhanceRenderedBody(frozenNode);
+          frozenHostEl.appendChild(frozenNode);
+          renderedFrozenCount = i + 1;
+        }
+        activeTailEl.innerHTML = activeTail ? formatMarkdown(activeTail, { streaming: true }) : '';
+        if (activeTail) {
+          enhanceRenderedBody(activeTailEl);
+        }
+      }
+
+      if (!scrollLockState.isUserScrolledUp && isPinnedNearBottom(timeline, 80)) {
+        timeline.scrollTop = timeline.scrollHeight;
+      } else {
+        const scrollBtn = document.getElementById('btn-chat-scroll-bottom');
+        const indicator = document.getElementById('scroll-bottom-indicator');
+        const label = document.getElementById('scroll-bottom-label');
+        if (scrollBtn) scrollBtn.style.display = 'inline-flex';
+        if (indicator) indicator.style.display = 'inline-block';
+        if (label) label.textContent = 'New messages ↓';
+      }
+    }
+  };
+
+  const frameScheduler = new StreamFrameScheduler({
+    onFlush: renderFrame,
+  });
 
   return {
     card,
@@ -1719,82 +1921,42 @@ export function beginStreamingCard(opts = {}) {
     clearToolPreviews() {
       resolveToolPreviews('clear');
     },
+    flushPendingFrame() {
+      frameScheduler.flushNow();
+    },
     getActivityList() {
+      frameScheduler.flushNow();
       toolCount++;
       if (activityTray) activityTray.style.display = 'block';
       if (activityLabel) activityLabel.textContent = `Actions Executed (${toolCount})`;
       return activityList || timeline;
     },
     update(text) {
+      if (!text) return;
       acc += text;
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = null;
-
-        const { thinking: displayThink, display: displayAnswer } = extractThinking(acc);
-
-        if (acc.includes('<think>')) {
-          if (!thinkStartTime) {
-            thinkStartTime = Date.now();
-            thinkSection.style.display = 'block';
-            if (phaseTextEl) phaseTextEl.textContent = 'Thinking through architecture & edge cases…';
-            thinkTimer = setInterval(() => {
-              if (!thinkCompleted && thinkStartTime) {
-                const s = ((Date.now() - thinkStartTime) / 1000).toFixed(1);
-                if (thinkLabel) thinkLabel.textContent = `Thinking process… ${s}s`;
-              }
-            }, 100);
-          }
-
-          if (!acc.slice(acc.lastIndexOf('<think>')).includes('</think>')) {
-            if (thinkBody) thinkBody.textContent = displayThink || '';
-          } else {
-            if (thinkBody) thinkBody.textContent = displayThink || '';
-            if (!thinkCompleted) {
-              thinkCompleted = true;
-              if (thinkTimer) clearInterval(thinkTimer);
-              const elapsed = ((Date.now() - thinkStartTime) / 1000).toFixed(1);
-              if (thinkLabel) thinkLabel.textContent = `Thought for ${elapsed}s`;
-              if (thinkSpinner) thinkSpinner.style.display = 'none';
-              thinkSection.dataset.populated = 'true';
-              thinkSection.removeAttribute('open'); // auto-collapse
-            }
-          }
-        }
-
-        if (bodyEl) {
-          const rendered = maskMultiFileDumpsForStream(displayAnswer);
-          bodyEl.innerHTML = rendered.html;
-          enhanceRenderedBody(bodyEl);
-          const isNearBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 160;
-          if (isNearBottom) {
-            timeline.scrollTop = timeline.scrollHeight;
-          } else {
-            const scrollBtn = document.getElementById('btn-chat-scroll-bottom');
-            const indicator = document.getElementById('scroll-bottom-indicator');
-            const label = document.getElementById('scroll-bottom-label');
-            if (scrollBtn) scrollBtn.style.display = 'inline-flex';
-            if (indicator) indicator.style.display = 'inline-block';
-            if (label) label.textContent = 'New messages ↓';
-          }
-        }
-      });
+      frameScheduler.enqueue(text);
     },
     setStatus(text) {
       if (statusEl) statusEl.textContent = text ? `· ${text}` : '';
       if (phaseTextEl && text) phaseTextEl.textContent = text;
     },
     fail(message) {
-      if (raf) cancelAnimationFrame(raf);
+      frameScheduler.flushNow();
+      frameScheduler.cancel();
       if (thinkTimer) clearInterval(thinkTimer);
       stopPhaseTicker('Error', true);
       resolveToolPreviews('error');
-      if (bodyEl) bodyEl.innerHTML = formatMarkdown(acc || message);
+      if (bodyEl) {
+        frozenHostEl.innerHTML = '';
+        activeTailEl.innerHTML = formatMarkdown(acc || message);
+        enhanceRenderedBody(activeTailEl);
+      }
       if (statusEl) statusEl.textContent = '';
       if (activityStatus) activityStatus.innerHTML = `<span style="color: var(--accent-red);">✗ Error</span>`;
     },
     finalize(fullText, calibration = null, modifiedFilesMap = null, executionGraph = null) {
-      if (raf) cancelAnimationFrame(raf);
+      frameScheduler.flushNow();
+      frameScheduler.cancel();
       if (thinkTimer) clearInterval(thinkTimer);
       const isCancelled = fullText === '*(stopped)*';
       stopPhaseTicker(isCancelled ? 'Stopped' : 'Completed', false);
@@ -1851,8 +2013,10 @@ export function beginStreamingCard(opts = {}) {
 
 export function appendTimelineCard(role, text, timestamp = Date.now(), opts = {}) {
   const timeline = document.getElementById('agent-timeline');
-  if (!timeline) return;
+  const host = opts.targetContainer || timeline;
+  if (!host) return;
   document.getElementById('chat-welcome-hero')?.remove();
+  if (timeline) bindTimelineAutoScrollLock(timeline);
 
   const msgTime = typeof timestamp === 'number' ? timestamp : (timestamp ? new Date(timestamp).getTime() : Date.now());
   const relativeTime = getRelativeTimeString(msgTime);
@@ -1991,8 +2155,15 @@ export function appendTimelineCard(role, text, timestamp = Date.now(), opts = {}
     attachRunCommandChip(card, display);
   }
 
-  timeline.appendChild(card);
-  card.scrollIntoView({ behavior: 'smooth' });
+  host.appendChild(card);
+  if (!opts.skipScroll && timeline) {
+    if (role === 'user') {
+      resetTimelineAutoScrollLock();
+      card.scrollIntoView({ behavior: 'smooth' });
+    } else if (!_timelineScrollLock.isUserScrolledUp && isPinnedNearBottom(timeline, 80)) {
+      card.scrollIntoView({ behavior: 'smooth' });
+    }
+  }
   return messageId;
 }
 
