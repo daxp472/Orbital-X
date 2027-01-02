@@ -257,6 +257,27 @@ async function getInvoke() {
           backup_path: '.orbital/vfs_backups/backup_mock',
           files: [],
         };
+      case 'fast_index_search':
+        return {
+          query: args.query || '',
+          elapsedMs: 0.4,
+          elapsedUs: 400,
+          totalFilesIndexed: 1,
+          totalSymbolsIndexed: 1,
+          estimatedRamBytes: 1024,
+          hits: [],
+        };
+      case 'get_workspace_index_stats':
+        return {
+          workspaceRoot: '.',
+          totalFiles: 0,
+          totalSymbols: 0,
+          uniqueTokens: 0,
+          estimatedRamBytes: 0,
+          maxRamBudgetBytes: 45 * 1024 * 1024,
+          isIndexing: false,
+          lastIndexMs: 0,
+        };
       case 'clear_token_usage':
         return true;
       case 'open_folder_dialog':
@@ -312,6 +333,61 @@ async function getInvoke() {
         return [];
       case 'get_hardware_info':
         return { totalRamBytes: null, gpus: [] };
+      case 'get_hardware_profile':
+        return {
+          totalRamGb: 16.0,
+          availableRamGb: 8.5,
+          tierLabel: '16GB Balanced',
+          numCtx: 16384,
+          maxConcurrentSubagents: 3,
+          ramCacheEnabled: false,
+          ramCacheGb: 2,
+          keepAlive: '15m',
+        };
+      case 'detect_local_lm_servers':
+        return {
+          ollama: { name: 'Ollama', endpoint: 'http://127.0.0.1:11434/api/tags', online: false, models: [], latencyMs: 0 },
+          lmStudio: { name: 'LM Studio', endpoint: 'http://127.0.0.1:1234/v1/models', online: false, models: [], latencyMs: 0 },
+        };
+      case 'get_spec_tree_snapshot':
+        return {
+          tree: { version: 1, workspaceHash: 'mock', workspaceRoot: '', modules: [], activeDag: null, completedDagHistory: [], invariants: [], updatedAtMs: 0 },
+          promptSummary: '',
+        };
+      case 'sync_spec_tree_modules':
+        return { version: 1, workspaceHash: 'mock', workspaceRoot: '', modules: [], activeDag: null, completedDagHistory: [], invariants: [], updatedAtMs: Date.now() };
+      case 'decompose_goal_task_dag':
+        return { dagId: 'dag_mock', goal: args?.goal || '', createdAtMs: Date.now(), updatedAtMs: Date.now(), nodes: [] };
+      case 'update_dag_task_status':
+      case 'orchestrator_start_next_node':
+        return null;
+      case 'mark_spec_file_status':
+      case 'pin_hybrid_memory':
+      case 'delete_hybrid_memory':
+        return true;
+      case 'orchestrator_record_verification':
+      case 'get_orchestrator_snapshot':
+        return { phase: 'idle', activeNodeId: null, readyNodeIds: [], completedCount: 0, totalCount: 0, healAttempts: 0, lastTransitionReason: '', transitions: [] };
+      case 'query_hybrid_memory':
+        return { elapsedMs: 0.2, hits: [], relatedEdges: [], totalEntries: 0, totalEdges: 0 };
+      case 'upsert_hybrid_memory':
+      case 'record_user_rejection_feedback':
+        return { id: 'mem_mock', class: args?.class || 'episodic_correction', title: args?.title || 'Memory', content: args?.content || '', filePaths: [], symbols: [], importance: 4, pinned: false, hitCount: 0, createdAtMs: Date.now(), updatedAtMs: Date.now() };
+      case 'list_hybrid_memories':
+        return [];
+      case 'update_memory_file_edges':
+        return 0;
+      case 'get_speculative_pairing':
+        return { fastWorkerModel: 'llama3.2:3b', primaryCoderModel: 'qwen3:latest', dualModeActive: false, fastWorkerRole: 'FIM + Summarize', primaryRole: 'Architect', reason: 'mock' };
+      case 'prefetch_speculative_context_cmd':
+        return { elapsedMs: 0.5, prefetchedFiles: [], chunksStored: 0 };
+      case 'get_speculative_telemetry':
+      case 'record_speculative_metrics':
+        return { fastWorkerModel: '', primaryModel: '', fastWorkerLatencyMs: 0, primaryTokPerSec: 0, prefetchHits: 0, lastPrefetchedFiles: [], dualModeActive: false };
+      case 'get_sync_bus_history':
+        return [];
+      case 'emit_frontend_sync_event':
+        return { seq: 1, kind: args?.kind || 'file_mutated', source: args?.source || 'frontend', targetPath: args?.targetPath || null, summary: args?.summary || '', payload: args?.payload || {}, timestampMs: Date.now() };
       case 'get_app_version':
         return '2.5.3';
       case 'get_portable_status':

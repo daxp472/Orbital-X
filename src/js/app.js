@@ -241,7 +241,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     initMonaco(monacoContainer);
   }
 
-  // 3. Initialize UI Subsystems
+  // 3. Initialize UI Subsystems & Bidirectional State Sync Bus
+  import('./services/state-sync.js').then((m) => m.initStateSyncBus()).catch(() => {});
   await initAgent();
   // Ensure UI pill & statusbar stay synced if loadGlobalAgentConfig reconciled installed models
   if (state.ai?.model) {

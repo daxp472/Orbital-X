@@ -37,6 +37,66 @@ pub async fn set_workspace(path: String, app: AppHandle, state: State<'_, AppSta
         engine.start_background_indexing();
         *g = Some(engine);
     }
+    if let Ok(mut idx_guard) = state.workspace_index.write() {
+        let engine = crate::engines::index_engine::WorkspaceIndexEngine::new(PathBuf::from(&path));
+        engine.start_background_indexing();
+        *idx_guard = Some(engine);
+    }
+
+    let ws_state_dir = crate::commands::system::orbital_core_dir().join("workspace_state");
+    if let Ok(mut st_guard) = state.spec_tree.write() {
+        *st_guard = Some(crate::engines::spec_tree_engine::SpecTreeEngine::new(
+            PathBuf::from(&path),
+            ws_state_dir.clone(),
+        ));
+    }
+    if let Ok(mut mg_guard) = state.memory_graph.write() {
+        *mg_guard = Some(crate::engines::memory_graph_engine::MemoryGraphEngine::new(
+            PathBuf::from(&path),
+            ws_state_dir,
+        ));
+    }
+    if let Ok(mut orch) = state.orchestrator.lock() {
+        *orch = crate::engines::orchestrator_engine::OrchestratorEngine::new();
+    }
+    if let Ok(mut bus) = state.sync_bus.lock() {
+        crate::engines::sync_bus::emit_sync_event(
+            Some(&app),
+            &mut bus,
+            crate::engines::sync_bus::SyncEventKind::WorktreeSwitched,
+            "workspace",
+            None,
+            format!("Opened workspace {}", path),
+            serde_json::json!({ "workspaceRoot": path }),
+        );
+    }
+
+    // Background Spec Tree initial scan once workspace index populates
+    let spec_arc = state.spec_tree.clone();
+    let idx_arc = state.workspace_index.clone();
+    let bus_arc = state.sync_bus.clone();
+    let app_spec = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        let idx_opt = idx_arc.read().ok().and_then(|g| g.as_ref().cloned());
+        if let Ok(mut st_guard) = spec_arc.write() {
+            if let Some(ref mut spec_eng) = *st_guard {
+                if let Ok(tree) = spec_eng.scan_and_sync_modules(idx_opt.as_ref()) {
+                    if let Ok(mut bus) = bus_arc.lock() {
+                        crate::engines::sync_bus::emit_sync_event(
+                            Some(&app_spec),
+                            &mut bus,
+                            crate::engines::sync_bus::SyncEventKind::SpecTreeUpdated,
+                            "spec_tree_engine",
+                            None,
+                            format!("Mapped {} module(s)", tree.modules.len()),
+                            serde_json::json!({ "moduleCount": tree.modules.len() }),
+                        );
+                    }
+                }
+            }
+        }
+    });
     if let Ok(mut diag) = state.diagnostics_service.write() {
         *diag = Some(diagnostics::DiagnosticService::new(PathBuf::from(&path)));
     }
@@ -143,6 +203,11 @@ pub fn save_file(path: String, content: String, description: Option<String>, sta
     if let Ok(guard) = state.semantic_graph.read() {
         if let Some(ref engine) = *guard {
             engine.on_file_changed(&path);
+        }
+    }
+    if let Ok(guard) = state.workspace_index.read() {
+        if let Some(ref engine) = *guard {
+            engine.upsert_file(&path, &content);
         }
     }
     Ok(diff)

@@ -24,6 +24,8 @@ import {
   activeExecutionMemory,
   registerContextHooks,
   assembleStructuredPrompt,
+  assembleStaticSystemPrefix,
+  assembleDynamicTailContext,
   buildLiveTodoBlock,
   buildMcpCapabilitiesBlock,
   clearContextWindow,
@@ -53,6 +55,7 @@ import {
 import {
   registerStreamHooks,
   MODE_DESCRIPTIONS,
+  resetTimelineAutoScrollLock,
   escapeHtml,
   extractThinking,
   renderThinkingSection,
@@ -753,9 +756,9 @@ export function initAgent() {
   if (scrollBottomBtn && chatTimeline) {
     const handleScroll = () => {
       const distFromBottom = chatTimeline.scrollHeight - chatTimeline.scrollTop - chatTimeline.clientHeight;
-      if (distFromBottom > 120) {
+      if (distFromBottom >= 80) {
         scrollBottomBtn.style.display = 'inline-flex';
-      } else if (distFromBottom <= 40) {
+      } else if (distFromBottom < 80) {
         scrollBottomBtn.style.display = 'none';
         if (scrollBottomIndicator) scrollBottomIndicator.style.display = 'none';
         if (scrollBottomLabel) scrollBottomLabel.textContent = 'Latest';
@@ -765,6 +768,7 @@ export function initAgent() {
     chatTimeline.addEventListener('scroll', handleScroll, { passive: true });
 
     scrollBottomBtn.addEventListener('click', () => {
+      resetTimelineAutoScrollLock();
       chatTimeline.scrollTo({ top: chatTimeline.scrollHeight, behavior: 'smooth' });
       scrollBottomBtn.style.display = 'none';
       if (scrollBottomIndicator) scrollBottomIndicator.style.display = 'none';
@@ -1450,7 +1454,7 @@ export async function dispatchAgentTurn(messages, { onToken, onStatus, onToolArg
 
   const options = {
     numCtx: provider === 'ollama' ? numCtx : undefined,
-    keepAlive: provider === 'ollama' ? (s.keepAlive || '30m') : undefined,
+    keepAlive: provider === 'ollama' ? (s.keepAlive || '15m') : undefined,
     temperature: Number.isFinite(tempRaw) ? tempRaw : undefined,
     // Task 1: Enable agent to write long files without premature token cutoffs
     numPredict: Number.isFinite(npRaw) ? npRaw : 16384,
@@ -1656,7 +1660,7 @@ IMPORTANT INSTRUCTION: Call update_task_status(task_id="${activeTask.id}", statu
   }
   const modeInstructions = isAskMode
     ? `## TYPE: ASK (READ-ONLY Q&A) | MODE: ${effectivePolicyMode.toUpperCase()}\nRead-only inspection only (\`read_file\`, \`search_files\`, \`find_symbol\`, \`recall_ram_context\`). Never call write/patch/delete/run_command; put suggested code in chat markdown.`
-    : `## TYPE: CHAT | MODE: AGENT ${effectivePolicyMode.toUpperCase()} (FULL MUTATIONS)\nWhen creating/editing code, call \`write_file\` or \`patch_file\` directly — never leave code only in chat markdown.`;
+    : `## TYPE: CHAT | MODE: AGENT ${effectivePolicyMode.toUpperCase()} (FULL MUTATIONS)\nWhen creating/editing code, prefer \`edit_symbol_body\` or \`patch_file\` for targeted symbol/line edits, or \`write_file\` for new files — never leave code only in chat markdown.`;
 
   const conversationalContinuityBlock = activeExecutionMemory.lastTurn ? `\n\n## MULTI-TURN CONVERSATIONAL CONTINUITY (COPILOT / ANTIGRAVITY GROUNDING):
 • Preceding User Instruction: "${activeExecutionMemory.lastTurn.userPrompt}"
@@ -1704,35 +1708,25 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     }),
   ]);
 
-  let systemPrompt = assembleStructuredPrompt({
+  const staticSystemPrefix = assembleStaticSystemPrefix({
     mode: effectivePolicyMode,
     workspaceRoot: state.workspace.rootPath || 'None',
-    activeEditorContext,
     personaBlock,
     activeSkillDirectives,
     skillsDigest,
     mcpCapabilitiesBlock,
-    liveTodoBlock,
-    memoryContext,
-    verifiedKnowledgeBlock: `${verifiedKnowledgeBlock}${preFlightPack}`,
-    completedActionsBlock: `${completedActionsBlock}${signatureContinuityBlock}`,
-    userDecisionsBlock,
-    continuityBlock: conversationalContinuityBlock,
     promptPackText,
     taskPromptSection,
     modeInstructions,
     feedbackDirectives: getFeedbackDirectivesForPrompt(),
     schemaTokens: schemaPlan.estimatedSchemaTokens,
     parallelAgentsEnabled: parallelEnabledFlag,
+    isBrainstorm,
+    isUltracode,
   });
 
-  // High-capacity pipeline: append per-turn flag directives to system prompt
-  if (isBrainstorm) {
-    systemPrompt += '\n\n## [BRAINSTORM MODE: PLAN-ONLY]\nBrainstorm mode is ON: plan-only, propose changes but do not write files. Use read-only tools (read_file, search_files, list_files, find_symbol, get_project_structure) and present your plan. File mutations are disabled.';
-  }
-  if (isUltracode) {
-    systemPrompt += '\n\n## [ULTRADEEP MODE: DEEP MULTI-FILE LOOP]\nUltracode mode is ON: execute deep multi-file edits with LSP diagnostics + VFS checkpoint verification before finishing. Maximize iteration budget for thorough multi-file changes. Verify each change with validate_changes and diagnostics before proceeding.';
-  }
+  // Preserve full backward-compatible string estimate while keeping `messages[0]` strictly byte-identical
+  let missionAnchorBlock = '';
 
   const initialTurnIntent = classifyTurnIntent({
     mode: isAskMode ? 'ask' : effectivePolicyMode,
@@ -1782,7 +1776,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       executionMode: effectivePolicyMode,
     });
     if (goalOut?.mission_anchor_block) {
-      systemPrompt = `${goalOut.mission_anchor_block}\n\n${systemPrompt}`;
+      missionAnchorBlock = goalOut.mission_anchor_block;
     }
     recordExecutionEngineNode({
       name: 'Goal Anchor',
@@ -1907,7 +1901,17 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     iteration++;
     updateStatusBarAgentStatus(`Agent running… step ${iteration}/${maxIterations}`);
 
-    const sysPromptTokens = estimateTokens(systemPrompt);
+    const baseDynamicTailText = assembleDynamicTailContext({
+      missionAnchorBlock,
+      activeEditorContext,
+      verifiedKnowledgeBlock: `${verifiedKnowledgeBlock}${preFlightPack}`,
+      liveTodoBlock,
+      memoryContext,
+      completedActionsBlock: `${completedActionsBlock}${signatureContinuityBlock}`,
+      userDecisionsBlock,
+      continuityBlock: conversationalContinuityBlock,
+    });
+    const sysPromptTokens = estimateTokens(staticSystemPrefix) + estimateTokens(baseDynamicTailText);
 
     // Line 1 Defense (65% VRAM): Proactively swap oldest bulky tool blocks to Rust RAM Pool
     const swapOutRes = await pageOutHeavyBlocksToRam({
@@ -1957,6 +1961,12 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     const installedList = state.ai?.provider === 'ollama' && Array.isArray(state.ai._installedOllamaModels)
       ? state.ai._installedOllamaModels
       : [];
+    if (iteration === 1 && installedList.length > 0) {
+      invoke('get_speculative_pairing', {
+        installedModels: installedList,
+        preferredPrimary: state.ai.model || null,
+      }).catch(() => {});
+    }
 
     // Cooperative Role-Partitioned Dual-Model Speculative Streamline
     const specCfg = state.ai?.speculative;
@@ -2001,7 +2011,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
             ? `Lane 2 (${validDraft}): Writing ${scopedTargetFile.split(/[\\/]/).pop()}…`
             : `Lane 2 (${validDraft}): Applying surgical edits…`
         );
-        laneDirective = `\n\n## [COOPERATIVE SPECULATIVE LANE 2 — EXECUTOR / APPLIER]\nAssigned Role: Rapid, surgical file mutation (\`write_file\` / \`patch_file\`).${scopedTargetFile ? ` Scoped Target File: \`${scopedTargetFile}\`.` : ''} Rely on the recalled RAM pool context below instead of re-reading unrelated files.`;
+        laneDirective = `\n\n## [COOPERATIVE SPECULATIVE LANE 2 — EXECUTOR / APPLIER]\nAssigned Role: Rapid, surgical file mutation (\`edit_symbol_body\` / \`patch_file\` / \`write_file\`).${scopedTargetFile ? ` Scoped Target File: \`${scopedTargetFile}\`.` : ''} Rely on the recalled RAM pool context below instead of re-reading unrelated files.`;
       } else {
         activeSpeculativeLane = 'architect';
         stepModelOverride = validVerifier;
@@ -2043,10 +2053,22 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       currentVramRatio: postCompactVramRatio,
       sessionId: 'active',
     });
-    const outgoingSystemPrompt = `${systemPrompt}${laneDirective}${pageInRes.blockText ? `\n\n${pageInRes.blockText}` : ''}`;
+    const dynamicTailText = assembleDynamicTailContext({
+      missionAnchorBlock,
+      activeEditorContext,
+      verifiedKnowledgeBlock: `${verifiedKnowledgeBlock}${preFlightPack}`,
+      liveTodoBlock,
+      memoryContext,
+      completedActionsBlock: `${completedActionsBlock}${signatureContinuityBlock}`,
+      userDecisionsBlock,
+      continuityBlock: conversationalContinuityBlock,
+      laneDirective,
+      pageInBlock: pageInRes.blockText,
+    });
     const messages = [
-      { role: 'system', content: outgoingSystemPrompt },
+      { role: 'system', content: staticSystemPrefix },
       ...compressedContext,
+      ...(dynamicTailText ? [{ role: 'system', content: dynamicTailText }] : []),
     ];
 
     let streamed = '';
@@ -2133,8 +2155,16 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
     if (promptTok > 0) {
       lastObservedPromptTokens = promptTok;
     }
-    if (promptTok || resp.metrics?.tokensPerSecond) {
-      updateContextMeter(promptTok, numCtx, resp.metrics?.tokensPerSecond);
+    const effectiveTps = resp.metrics?.evalTokPerSec ?? resp.metrics?.tokensPerSecond;
+    if (promptTok || effectiveTps || resp.metrics?.promptEvalMs) {
+      updateContextMeter(promptTok, numCtx, effectiveTps, resp.metrics);
+      invoke('record_speculative_metrics', {
+        fastWorkerModel: validDraft || state.ai.model || '',
+        primaryModel: stepModelOverride || state.ai.model || '',
+        fastWorkerLatencyMs: activeSpeculativeLane === 'executor' ? (resp.metrics?.promptEvalMs ?? 0) : undefined,
+        primaryTokPerSec: effectiveTps ? Number(effectiveTps) : undefined,
+        dualModeActive: Boolean(isDualSpeculativeActive),
+      }).catch(() => {});
     }
     import('../components/usage.js').then(m => m.loadAndRenderUsage(false)).catch(() => {});
 
@@ -2222,7 +2252,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
         /^\s*(done|finished|complete)\s*[.!]?\s*$/im.test(finalText);
 
       // Intent-Aware Tool-First Guard & Deterministic Prose-to-Tool Auto-Bridge
-      const hasAlreadyWrittenFiles = (sessionToolTally['write_file'] || 0) > 0 || (sessionToolTally['patch_file'] || 0) > 0 || turnModifiedFiles.size > 0;
+      const hasAlreadyWrittenFiles = (sessionToolTally['write_file'] || 0) > 0 || (sessionToolTally['patch_file'] || 0) > 0 || (sessionToolTally['edit_symbol_body'] || 0) > 0 || turnModifiedFiles.size > 0;
       const turnIntent = classifyTurnIntent({
         mode: isAskMode ? 'ask' : effectivePolicyMode,
         brainstorm: isBrainstorm,
@@ -2459,7 +2489,8 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
       resp.tool_calls = sanitizedCalls;
     }
 
-    // Clear streaming tool preparation pills right before actual tool execution
+    // Flush any buffered streaming tokens & clear tool preparation pills before actual tool execution
+    activeTurnCard?.flushPendingFrame?.();
     activeTurnCard?.clearToolPreviews?.();
 
     // Process each tool call
@@ -2507,7 +2538,7 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
           content: JSON.stringify(tcArgs || {}),
           importance: 5,
         }).catch(() => {});
-      } else if (['write_file', 'patch_file', 'vfs_shadow_write'].includes(toolCall.name)) {
+      } else if (['write_file', 'patch_file', 'edit_symbol_body', 'vfs_shadow_write'].includes(toolCall.name)) {
         activeTurnCard?.setPhase?.(tcFile ? `Writing ${tcFile} into VFS…` : 'Writing changes into VFS…');
         if (isDualSpeculativeActive) pendingVerificationLsp = true;
       } else if (toolCall.name === 'spawn_parallel_subagents') {
@@ -2709,14 +2740,14 @@ CRITICAL GROUNDING DIRECTIVE: When the user asks a follow-up ("add sum function 
 
       // FIX 3: notify the explorer after any filesystem mutation so the
       // tree refreshes automatically — no manual reload needed
-      if (['write_file', 'patch_file', 'delete_file', 'delete_directory', 'rename_file', 'create_directory', 'batch_delete_files', 'vfs_shadow_write', 'vfs_commit', 'vfs_rollback'].includes(toolCall.name)) {
+      if (['write_file', 'patch_file', 'edit_symbol_body', 'delete_file', 'delete_directory', 'rename_file', 'create_directory', 'batch_delete_files', 'vfs_shadow_write', 'vfs_commit', 'vfs_rollback'].includes(toolCall.name)) {
         window.dispatchEvent(new CustomEvent('orbital:files-changed', { detail: { tool: toolCall.name, path: toolCall.arguments?.path, source: 'ai' } }));
         import('../app.js').then(m => m.updateVfsStatusIndicator()).catch(() => {});
       }
 
       // FIX 4: auto-save a progress memory milestone when the agent writes
       // significant files — so the project state survives context resets
-      if (['write_file', 'patch_file'].includes(toolCall.name) && toolCall.arguments?.path) {
+      if (['write_file', 'patch_file', 'edit_symbol_body'].includes(toolCall.name) && toolCall.arguments?.path) {
         autoSaveTaskMilestone(toolCall.arguments.path, sessionToolTally);
       }
 
@@ -3099,7 +3130,7 @@ function computeCompactDiffAndRange(oldText = '', newText = '', maxLines = 40) {
 function formatToolSummaryHeader({ name, target, lineRange, status, durationMs, exitCode, isNew }) {
   const shortTarget = target ? String(target).split(/[\\/]/).slice(-2).join('/') : '';
   const durLabel = durationMs ? (durationMs < 1000 ? `${durationMs}ms` : `${(durationMs / 1000).toFixed(1)}s`) : '';
-  if (name === 'patch_file' || name === 'write_file' || name === 'vfs_shadow_write') {
+  if (name === 'patch_file' || name === 'edit_symbol_body' || name === 'write_file' || name === 'vfs_shadow_write') {
     const verb = isNew ? 'Created' : 'Edited';
     const rangeTxt = lineRange ? ` (${lineRange})` : '';
     return `${verb} ${shortTarget || target}${rangeTxt}`;
@@ -3345,7 +3376,7 @@ async function withFileWriteLock(filePath, fn) {
 }
 
 export async function processToolCallWithPolicy(toolCall, toolContext = null) {
-  const lockable = ['write_file', 'patch_file', 'delete_file', 'rename_file', 'vfs_shadow_write'].includes(toolCall?.name);
+  const lockable = ['write_file', 'patch_file', 'edit_symbol_body', 'delete_file', 'rename_file', 'vfs_shadow_write'].includes(toolCall?.name);
   let rawArgs = toolCall?.arguments;
   if (typeof rawArgs === 'string') {
     const rep = repairMalformedToolArgs(rawArgs);
@@ -3415,7 +3446,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
 
   // Task 3: Ask Type or Brainstorm mode — block mutating tool calls
   const isBrainstorm = (getAgentFlags().brainstorm ?? state.ai.settings?.brainstormEnabled) === true;
-  const MUTATING_TOOLS_DENYLIST = ['write_file', 'patch_file', 'create_file', 'delete_file',
+  const MUTATING_TOOLS_DENYLIST = ['write_file', 'patch_file', 'edit_symbol_body', 'create_file', 'delete_file',
     'run_command', 'bash', 'execute', 'shell', 'edit_file', 'create_directory',
     'delete_directory', 'delete_folder', 'rename_file', 'batch_delete_files',
     'vfs_shadow_write', 'vfs_delete_file', 'vfs_commit', 'vfs_rollback', 'apply_diff',
@@ -3445,7 +3476,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
   // Mandatory Read-Before-Write enforcement:
   // - In AgentPro / Developer modes, `write_file` / `vfs_shadow_write` on an existing file auto-snapshots it first so VFS diffs work cleanly without blocking.
   // - `patch_file` (or `User` mode) enforces Read-Before-Write if the file was never read or snapshotted.
-  if ((name === 'patch_file' || name === 'write_file' || name === 'vfs_shadow_write') && args && args.path) {
+  if ((name === 'patch_file' || name === 'edit_symbol_body' || name === 'write_file' || name === 'vfs_shadow_write') && args && args.path) {
     const normPath = normalizeSessionPath(args.path);
     if (!readFilesInSession.has(normPath)) {
       let existsOnDiskOrVfs = false;
@@ -3599,7 +3630,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
 
   const allow = state.ai.sessionAllowlist || { writes: false, commands: {} };
   const allowlisted =
-    (['write_file', 'patch_file', 'create_directory', 'rename_file'].includes(name) && allow.writes) ||
+    (['write_file', 'patch_file', 'edit_symbol_body', 'create_directory', 'rename_file'].includes(name) && allow.writes) ||
     (name === 'run_command' && allow.commands[args.command] && !isCritical);
 
   if (decision.requires_approval && !allowlisted) {
@@ -3656,7 +3687,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
     });
 
     if (approval.remember) {
-      if (['write_file', 'patch_file', 'create_directory', 'rename_file'].includes(name)) {
+      if (['write_file', 'patch_file', 'edit_symbol_body', 'create_directory', 'rename_file'].includes(name)) {
         allow.writes = true;
       } else if (name === 'run_command') {
         allow.commands[args.command] = true;
@@ -3677,6 +3708,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
   else if (name === 'find_symbol') opSummary = `Finding symbol: ${args.symbol}`;
   else if (name === 'get_project_structure') opSummary = `Scanning workspace structure`;
   else if (name === 'patch_file') opSummary = `Patching ${args.path}`;
+  else if (name === 'edit_symbol_body') opSummary = `Editing ${args.symbolName || args.symbol_name || 'symbol'} in ${args.path}`;
   else if (name === 'write_file') opSummary = `Writing ${args.path}`;
   else if (name === 'delete_file') opSummary = `Deleting file: ${args.path}`;
   else if (name === 'delete_directory' || name === 'delete_folder') opSummary = `Deleting folder: ${args.path}`;
@@ -3691,13 +3723,13 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
 
   // Pre-capture original file content & LSP diagnostics snapshot before modifying a file
   let preToolFileContent = '';
-  if (['write_file', 'patch_file', 'vfs_shadow_write', 'delete_file'].includes(name) && args && args.path) {
+  if (['write_file', 'patch_file', 'edit_symbol_body', 'vfs_shadow_write', 'delete_file'].includes(name) && args && args.path) {
     try {
       const prev = await invoke('read_file', { path: args.path });
       preToolFileContent = prev?.content || '';
     } catch (_) {}
   }
-  const shouldAutoLspCheck = ['write_file', 'patch_file', 'vfs_shadow_write'].includes(name) && args?.path && isCodeFileForLsp(args.path);
+  const shouldAutoLspCheck = ['write_file', 'patch_file', 'edit_symbol_body', 'vfs_shadow_write'].includes(name) && args?.path && isCodeFileForLsp(args.path);
   const beforeLspErrorKeys = new Set();
   if (shouldAutoLspCheck) {
     try {
@@ -3756,7 +3788,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
     modularReconCluster = null;
   }
 
-  if (['write_file', 'patch_file', 'vfs_shadow_write'].includes(name) && args?.path) {
+  if (['write_file', 'patch_file', 'edit_symbol_body', 'vfs_shadow_write'].includes(name) && args?.path) {
     autoAdvanceSynthesizedTask(args.path, 'in_progress');
   }
 
@@ -3770,7 +3802,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
           mode: state.agentMode,
         });
 
-    if (['write_file', 'patch_file', 'vfs_shadow_write'].includes(name) && args?.path && !output?.error) {
+    if (['write_file', 'patch_file', 'edit_symbol_body', 'vfs_shadow_write'].includes(name) && args?.path && !output?.error) {
       autoAdvanceSynthesizedTask(args.path, 'completed');
     }
 
@@ -3785,7 +3817,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
         success: output?.success !== false,
       });
     }
-    if (['write_file', 'patch_file', 'delete_file', 'vfs_shadow_write'].includes(name)) {
+    if (['write_file', 'patch_file', 'edit_symbol_body', 'delete_file', 'vfs_shadow_write'].includes(name)) {
       diffDeck.refresh();
     }
 
@@ -3896,10 +3928,10 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
             });
           }
         }
-      } else if ((name === 'write_file' || name === 'patch_file') && args?.path) {
+      } else if ((name === 'write_file' || name === 'patch_file' || name === 'edit_symbol_body') && args?.path) {
         const body = name === 'write_file'
           ? String(args?.content || '')
-          : String(output?.diff || args?.replace || args?.new_str || '');
+          : String(output?.diff || args?.newBody || args?.new_body || args?.replace || args?.new_str || '');
         if (body.length > 300) {
           pageChunkToRam({
             sessionId: 'active',
@@ -3933,7 +3965,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
 
     // Record verified completed actions in activeExecutionMemory to eliminate hallucinations
     let actionSummary = null;
-    if ((name === 'write_file' || name === 'patch_file') && args.path) {
+    if ((name === 'write_file' || name === 'patch_file' || name === 'edit_symbol_body') && args.path) {
       actionSummary = `Wrote/modified file: ${args.path}${args.description ? ` (${args.description})` : ''}`;
     } else if (name === 'run_command' && args.command) {
       actionSummary = `Executed terminal command: "${args.command}" -> ${output?.exit_code === 0 ? 'Success' : 'Done'}`;
@@ -3952,10 +3984,38 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
     }
 
     // Track modified files in active plan
-    if ((name === 'write_file' || name === 'patch_file') && args.path) {
+    if ((name === 'write_file' || name === 'patch_file' || name === 'edit_symbol_body') && args.path) {
       if (state.orchestrator.activePlan) {
         state.orchestrator.activePlan.filesModified = state.orchestrator.activePlan.filesModified || new Set();
         state.orchestrator.activePlan.filesModified.add(args.path);
+      }
+      if (!output?.error) {
+        // Incremental edge update + speculative next-step RAM prefetching (0ms I/O wait next step)
+        const contentStr = String(args?.content || args?.newBody || args?.new_text || '');
+        const relImports = [...contentStr.matchAll(/(?:from|import|require)\s*\(?['"]([^'"]+)['"]\)?/g)]
+          .map(m => m[1])
+          .filter(Boolean)
+          .slice(0, 12);
+        invoke('update_memory_file_edges', {
+          sourceFile: args.path,
+          imports: relImports,
+          calls: [],
+        }).catch(() => {});
+        const prefetchTargets = [];
+        const baseDir = String(args.path).includes('/') ? String(args.path).slice(0, String(args.path).lastIndexOf('/')) : '';
+        for (const imp of relImports.slice(0, 4)) {
+          if (imp.startsWith('.')) {
+            const stem = imp.replace(/^\.\//, '');
+            prefetchTargets.push(baseDir ? `${baseDir}/${stem}.js` : `${stem}.js`);
+            prefetchTargets.push(baseDir ? `${baseDir}/${stem}.ts` : `${stem}.ts`);
+          }
+        }
+        if (prefetchTargets.length > 0) {
+          invoke('prefetch_speculative_context_cmd', {
+            candidatePaths: prefetchTargets,
+            sessionId: 'active',
+          }).catch(() => {});
+        }
       }
     }
 
@@ -4005,7 +4065,7 @@ async function processToolCallWithPolicyInner(toolCall, toolContext = null) {
     }
 
     // If writing, patching, or shadow-writing a file succeeded, stage for review and update Monaco diff
-    if (['write_file', 'patch_file', 'vfs_shadow_write'].includes(name) && args && args.path && !output?.error) {
+    if (['write_file', 'patch_file', 'edit_symbol_body', 'vfs_shadow_write'].includes(name) && args && args.path && !output?.error) {
       let postToolFileContent = output?.diff?.shadow_content ?? args.content;
       if (postToolFileContent === undefined || postToolFileContent === null) {
         try {
@@ -4478,6 +4538,7 @@ const SUBAGENT_WRITER_TOOLS = [
   ...SUBAGENT_READONLY_TOOLS,
   'write_file',
   'patch_file',
+  'edit_symbol_body',
   'create_directory',
 ];
 
@@ -4529,7 +4590,7 @@ function formatSubagentActivity(toolName, args = {}) {
   if (toolName === 'list_files' || toolName === 'get_project_structure') return `Mapping ${shortTarget || 'workspace'}…`;
   if (toolName === 'recall_ram_context') return 'Paging RAM context…';
   if (toolName === 'lsp_get_diagnostics' || toolName === 'run_diagnostics') return 'Checking diagnostics…';
-  if (toolName === 'write_file' || toolName === 'patch_file') return `Editing ${shortTarget || 'file'}…`;
+  if (toolName === 'write_file' || toolName === 'patch_file' || toolName === 'edit_symbol_body') return `Editing ${shortTarget || 'file'}…`;
   if (toolName === 'create_directory') return `Creating ${shortTarget || 'folder'}…`;
   return `Running ${toolName}…`;
 }
@@ -4563,7 +4624,7 @@ async function executeSubagentToolCall({ toolCall, isWriter, declaredScopes, fil
     };
   }
 
-  const mutating = ['write_file', 'patch_file', 'create_directory'].includes(name);
+  const mutating = ['write_file', 'patch_file', 'edit_symbol_body', 'create_directory'].includes(name);
   if (mutating) {
     if (!isWriter) {
       return { error: `Read-only subagent blocked from mutating '${args?.path || name}'.` };
@@ -4599,7 +4660,7 @@ async function executeSubagentToolCall({ toolCall, isWriter, declaredScopes, fil
     }
   }
 
-  if (mutating && (name === 'write_file' || name === 'patch_file')) {
+  if (mutating && (name === 'write_file' || name === 'patch_file' || name === 'edit_symbol_body')) {
     const normPath = normalizeSessionPath(args.path);
     if (!readFilesInSession.has(normPath)) {
       let existsOnDisk = false;
@@ -4636,7 +4697,7 @@ async function executeSubagentToolCall({ toolCall, isWriter, declaredScopes, fil
       if (['read_file', 'read_file_lines', 'write_file'].includes(name)) {
         readFilesInSession.add(normalizeSessionPath(args.path));
       }
-      if ((name === 'write_file' || name === 'patch_file')) {
+      if ((name === 'write_file' || name === 'patch_file' || name === 'edit_symbol_body')) {
         let postContent = out?.diff?.shadow_content ?? args.content;
         if (postContent === undefined || postContent === null) {
           try {
@@ -5154,6 +5215,15 @@ export function syncActiveTaskPlan(planInput) {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('orbital:task-plan-updated', { detail: normalized }));
   }
+  const candidateFiles = [];
+  for (const t of normalizedTasks) {
+    if (Array.isArray(t.files)) candidateFiles.push(...t.files);
+  }
+  invoke('decompose_goal_task_dag', {
+    goal: normalized.title,
+    candidateFiles: candidateFiles.slice(0, 20),
+    customNodes: null,
+  }).catch(() => {});
   return normalized;
 }
 

@@ -178,6 +178,28 @@ export async function finalizeExecutionGraph(modifiedFilesMap, opts = {}) {
 
   graph.fileImpact = fileImpact;
 
+  // Capture persistent Next-Gen architecture snapshots into this turn's graph
+  if (typeof invokeFn === 'function') {
+    const [specRes, memRes, telRes, orchRes] = await Promise.allSettled([
+      Promise.race([invokeFn('get_spec_tree_snapshot'), new Promise(r => setTimeout(() => r(null), 200))]),
+      Promise.race([invokeFn('list_hybrid_memories'), new Promise(r => setTimeout(() => r([]), 200))]),
+      Promise.race([invokeFn('get_speculative_telemetry'), new Promise(r => setTimeout(() => r(null), 200))]),
+      Promise.race([invokeFn('get_orchestrator_snapshot'), new Promise(r => setTimeout(() => r(null), 200))]),
+    ]);
+    if (specRes.status === 'fulfilled' && specRes.value?.tree) {
+      graph.specTree = specRes.value.tree;
+    }
+    if (memRes.status === 'fulfilled' && Array.isArray(memRes.value)) {
+      graph.hybridMemories = memRes.value.slice(0, 40);
+    }
+    if (telRes.status === 'fulfilled' && telRes.value) {
+      graph.speculativeTelemetry = telRes.value;
+    }
+    if (orchRes.status === 'fulfilled' && orchRes.value) {
+      graph.orchestratorState = orchRes.value;
+    }
+  }
+
   // Snapshot cleanly so subsequent turns don't mutate historical graphs
   const snapshot = JSON.parse(JSON.stringify(graph));
   state.ai.activeExecutionGraph = null;
@@ -269,7 +291,20 @@ function renderPipelineTabHtml(graph) {
       }).join('')
     : '<div class="ox-ei-empty">No tool executions recorded.</div>';
 
+  const tel = graph.speculativeTelemetry || state?.sync?.speculativeTelemetry || null;
+  const orch = graph.orchestratorState || state?.sync?.orchestrator || null;
+  const speculativeStrip = tel
+    ? `<div class="ox-ei-ram-strip ox-ei-spec-strip">
+         <div class="ox-ei-ram-hdr">
+           <span class="ox-ei-ram-title">Speculative Dual-Model Pipeline${tel.dualModeActive ? ' · ACTIVE' : ''}</span>
+           <span class="ox-ei-ram-stats">Fast: <code>${escapeHtml(tel.fastWorkerModel || 'auto')}</code> (${tel.fastWorkerLatencyMs || 0}ms) · Primary: <code>${escapeHtml(tel.primaryModel || 'auto')}</code> (${Number(tel.primaryTokPerSec || 0).toFixed(1)} tok/s) · ${tel.prefetchHits || 0} prefetched</span>
+         </div>
+         ${orch ? `<div class="ox-ei-node-detail" style="margin-top:4px;">Orchestrator Phase: <strong>${escapeHtml(orch.phase || 'idle')}</strong> (${orch.completedCount || 0}/${orch.totalCount || 0} DAG nodes verified${orch.healAttempts > 0 ? ` · ${orch.healAttempts} self-heal` : ''})</div>` : ''}
+       </div>`
+    : '';
+
   return `
+    ${speculativeStrip}
     <div class="ox-ei-section">
       <div class="ox-ei-sec-title">Rust Engine Pipeline (${engines.length})</div>
       <div class="ox-ei-tree">${engineRows}</div>
@@ -278,6 +313,115 @@ function renderPipelineTabHtml(graph) {
     <div class="ox-ei-section">
       <div class="ox-ei-sec-title">Execution Steps (${steps.length})</div>
       <div class="ox-ei-tool-list">${toolRows}</div>
+    </div>
+  `;
+}
+
+function renderSpecTreeTabHtml(graph) {
+  const tree = graph.specTree || state?.sync?.specTree || null;
+  const dag = tree?.activeDag || null;
+  const modules = Array.isArray(tree?.modules) ? tree.modules : [];
+
+  const dagHtml = dag && Array.isArray(dag.nodes) && dag.nodes.length > 0
+    ? `<div class="ox-ei-dag-list">${dag.nodes.map((n) => {
+        const stCls = n.status === 'completed'
+          ? 'is-passed'
+          : (n.status === 'failed' ? 'is-blocked' : (n.status === 'in_progress' || n.status === 'verifying' ? 'is-intervened' : 'is-neutral'));
+        const deps = Array.isArray(n.dependsOn) && n.dependsOn.length > 0
+          ? `<span class="ox-ei-stage">after: ${escapeHtml(n.dependsOn.join(', '))}</span>`
+          : '';
+        const proof = n.verificationProof
+          ? `<span class="ox-ei-lsp-ok">LSP: ${n.verificationProof.lspErrors ?? 0}${n.verificationProof.testPassSummary ? ` · ${escapeHtml(n.verificationProof.testPassSummary)}` : ''}</span>`
+          : '';
+        const targets = Array.isArray(n.targetFiles) && n.targetFiles.length > 0
+          ? `<div class="ox-ei-node-detail">Files: ${n.targetFiles.slice(0, 4).map(f => `<code>${escapeHtml(shortBaseName(f))}</code>`).join(' ')}</div>`
+          : '';
+        return `
+          <div class="ox-ei-dag-node">
+            <div class="ox-ei-node-top">
+              <span class="ox-ei-pill ${stCls}">${escapeHtml(n.status)}</span>
+              <span class="ox-ei-stage">${escapeHtml(n.layer)}</span>
+              <span class="ox-ei-node-name">${escapeHtml(n.title)}</span>
+              ${deps}
+              ${proof}
+            </div>
+            ${targets}
+          </div>`;
+      }).join('')}</div>`
+    : '<div class="ox-ei-empty">No active dependency-ordered Task DAG yet for this workspace.</div>';
+
+  const modRows = modules.length > 0
+    ? `<div class="ox-ei-mod-grid">${modules.slice(0, 24).map((m) => {
+        const st = m.status || 'unverified';
+        const stCls = st === 'verified' ? 'is-passed' : (st === 'failing_tests' ? 'is-blocked' : (st === 'modified_pending_review' ? 'is-intervened' : 'is-neutral'));
+        return `
+          <div class="ox-ei-mod-card">
+            <div class="ox-ei-node-top">
+              <span class="ox-ei-node-name">${escapeHtml(m.name)}</span>
+              <span class="ox-ei-pill ${stCls}">${escapeHtml(st.replace(/_/g, ' '))}</span>
+            </div>
+            <div class="ox-ei-node-detail">${(m.files || []).length} file(s) · ${(m.publicExports || []).length} exports · ${(m.dependencies || []).length} deps</div>
+          </div>`;
+      }).join('')}</div>`
+    : '<div class="ox-ei-empty">Click "Sync Modules" to map repository architecture.</div>';
+
+  return `
+    <div class="ox-ei-section">
+      <div class="ox-ei-sec-hdr-row">
+        <span class="ox-ei-sec-title">Dependency-Ordered Task DAG</span>
+        <button type="button" class="ox-ei-btn-sync-spec">↻ Sync Modules</button>
+      </div>
+      ${dagHtml}
+    </div>
+    <div class="ox-ei-section">
+      <div class="ox-ei-sec-title">Persistent Architecture Tree (${modules.length} module${modules.length === 1 ? '' : 's'})</div>
+      ${modRows}
+    </div>
+  `;
+}
+
+function renderMemoriesTabHtml(graph, filterText = '') {
+  const list = Array.isArray(graph.hybridMemories) && graph.hybridMemories.length > 0
+    ? graph.hybridMemories
+    : (Array.isArray(state?.sync?.hybridMemories) ? state.sync.hybridMemories : []);
+  const q = String(filterText || '').trim().toLowerCase();
+  const filtered = q
+    ? list.filter(m =>
+        String(m.title || '').toLowerCase().includes(q) ||
+        String(m.content || '').toLowerCase().includes(q) ||
+        String(m.class || '').toLowerCase().includes(q))
+    : list;
+
+  const cards = filtered.length > 0
+    ? filtered.slice(0, 30).map((m) => {
+        const clsLabel = m.class === 'episodic_correction'
+          ? 'Correction'
+          : (m.class === 'verified_command' ? 'Command' : 'Architecture');
+        const clsStyle = m.class === 'episodic_correction'
+          ? 'is-intervened'
+          : (m.class === 'verified_command' ? 'is-passed' : 'is-neutral');
+        return `
+          <div class="ox-ei-mem-card" data-mem-id="${escapeHtml(m.id)}">
+            <div class="ox-ei-node-top">
+              <span class="ox-ei-pill ${clsStyle}">${clsLabel}</span>
+              <span class="ox-ei-node-name">${escapeHtml(m.title)}</span>
+              <div class="ox-ei-mem-actions">
+                <button type="button" class="ox-ei-mem-pin ${m.pinned ? 'is-pinned' : ''}" data-mem-id="${escapeHtml(m.id)}" data-pinned="${m.pinned ? 'true' : 'false'}" title="Pin or unpin memory">${m.pinned ? '📌 Pinned' : 'Pin'}</button>
+                <button type="button" class="ox-ei-mem-del" data-mem-id="${escapeHtml(m.id)}" title="Delete memory">✕</button>
+              </div>
+            </div>
+            <div class="ox-ei-node-detail">${escapeHtml(m.content)}</div>
+          </div>`;
+      }).join('')
+    : '<div class="ox-ei-empty">No matching memories yet. Rejecting diffs or running passing tests auto-learns memories here.</div>';
+
+  return `
+    <div class="ox-ei-section">
+      <div class="ox-ei-sec-hdr-row">
+        <span class="ox-ei-sec-title">Hybrid Knowledge &amp; Corrections (${filtered.length})</span>
+        <input type="search" class="ox-ei-mem-search" placeholder="Filter memories (&lt;5ms)…" value="${escapeHtml(filterText)}" />
+      </div>
+      <div class="ox-ei-files-list">${cards}</div>
     </div>
   `;
 }
@@ -324,7 +468,9 @@ export function renderExecutionInspectorDrawer(card, executionGraph, modifiedFil
   const hasContent =
     (executionGraph.engineNodes?.length || 0) > 0 ||
     (executionGraph.toolSteps?.length || 0) > 0 ||
-    (executionGraph.fileImpact?.length || 0) > 0;
+    (executionGraph.fileImpact?.length || 0) > 0 ||
+    Boolean(executionGraph.specTree) ||
+    (executionGraph.hybridMemories?.length || 0) > 0;
   if (!hasContent) return null;
 
   card.querySelector('.ox-exec-inspector')?.remove();
@@ -356,13 +502,17 @@ export function renderExecutionInspectorDrawer(card, executionGraph, modifiedFil
     <div class="ox-ei-header">
       <div class="ox-ei-tabs" role="tablist">
         <button type="button" class="ox-ei-tab is-active" role="tab" data-ei-tab="pipeline" aria-selected="true">Pipeline Timeline</button>
-        <button type="button" class="ox-ei-tab" role="tab" data-ei-tab="files" aria-selected="false">Modified Files &amp; Dependency Impact</button>
+        <button type="button" class="ox-ei-tab" role="tab" data-ei-tab="files" aria-selected="false">Modified Files &amp; Impact</button>
+        <button type="button" class="ox-ei-tab" role="tab" data-ei-tab="spectree" aria-selected="false">Spec Tree &amp; DAG</button>
+        <button type="button" class="ox-ei-tab" role="tab" data-ei-tab="memories" aria-selected="false">Auto-Learned Memories</button>
       </div>
       ${batchActionsHtml}
     </div>
     <div class="ox-ei-metrics-bar">${buildMetricsSummaryHtml(executionGraph)}</div>
     <div class="ox-ei-body" data-ei-pane="pipeline">${renderPipelineTabHtml(executionGraph)}</div>
     <div class="ox-ei-body" data-ei-pane="files" hidden>${renderFilesImpactTabHtml(executionGraph)}</div>
+    <div class="ox-ei-body" data-ei-pane="spectree" hidden>${renderSpecTreeTabHtml(executionGraph)}</div>
+    <div class="ox-ei-body" data-ei-pane="memories" hidden>${renderMemoriesTabHtml(executionGraph)}</div>
   `;
 
   const anchor = card.querySelector('.timeline-card-body') || card.querySelector('.msg-action-bar');
@@ -457,6 +607,97 @@ export function renderExecutionInspectorDrawer(card, executionGraph, modifiedFil
   };
 
   rebindFileTabHandlers();
+
+  let memoryFilterText = '';
+  const bindSpecTreeHandlers = () => {
+    const specPane = drawer.querySelector('[data-ei-pane="spectree"]');
+    if (!specPane) return;
+    specPane.querySelector('.ox-ei-btn-sync-spec')?.addEventListener('click', async () => {
+      try {
+        const tree = await invoke('sync_spec_tree_modules');
+        if (tree) executionGraph.specTree = tree;
+        specPane.innerHTML = renderSpecTreeTabHtml(executionGraph);
+        bindSpecTreeHandlers();
+      } catch (_) {}
+    });
+  };
+
+  const bindMemoriesHandlers = () => {
+    const memPane = drawer.querySelector('[data-ei-pane="memories"]');
+    if (!memPane) return;
+    const searchEl = memPane.querySelector('.ox-ei-mem-search');
+    searchEl?.addEventListener('input', () => {
+      memoryFilterText = searchEl.value;
+      memPane.innerHTML = renderMemoriesTabHtml(executionGraph, memoryFilterText);
+      bindMemoriesHandlers();
+      memPane.querySelector('.ox-ei-mem-search')?.focus();
+    });
+    memPane.querySelectorAll('.ox-ei-mem-pin').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.memId;
+        const nextPinned = btn.dataset.pinned !== 'true';
+        if (!id) return;
+        await invoke('pin_hybrid_memory', { id, pinned: nextPinned }).catch(() => {});
+        const refreshed = await invoke('list_hybrid_memories').catch(() => null);
+        if (Array.isArray(refreshed)) executionGraph.hybridMemories = refreshed;
+        memPane.innerHTML = renderMemoriesTabHtml(executionGraph, memoryFilterText);
+        bindMemoriesHandlers();
+      });
+    });
+    memPane.querySelectorAll('.ox-ei-mem-del').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.memId;
+        if (!id) return;
+        await invoke('delete_hybrid_memory', { id }).catch(() => {});
+        if (Array.isArray(executionGraph.hybridMemories)) {
+          executionGraph.hybridMemories = executionGraph.hybridMemories.filter(m => m.id !== id);
+        }
+        memPane.innerHTML = renderMemoriesTabHtml(executionGraph, memoryFilterText);
+        bindMemoriesHandlers();
+      });
+    });
+  };
+
+  bindSpecTreeHandlers();
+  bindMemoriesHandlers();
+
+  const onSyncBusUi = async (ev) => {
+    if (!drawer.isConnected) {
+      window.removeEventListener('orbital:sync-bus-ui', onSyncBusUi);
+      return;
+    }
+    const kind = ev?.detail?.kind;
+    if (kind === 'spec_tree_updated' || kind === 'task_dag_updated') {
+      const snap = await invoke('get_spec_tree_snapshot').catch(() => null);
+      if (snap?.tree) {
+        executionGraph.specTree = snap.tree;
+        const specPane = drawer.querySelector('[data-ei-pane="spectree"]');
+        if (specPane) {
+          specPane.innerHTML = renderSpecTreeTabHtml(executionGraph);
+          bindSpecTreeHandlers();
+        }
+      }
+    } else if (kind === 'memory_learned') {
+      const mems = await invoke('list_hybrid_memories').catch(() => null);
+      if (Array.isArray(mems)) {
+        executionGraph.hybridMemories = mems;
+        const memPane = drawer.querySelector('[data-ei-pane="memories"]');
+        if (memPane) {
+          memPane.innerHTML = renderMemoriesTabHtml(executionGraph, memoryFilterText);
+          bindMemoriesHandlers();
+        }
+      }
+    } else if (kind === 'speculative_metrics_updated' || kind === 'orchestrator_phase_changed') {
+      if (kind === 'speculative_metrics_updated') {
+        executionGraph.speculativeTelemetry = ev.detail?.payload || executionGraph.speculativeTelemetry;
+      } else {
+        executionGraph.orchestratorState = ev.detail?.payload || executionGraph.orchestratorState;
+      }
+      const pipePane = drawer.querySelector('[data-ei-pane="pipeline"]');
+      if (pipePane) pipePane.innerHTML = renderPipelineTabHtml(executionGraph);
+    }
+  };
+  window.addEventListener('orbital:sync-bus-ui', onSyncBusUi);
 
   drawer.querySelector('.ox-ei-btn-accept-all')?.addEventListener('click', async () => {
     const paths = (executionGraph.fileImpact || []).map(f => f.path).filter(Boolean);
