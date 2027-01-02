@@ -1611,6 +1611,24 @@ function consumeRawTerminalOutput(session, rawChunk) {
   capBuffer(session);
 }
 
+function scheduleTerminalRender() {
+  if (ptyRenderRaf) return;
+  const raf = typeof requestAnimationFrame === 'function'
+    ? requestAnimationFrame
+    : (cb) => setTimeout(cb, 16);
+  ptyRenderRaf = raf(() => {
+    ptyRenderRaf = null;
+    for (const pane of ['A', 'B']) {
+      const active = activeInPane(pane);
+      if (active) {
+        renderBufferFor(active, pane);
+        renderCwdBreadcrumb(pane);
+      }
+    }
+    updatePromptDisplay();
+  });
+}
+
 function wirePtyPushStream() {
   if (ptyPushWired) return false;
   if (!window.__TAURI_INTERNALS__ && !window.__TAURI__) return false;
@@ -1621,19 +1639,7 @@ function wirePtyPushStream() {
     const session = terminalInstances.find(s => s.sessionId === payload.sessionId);
     if (!session) return;
     consumeRawTerminalOutput(session, payload.data);
-    if (!ptyRenderRaf) {
-      ptyRenderRaf = requestAnimationFrame(() => {
-        ptyRenderRaf = null;
-        for (const pane of ['A', 'B']) {
-          const active = activeInPane(pane);
-          if (active) {
-            renderBufferFor(active, pane);
-            renderCwdBreadcrumb(pane);
-          }
-        }
-        updatePromptDisplay();
-      });
-    }
+    scheduleTerminalRender();
   }).catch(() => { ptyPushWired = false; });
   return true;
 }
@@ -1654,6 +1660,7 @@ function startOutputPolling() {
 
 export async function pollActiveTerminalOutput() {
   // Poll every live pane's active session so split panes both stream
+  let dirty = false;
   for (const pane of ['A', 'B']) {
     const session = activeInPane(pane);
     if (!session || !session.isBackendConnected) continue;
@@ -1661,20 +1668,25 @@ export async function pollActiveTerminalOutput() {
       const newOutput = await invoke('poll_terminal_output', { sessionId: session.sessionId });
       if (newOutput && newOutput.length > 0) {
         consumeRawTerminalOutput(session, newOutput);
-        renderBufferFor(session, pane);
-        renderCwdBreadcrumb(pane);
-        updatePromptDisplay();
+        dirty = true;
       }
     } catch (e) { /* session may have died */ }
   }
+  if (dirty) scheduleTerminalRender();
 }
 
 function capBuffer(session) {
-  const scrollback = (state.settings.terminal?.scrollback) || 1000;
-  // Assume ~120 chars/line average; keep the newest window
+  const scrollback = Math.max(200, (state.settings.terminal?.scrollback) || 1000);
+  // Ring-buffer cap by both line count and byte budget, slicing on clean newline boundaries
+  const lines = String(session.buffer || '').split('\n');
+  if (lines.length > scrollback) {
+    session.buffer = lines.slice(-scrollback).join('\n');
+  }
   const maxChars = Math.max(20000, scrollback * 120);
   if (session.buffer.length > maxChars) {
-    session.buffer = session.buffer.slice(-Math.floor(maxChars * 0.75));
+    const cut = session.buffer.slice(-Math.floor(maxChars * 0.75));
+    const nl = cut.indexOf('\n');
+    session.buffer = nl !== -1 ? cut.slice(nl + 1) : cut;
   }
 }
 
@@ -1684,7 +1696,7 @@ function appendTerminalText(text) {
     active.buffer += text;
     capBuffer(active);
   }
-  renderPanes();
+  scheduleTerminalRender();
 }
 
 // --- E6: copy / paste / select all --------------------------------------------

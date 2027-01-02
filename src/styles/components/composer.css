@@ -2434,6 +2434,78 @@ input:checked + .settings-toggle-slider:before {
 .ox-rehydrated-tool-pill.is-success .ox-tool-pill-status { color: #22c55e; font-weight: 700; }
 .ox-rehydrated-tool-pill.is-error .ox-tool-pill-status { color: #ef4444; font-weight: 700; }
 /* Ensure chat messages, code blocks, and diagnostic cards remain 100% selectable and copyable even after Stop */
+.timeline-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+}
+
+.ox-collapsed-turn {
+  margin: 6px 0;
+  border-radius: 8px;
+  border: 1px solid var(--color-border-subtle, var(--border-subtle, rgba(255, 255, 255, 0.08)));
+  background: var(--bg-elevated, #161a23);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 42px;
+}
+
+.ox-collapsed-turn-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  font-size: 11.5px;
+  color: var(--text-secondary, #a8b3cf);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.ox-collapsed-turn-summary:focus-visible {
+  outline: 2px solid var(--color-primary, #4F7CFF);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
+.ox-collapsed-turn-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ox-collapsed-turn-summary:hover {
+  background: rgba(128, 128, 128, 0.08);
+}
+
+.ox-collapsed-turn-num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--accent-cyan, #4f7cff);
+  flex-shrink: 0;
+}
+
+.ox-collapsed-turn-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary, #e6edf3);
+}
+
+.ox-collapsed-turn-meta {
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-muted, #6e778a);
+  flex-shrink: 0;
+}
+
+.ox-collapsed-turn-body {
+  padding: 4px 10px 10px;
+  border-top: 1px solid var(--color-border-subtle, var(--border-subtle, rgba(255, 255, 255, 0.08)));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .timeline-card,
 .timeline-card .timeline-card-body,
 .timeline-card .timeline-card-body *,
@@ -3238,7 +3310,7 @@ input:checked + .settings-toggle-slider:before {
   margin: 8px 0 10px;
   border-radius: 10px;
   background: var(--bg-elevated, #161A23);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--color-border-subtle, var(--border-subtle, rgba(255, 255, 255, 0.08)));
   overflow: hidden;
 }
 
@@ -3248,8 +3320,8 @@ input:checked + .settings-toggle-slider:before {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  background: rgba(255, 255, 255, 0.02);
+  border-bottom: 1px solid var(--color-border-subtle, var(--border-subtle, rgba(255, 255, 255, 0.08)));
+  background: var(--bg-surface, rgba(255, 255, 255, 0.02));
   flex-wrap: wrap;
 }
 
@@ -3258,8 +3330,8 @@ input:checked + .settings-toggle-slider:before {
   gap: 4px;
   padding: 2px;
   border-radius: 7px;
-  background: rgba(0, 0, 0, 0.28);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--bg-canvas, rgba(0, 0, 0, 0.28));
+  border: 1px solid var(--color-border-subtle, var(--border-subtle, rgba(255, 255, 255, 0.08)));
 }
 
 .ox-ei-tab {
@@ -3275,9 +3347,23 @@ input:checked + .settings-toggle-slider:before {
   transition: background 0.14s ease, color 0.14s ease;
 }
 
+.ox-ei-tab:focus-visible,
+.ox-inspect-toggle-btn:focus-visible,
+.ox-ei-btn-sync-spec:focus-visible,
+.ox-ei-mem-pin:focus-visible,
+.ox-ei-mem-del:focus-visible,
+.ox-ei-mem-search:focus-visible,
+.ox-ei-btn-accept:focus-visible,
+.ox-ei-btn-reject:focus-visible,
+.ox-ei-btn-accept-all:focus-visible,
+.ox-ei-btn-reject-all:focus-visible {
+  outline: 2px solid var(--color-primary, #4F7CFF);
+  outline-offset: 1px;
+}
+
 .ox-ei-tab.is-active {
   background: rgba(79, 124, 255, 0.22);
-  color: #e6edf7;
+  color: var(--text-primary, #e6edf7);
 }
 
 .ox-ei-batch-actions {
@@ -3522,6 +3608,86 @@ input:checked + .settings-toggle-slider:before {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.ox-ei-sec-hdr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ox-ei-btn-sync-spec,
+.ox-ei-mem-pin,
+.ox-ei-mem-del {
+  font-size: 10.5px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--bg-surface, rgba(255, 255, 255, 0.05));
+  border: 1px solid var(--color-border-subtle, var(--border-subtle, rgba(255, 255, 255, 0.1)));
+  color: var(--text-secondary, #cbd5e1);
+  cursor: pointer;
+}
+
+.ox-ei-mem-pin.is-pinned {
+  color: var(--color-primary, #4f7cff);
+  border-color: rgba(79, 124, 255, 0.4);
+  background: rgba(79, 124, 255, 0.14);
+}
+
+.ox-ei-mem-search {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-subtle, var(--border-subtle, rgba(255, 255, 255, 0.1)));
+  background: var(--bg-canvas, #0b0d12);
+  color: var(--text-primary, #e6edf3);
+  width: 190px;
+}
+
+.ox-ei-dag-list,
+.ox-ei-mod-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ox-ei-dag-node,
+.ox-ei-mod-card,
+.ox-ei-mem-card {
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--bg-surface, rgba(255, 255, 255, 0.025));
+  border: 1px solid var(--color-border-subtle, var(--border-subtle, rgba(255, 255, 255, 0.07)));
+}
+
+.ox-ei-mem-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+}
+
+.ox-ei-pill.is-neutral {
+  background: rgba(148, 163, 184, 0.15);
+  color: var(--text-secondary, #cbd5e1);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="nebula-light"] .ox-ei-ram-strip {
+  background: var(--bg-surface, #f8fafc);
+  border-color: var(--color-border-subtle, rgba(15, 23, 42, 0.1));
+}
+
+[data-theme="nebula-light"] .ox-inspect-toggle-btn {
+  color: #1d4ed8;
+  background: rgba(37, 99, 235, 0.08);
+  border-color: rgba(37, 99, 235, 0.25);
+}
+
+[data-theme="nebula-light"] .ox-ei-tab.is-active {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1e293b;
 }
 
 .ox-ei-file-top {
