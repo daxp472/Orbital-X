@@ -60,6 +60,7 @@ const RECON_TOOLS = new Set([
   'read_file',
   'read_file_lines',
   'search_files',
+  'search_codebase_index',
   'list_dir',
   'list_files',
   'find_symbol',
@@ -356,7 +357,7 @@ export function renderRichToolResult(toolCall, result) {
           updateVfsStatusIndicator();
         });
       }, 50);
-    } else if (name === 'write_file' || name === 'patch_file') {
+    } else if (name === 'write_file' || name === 'patch_file' || name === 'edit_symbol_body') {
       const diff = String(result.diff_unified || '');
       const ckpt = result.checkpoint_id ? ` · ckpt: ${escapeHtml(result.checkpoint_id)}` : '';
       if (diff) {
@@ -769,10 +770,10 @@ export function getToolCategory(toolName) {
   if (toolName && toolName.startsWith('mcp__')) {
     return { id: 'mcp', label: 'MCP TOOL', icon: '🔌', class: 'cat-mcp' };
   }
-  if (['write_file', 'patch_file', 'create_file', 'apply_patch', 'create_directory', 'rename_symbol_workspace'].includes(toolName)) {
+  if (['write_file', 'patch_file', 'edit_symbol_body', 'create_file', 'apply_patch', 'create_directory', 'rename_symbol_workspace'].includes(toolName)) {
     return { id: 'create', label: 'CREATE / WRITE', icon: '✏️', class: 'cat-create' };
   }
-  if (['read_file', 'read_file_lines', 'read_multiple_files', 'workspace_info', 'list_files', 'search_files', 'find_symbol', 'get_project_structure', 'git_status', 'git_diff', 'git_log'].includes(toolName)) {
+  if (['read_file', 'read_file_lines', 'read_multiple_files', 'workspace_info', 'list_files', 'search_files', 'search_codebase_index', 'find_symbol', 'get_project_structure', 'git_status', 'git_diff', 'git_log'].includes(toolName)) {
     return { id: 'read', label: 'READ / INSPECT', icon: '🔍', class: 'cat-read' };
   }
   if (['delete_file', 'delete_directory', 'delete_folder', 'batch_delete_files', 'delete_path'].includes(toolName)) {

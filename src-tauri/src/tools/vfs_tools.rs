@@ -12,6 +12,7 @@ pub fn register(reg: &ToolRegistry) {
     reg.register(Arc::new(VfsCommitTool));
     reg.register(Arc::new(WriteFileTool));
     reg.register(Arc::new(PatchFileTool));
+    reg.register(Arc::new(EditSymbolBodyTool));
     reg.register(Arc::new(DeleteFileTool));
     reg.register(Arc::new(UndoAgentChangeTool));
 }
@@ -84,6 +85,7 @@ impl ToolHandler for VfsShadowWriteTool {
             let engine = ctx.get_or_create_vfs_engine()?;
             engine.write_file(Path::new(&path_str), content).await?;
             ctx.lsp_manager.sync_shadow_document(&path_str, content).await;
+            ctx.upsert_workspace_index(&path_str, content);
             let diffs = engine.get_pending_diffs().await;
             let file_diff = diffs.into_iter().find(|d| d.path == path_str);
             Ok(ToolOutput::new(serde_json::json!({ "staged": true, "path": path_str, "diff": file_diff })))
@@ -188,6 +190,7 @@ impl ToolHandler for WriteFileTool {
             if ctx.mode == AgentMode::Dev {
                 vfs_engine.write_file(Path::new(path), content).await?;
                 ctx.lsp_manager.sync_shadow_document(path, content).await;
+                ctx.upsert_workspace_index(path, content);
                 let diffs = vfs_engine.get_pending_diffs().await;
                 let file_diff = diffs.into_iter().find(|d| d.path == path);
                 return Ok(ToolOutput::new(serde_json::json!({
@@ -212,6 +215,7 @@ impl ToolHandler for WriteFileTool {
                     engine.on_file_changed(path);
                 }
             }
+            ctx.upsert_workspace_index(path, content);
 
             let is_code_file = [".rs", ".ts", ".tsx", ".js", ".jsx", ".py"]
                 .iter()
@@ -323,6 +327,7 @@ impl ToolHandler for PatchFileTool {
             if ctx.mode == AgentMode::Dev {
                 vfs_engine.write_file(Path::new(path), &patched_content).await?;
                 ctx.lsp_manager.sync_shadow_document(path, &patched_content).await;
+                ctx.upsert_workspace_index(path, &patched_content);
                 let diffs = vfs_engine.get_pending_diffs().await;
                 let file_diff = diffs.into_iter().find(|d| d.path == path);
                 return Ok(ToolOutput::new(serde_json::json!({
@@ -347,6 +352,7 @@ impl ToolHandler for PatchFileTool {
                     engine.on_file_changed(path);
                 }
             }
+            ctx.upsert_workspace_index(path, &patched_content);
 
             let is_code_file = [".rs", ".ts", ".tsx", ".js", ".jsx", ".py"]
                 .iter()
@@ -354,6 +360,153 @@ impl ToolHandler for PatchFileTool {
             let auto_verify = args.get("auto_verify").and_then(|v| v.as_bool()).unwrap_or(is_code_file);
             let mut diff_val = serde_json::to_value(&diff).unwrap_or_default();
             diff_val["vfs_committed"] = serde_json::json!(true);
+            diff_val["checkpoint_id"] = serde_json::json!(ckpt.id);
+            diff_val["commit_summary"] = serde_json::to_value(&commit_summary).unwrap_or_default();
+
+            if auto_verify {
+                if let Ok(svc) = ctx.get_or_create_diag_service() {
+                    if let Ok(healing) = svc.evaluate_and_heal(20).await {
+                        if let Some(prompt) = healing {
+                            diff_val["verification"] = serde_json::json!({
+                                "clean": false,
+                                "healing_required": true,
+                                "diagnostic": prompt.diagnostic_message,
+                                "line": prompt.line_number,
+                                "loop_detected": prompt.loop_detected,
+                                "strict_instructions": prompt.strict_instructions,
+                            });
+                        } else {
+                            diff_val["verification"] = serde_json::json!({ "clean": true });
+                        }
+                    }
+                }
+            }
+            Ok(ToolOutput::new(diff_val))
+        })
+    }
+}
+
+struct EditSymbolBodyTool;
+impl ToolHandler for EditSymbolBodyTool {
+    fn name(&self) -> &'static str { "edit_symbol_body" }
+    fn aliases(&self) -> &'static [&'static str] {
+        &["replace_symbol_body", "patch_symbol"]
+    }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::WriteFile }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let path = tool_path_arg(&args, "edit_symbol_body")?;
+            if path.split(&['/', '\\'][..]).any(|seg| seg == "..") {
+                return Err(ToolError::InvalidArgs(format!(
+                    "Rejected edit_symbol_body on '{}': parent directory traversal ('..') is not allowed.",
+                    path
+                )));
+            }
+            let symbol_name = args
+                .get("symbolName")
+                .or_else(|| args.get("symbol_name"))
+                .or_else(|| args.get("symbol"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| ToolError::InvalidArgs("edit_symbol_body requires a non-empty 'symbolName'".into()))?;
+            let new_body = args
+                .get("newBody")
+                .or_else(|| args.get("new_body"))
+                .or_else(|| args.get("new_content"))
+                .or_else(|| args.get("content"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| ToolError::InvalidArgs("edit_symbol_body requires 'newBody'".into()))?;
+            let desc = args.get("description").and_then(|d| d.as_str()).unwrap_or("Surgical symbol body edit");
+
+            if let Some(marker) = contains_placeholder_elision(new_body) {
+                return Err(ToolError::InvalidArgs(format!(
+                    "{{\"error\":\"placeholder_elision_blocked\",\"tool\":\"edit_symbol_body\",\"path\":\"{}\",\"marker\":\"{}\",\"message\":\"Rejected edit_symbol_body on '{}': newBody contains placeholder/elision marker ('{}'). Provide complete replacement code for symbol '{}'.\"}}",
+                    path, marker, path, marker, symbol_name
+                )));
+            }
+
+            ensure_parent_dirs_in_workspace(ctx, path)?;
+            ctx.record_pre_edit_baseline(path);
+            let vfs_engine = ctx.get_or_create_vfs_engine()?;
+            let ckpt = vfs_engine.create_checkpoint(&format!("Pre-symbol-edit {} in {}", symbol_name, path)).await;
+
+            // Read VFS shadow first so consecutive edits compose cleanly
+            let original_text = match vfs_engine.read_file(Path::new(path)).await {
+                Ok(shadow_text) => shadow_text,
+                Err(_) => {
+                    let ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+                    ws.read_file(path)?.content
+                }
+            };
+
+            let index_engine = ctx.get_or_create_workspace_index()?;
+            index_engine.upsert_file(path, &original_text);
+            let target_sym = index_engine
+                .lookup_symbol_in_file(path, symbol_name)
+                .map_err(ToolError::InvalidArgs)?;
+
+            let lines: Vec<&str> = original_text.lines().collect();
+            let start = target_sym.start_line.max(1);
+            let end = target_sym.end_line.max(start).min(lines.len().max(1));
+
+            let mut rebuilt: Vec<String> = Vec::with_capacity(lines.len() + 16);
+            for line in lines.iter().take(start - 1) {
+                rebuilt.push((*line).to_string());
+            }
+            if !new_body.is_empty() {
+                rebuilt.push(new_body.trim_end_matches(&['\r', '\n'][..]).to_string());
+            }
+            if end < lines.len() {
+                for line in &lines[end..] {
+                    rebuilt.push((*line).to_string());
+                }
+            }
+            let mut patched_content = rebuilt.join("\n");
+            if original_text.ends_with('\n') && !patched_content.ends_with('\n') {
+                patched_content.push('\n');
+            }
+
+            if ctx.mode == AgentMode::Dev {
+                vfs_engine.write_file(Path::new(path), &patched_content).await?;
+                ctx.lsp_manager.sync_shadow_document(path, &patched_content).await;
+                ctx.upsert_workspace_index(path, &patched_content);
+                let diffs = vfs_engine.get_pending_diffs().await;
+                let file_diff = diffs.into_iter().find(|d| d.path == path);
+                return Ok(ToolOutput::new(serde_json::json!({
+                    "staged_in_vfs": true,
+                    "path": path,
+                    "symbol": target_sym.name,
+                    "replaced_lines": [start, end],
+                    "checkpoint_id": ckpt.id,
+                    "diff": file_diff,
+                    "message": format!("Surgical symbol edit for '{}' (L{}-L{}) staged in VFS (checkpoint: {}).", target_sym.name, start, end, ckpt.id)
+                })));
+            }
+
+            vfs_engine.write_file(Path::new(path), &patched_content).await?;
+            ctx.lsp_manager.sync_shadow_document(path, &patched_content).await;
+            let commit_summary = vfs_engine.commit_transaction().await?;
+
+            let diff = {
+                let mut ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
+                ws.patch_file(path, start, end, new_body, desc)?
+            };
+            if let Ok(guard) = ctx.semantic_graph.read() {
+                if let Some(ref engine) = *guard {
+                    engine.on_file_changed(path);
+                }
+            }
+            ctx.upsert_workspace_index(path, &patched_content);
+
+            let is_code_file = [".rs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go"]
+                .iter()
+                .any(|ext| path.to_lowercase().ends_with(ext));
+            let auto_verify = args.get("auto_verify").and_then(|v| v.as_bool()).unwrap_or(is_code_file);
+            let mut diff_val = serde_json::to_value(&diff).unwrap_or_default();
+            diff_val["vfs_committed"] = serde_json::json!(true);
+            diff_val["symbol"] = serde_json::json!(target_sym.name);
+            diff_val["replaced_lines"] = serde_json::json!([start, end]);
             diff_val["checkpoint_id"] = serde_json::json!(ckpt.id);
             diff_val["commit_summary"] = serde_json::to_value(&commit_summary).unwrap_or_default();
 
@@ -394,6 +547,7 @@ impl ToolHandler for DeleteFileTool {
 
             if ctx.mode == AgentMode::Dev {
                 vfs_engine.delete_file(Path::new(&norm_target)).await?;
+                ctx.remove_workspace_index(&norm_target);
                 let diffs = vfs_engine.get_pending_diffs().await;
                 let file_diff = diffs.into_iter().find(|d| {
                     d.path.replace('\\', "/").eq_ignore_ascii_case(&norm_target)
@@ -419,6 +573,7 @@ impl ToolHandler for DeleteFileTool {
                     engine.on_file_changed(&norm_target);
                 }
             }
+            ctx.remove_workspace_index(&norm_target);
             Ok(ToolOutput::new(serde_json::json!({
                 "success": true,
                 "path": norm_target,

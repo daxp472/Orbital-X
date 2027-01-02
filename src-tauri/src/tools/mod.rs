@@ -108,6 +108,7 @@ pub struct ToolContext {
     pub active_ops: Arc<Mutex<HashMap<String, CancellationToken>>>,
     pub isolation_engine: Arc<RwLock<Option<isolation::IsolationEngine>>>,
     pub semantic_graph: Arc<RwLock<Option<semantic_graph::SemanticGraphEngine>>>,
+    pub workspace_index: Arc<RwLock<Option<crate::engines::index_engine::WorkspaceIndexEngine>>>,
     pub diagnostics_service: Arc<RwLock<Option<diagnostics::DiagnosticService>>>,
     pub vfs: Arc<RwLock<Option<vfs::VfsEngine>>>,
     pub agent_working_dir: Arc<RwLock<Option<PathBuf>>>,
@@ -194,6 +195,39 @@ impl ToolContext {
             *guard = Some(engine.clone());
         }
         Ok(engine)
+    }
+
+    pub fn get_or_create_workspace_index(
+        &self,
+    ) -> Result<crate::engines::index_engine::WorkspaceIndexEngine, ToolError> {
+        if let Ok(guard) = self.workspace_index.read() {
+            if let Some(ref engine) = *guard {
+                return Ok(engine.clone());
+            }
+        }
+        let root = self.workspace_root()?;
+        let engine = crate::engines::index_engine::WorkspaceIndexEngine::new(root);
+        engine.rebuild_index_sync();
+        if let Ok(mut guard) = self.workspace_index.write() {
+            *guard = Some(engine.clone());
+        }
+        Ok(engine)
+    }
+
+    pub fn upsert_workspace_index(&self, rel_path: &str, content: &str) {
+        if let Ok(guard) = self.workspace_index.read() {
+            if let Some(ref engine) = *guard {
+                engine.upsert_file(rel_path, content);
+            }
+        }
+    }
+
+    pub fn remove_workspace_index(&self, rel_path: &str) {
+        if let Ok(guard) = self.workspace_index.read() {
+            if let Some(ref engine) = *guard {
+                engine.remove_file(rel_path);
+            }
+        }
     }
 }
 
@@ -346,6 +380,7 @@ impl ToolRegistry {
             _ => Vec::new(),
         };
         self.append_dynamic_schemas(&mut base);
+        sort_schemas_deterministically(&mut base);
         serde_json::Value::Array(base)
     }
 
@@ -371,6 +406,7 @@ impl ToolRegistry {
                         .unwrap_or("");
                     allow.iter().any(|a| a == name)
                 });
+                sort_schemas_deterministically(&mut all);
                 return serde_json::Value::Array(all);
             }
         }
@@ -389,11 +425,13 @@ impl ToolRegistry {
             "read_file_lines",
             "write_file",
             "patch_file",
+            "edit_symbol_body",
             "delete_file",
             "rename_file",
             "rename_symbol_workspace",
             "create_directory",
             "search_files",
+            "search_codebase_index",
             "find_symbol",
             "query_code_graph",
             "get_project_structure",
@@ -425,6 +463,7 @@ impl ToolRegistry {
             _ => Vec::new(),
         };
         self.append_dynamic_schemas(&mut base);
+        sort_schemas_deterministically(&mut base);
         serde_json::Value::Array(base)
     }
 
@@ -680,6 +719,24 @@ fn format_self_healing_tool_error(tool_name: &str, target_path: &str, mode_label
         "[TOOL EXECUTION FAILED]\n[ERROR CAUSE]: Tool `{}` failed on `{}` (Type: {}, Mode: {}): {}\n[FIX BLOCKS]:\n1. {}\n2. {}",
         tool_name, target_display, interaction_type, mode_label, raw_err, step1, step2
     )
+}
+
+/// Deterministic lexicographical sort of JSON tool schemas by function/tool name
+/// so Ollama & LM Studio KV-cache prefixes stay byte-identical across turns.
+fn sort_schemas_deterministically(schemas: &mut [serde_json::Value]) {
+    schemas.sort_by(|a, b| {
+        let name_a = a
+            .pointer("/function/name")
+            .and_then(|v| v.as_str())
+            .or_else(|| a.get("name").and_then(|v| v.as_str()))
+            .unwrap_or("");
+        let name_b = b
+            .pointer("/function/name")
+            .and_then(|v| v.as_str())
+            .or_else(|| b.get("name").and_then(|v| v.as_str()))
+            .unwrap_or("");
+        name_a.cmp(name_b)
+    });
 }
 
 fn guard_output_size(mut val: serde_json::Value) -> serde_json::Value {

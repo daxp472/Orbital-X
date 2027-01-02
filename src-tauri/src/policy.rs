@@ -506,7 +506,7 @@ impl PolicyEngine {
                     "workspace_info" | "list_files" | "search_files" | "read_file"
                     | "query_code_graph" | "get_focused_context" | "run_compiler_diagnostics" | "run_diagnostics" | "vfs_get_diffs"
                     | "lsp_get_diagnostics" | "lsp_goto_definition" | "lsp_find_references" | "lsp_hover_type"
-                    | "read_file_lines" | "read_multiple_files" | "find_symbol"
+                    | "read_file_lines" | "read_multiple_files" | "find_symbol" | "search_codebase_index"
                     | "get_project_structure" | "get_project_map" | "search_context"
                     | "search_project_memory" | "list_memories" | "git_status" | "git_diff"
                     | "query_information_directory" | "set_working_directory" | "get_working_directory"
@@ -525,7 +525,7 @@ impl PolicyEngine {
                         }
                     }
                     // File writes, patches, directory creation are autonomous in Pro Mode
-                    "write_file" | "patch_file" | "create_file" | "apply_patch"
+                    "write_file" | "patch_file" | "edit_symbol_body" | "create_file" | "apply_patch"
                     | "vfs_shadow_write" | "vfs_create_checkpoint" | "vfs_checkpoint" | "vfs_rollback" | "vfs_discard" | "vfs_commit"
                     | "undo_agent_change" | "save_project_memory" | "delete_project_memory"
                     | "create_directory" | "rename_file" | "rename_symbol_workspace" | "copy_file" => {
@@ -595,7 +595,7 @@ impl PolicyEngine {
                     "workspace_info" | "list_files" | "search_files" | "read_file"
                     | "query_code_graph" | "get_focused_context" | "run_compiler_diagnostics" | "run_diagnostics" | "vfs_get_diffs"
                     | "lsp_get_diagnostics" | "lsp_goto_definition" | "lsp_find_references" | "lsp_hover_type"
-                    | "read_file_lines" | "read_multiple_files" | "find_symbol"
+                    | "read_file_lines" | "read_multiple_files" | "find_symbol" | "search_codebase_index"
                     | "get_project_structure" | "get_project_map" | "search_context"
                     | "search_project_memory" | "list_memories" | "git_status" | "git_diff" | "git_log"
                     | "query_information_directory" | "set_working_directory" | "get_working_directory"
@@ -624,7 +624,7 @@ impl PolicyEngine {
                         }
                     }
                     // File edits require approval card in Dev Mode
-                    "write_file" | "patch_file" | "create_file" | "apply_patch"
+                    "write_file" | "patch_file" | "edit_symbol_body" | "create_file" | "apply_patch"
                     | "vfs_shadow_write" | "vfs_create_checkpoint" | "vfs_checkpoint" | "vfs_rollback" | "vfs_discard" | "vfs_commit"
                     | "undo_agent_change" | "rename_file" | "copy_file" | "create_directory" => {
                         PolicyDecision {
@@ -690,7 +690,7 @@ impl PolicyEngine {
                     },
                     // Reads need confirmation
                     "list_files" | "search_files" | "read_file" | "read_file_lines"
-                    | "read_multiple_files" | "find_symbol" | "get_project_structure"
+                    | "read_multiple_files" | "find_symbol" | "search_codebase_index" | "get_project_structure"
                     | "search_project_memory" | "git_status" | "git_diff"
                     | "get_diagnostics" | "validate_changes" => {
                         PolicyDecision {
@@ -701,7 +701,7 @@ impl PolicyEngine {
                         }
                     }
                     // File edits and deletions require confirmation
-                    "write_file" | "patch_file" | "create_file" | "apply_patch"
+                    "write_file" | "patch_file" | "edit_symbol_body" | "create_file" | "apply_patch"
                     | "vfs_shadow_write" | "vfs_create_checkpoint" | "vfs_checkpoint" | "vfs_rollback" | "vfs_discard" | "vfs_commit"
                     | "create_directory" | "rename_file" | "rename_symbol_workspace" | "copy_file" | "delete_file" | "delete_directory"
                     | "delete_folder" | "batch_delete_files" | "delete_path" => {
@@ -750,7 +750,7 @@ impl PolicyEngine {
                     "workspace_info" | "list_files" | "search_files" | "read_file"
                     | "query_code_graph" | "get_focused_context" | "run_compiler_diagnostics" | "run_diagnostics" | "vfs_get_diffs"
                     | "lsp_get_diagnostics" | "lsp_goto_definition" | "lsp_find_references" | "lsp_hover_type"
-                    | "read_file_lines" | "read_multiple_files" | "find_symbol"
+                    | "read_file_lines" | "read_multiple_files" | "find_symbol" | "search_codebase_index"
                     | "get_project_structure" | "get_project_map" | "search_context"
                     | "search_project_memory" | "list_memories" | "git_status" | "git_diff"
                     | "query_information_directory" | "set_working_directory" | "get_working_directory"
@@ -764,7 +764,7 @@ impl PolicyEngine {
                         }
                     }
                     // ALL filesystem writes, edits, deletions, and commands are strictly prohibited in Ask mode!
-                    "write_file" | "patch_file" | "create_file" | "apply_patch"
+                    "write_file" | "patch_file" | "edit_symbol_body" | "create_file" | "apply_patch"
                     | "create_directory" | "rename_file" | "rename_symbol_workspace" | "copy_file" | "delete_file"
                     | "delete_directory" | "delete_folder" | "batch_delete_files" | "delete_path"
                     | "undo_agent_change" | "save_project_memory" | "delete_project_memory"

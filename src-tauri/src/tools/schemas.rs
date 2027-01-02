@@ -804,6 +804,60 @@ pub fn get_available_tool_schemas() -> serde_json::Value {
         {
             "type": "function",
             "function": {
+                "name": "edit_symbol_body",
+                "description": "Surgical AST-anchored edit: replaces ONLY the body lines (start_line..end_line) of an existing indexed function, class, struct, method, or route in a file without rewriting the whole file. Much faster and safer than write_file.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Workspace-relative file path containing the symbol"
+                        },
+                        "symbolName": {
+                            "type": "string",
+                            "description": "Exact symbol name (function, struct, class, method, or route)"
+                        },
+                        "newBody": {
+                            "type": "string",
+                            "description": "Complete updated replacement implementation for that symbol's start_line..end_line span (with signature and closing brace/body)"
+                        },
+                        "description": {
+                            "type": "string",
+                            "description": "Short summary of what changed in this symbol"
+                        }
+                    },
+                    "required": ["path", "symbolName", "newBody"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "search_codebase_index",
+                "description": "Sub-15ms hybrid BM25 + AST symbol + import-proximity search across the workspace index. Returns exact function/struct/class/route slices (start_line..end_line with +/-3 lines context) so you never need to dump entire files.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Natural-language keywords, symbol name, route, or identifier to locate"
+                        },
+                        "active_file": {
+                            "type": "string",
+                            "description": "Optional active file path to boost directly imported/importing modules"
+                        },
+                        "top_k": {
+                            "type": "integer",
+                            "description": "Maximum number of code slices to return (default 5, max 20)"
+                        }
+                    },
+                    "required": ["query"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "find_symbol",
                 "description": "Code-aware navigation to locate definitions and references of a symbol (function, class, struct, type, const, or variable) across the workspace. Returns file path, line number, match kind ('definition' vs 'reference'), and surrounding context. Never fabricates symbols.",
                 "parameters": {
