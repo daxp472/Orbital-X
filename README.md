@@ -4,40 +4,68 @@
 
 # Orbital X — Local-AI Desktop Coding IDE
 
-**High-performance, memory-conscious autonomous AI coding IDE powered by your own local models.**  
-*Native Rust Speed · Streaming Responses · 100% Private Inference · Built Live on YouTube*
+**Fast, low-RAM autonomous AI coding IDE built in Rust + Tauri 2 — engineered for local models (Ollama & LM Studio) and cloud APIs.**  
+*Native Rust Speed · 100% Private Local Inference · Safe Diff Checkpoints · Built Live on YouTube*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tauri 2](https://img.shields.io/badge/Tauri-2.0-blueviolet.svg?logo=tauri)](https://tauri.app)
 [![Rust](https://img.shields.io/badge/Rust-1.90%2B-orange.svg?logo=rust)](https://www.rust-lang.org)
 [![Latest Release](https://img.shields.io/badge/Release-v2.8.0-emerald.svg)](https://github.com/daxp472/Orbital-X/releases/latest)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-0078d4.svg)](https://github.com/daxp472/Orbital-X/releases/latest)
-[![YouTube Live Series](https://img.shields.io/badge/YouTube-Built%20Live%20(47%2B%20Days)-FF0000.svg?logo=youtube&logoColor=white)](https://youtube.com/playlist?list=PLIEa1ZjuqpL4&si=nJUWtpqBm_BONnl5)
+[![YouTube Live Series](https://img.shields.io/badge/YouTube-Built%20Live%20(50%2B%20Days)-FF0000.svg?logo=youtube&logoColor=white)](https://youtube.com/playlist?list=PLIEa1ZjuqpL4&si=nJUWtpqBm_BONnl5)
 
-[Watch the 47-Day Live Build](https://youtube.com/playlist?list=PLIEa1ZjuqpL4&si=nJUWtpqBm_BONnl5) • [Download](https://daxp472.github.io/Orbital-X/download.html) • [Documentation](https://daxp472.github.io/Orbital-X/docs.html) • [Key Features](#key-features) • [Contributing Live](#built-live-on-youtube-every-day) • [Build from Source](#building-from-source)
+[Watch the 50+ Day Live Build](https://youtube.com/playlist?list=PLIEa1ZjuqpL4&si=nJUWtpqBm_BONnl5) • [Download](https://daxp472.github.io/Orbital-X/download.html) • [Documentation](https://daxp472.github.io/Orbital-X/docs.html) • [How It Works](#how-orbital-x-works) • [Key Features](#key-features) • [Contribute Live](#built-live-on-youtube-every-day)
 
 </div>
 
 ---
 
-## Built Live on YouTube Every Day
+## What is Orbital X? (In Simple Terms)
 
-**Orbital X is engineered 100% in public — live on YouTube every single day.**  
-Across **47+ days of unedited live streams**, every subsystem — from the Rust VFS and modular AI engines to Monaco inline diffs, Virtual Memory paging, and LSP integration — has been designed, debugged, and shipped live with the community.
+Most AI code editors wrap a heavy browser (Electron) around cloud-only APIs, eating **1.5–3+ GB of RAM** before you even open a project.
 
-> **Watch the full 47+ day build journey:**  
+**Orbital X** is a lightweight native desktop IDE (**~100–200 MB idle RAM**) built with **Rust + Tauri 2 + Monaco Editor**. It brings **Cursor / Claude Code–grade agentic coding** directly to your own machine using **Ollama** or **LM Studio** (plus optional OpenAI, Anthropic, and Gemini keys stored in your OS Keychain).
+
+---
+
+## How Orbital X Works
+
+```
+Your Prompt ─▶ [1] Rust AST Index & Hybrid Memory (<5ms recall)
+                   │
+                   ▼
+               [2] Locked KV-Cache Prompt + Dual-Model Routing (Ollama / LM Studio)
+                   │
+                   ▼
+               [3] VFS Safe Staging + Red/Green Inline Diffs (Accept / Reject / /rewind)
+                   │
+                   ▼
+               [4] LSP Diagnostics + Automated Test Runner + Self-Healing Loop
+```
+
+1. **Instant Codebase Indexing (`<1ms`–`<15ms`):** Instead of burning slow model turns searching folders, Rust indexes your symbols, imports, and project architecture into memory and a persistent **Spec Tree & Task DAG**.
+2. **Fast Local AI Inference:** A locked prompt prefix preserves Ollama/LM Studio's **KV-cache**, a small fast model (`1.5B–3B`) handles instant Tab autocomplete and prefetching, and your primary model focuses purely on reasoning and surgical symbol edits (`edit_symbol_body`).
+3. **Safe Review & Rollback:** AI changes never blind-overwrite your repo. Review diffs per-hunk or per-file inside Monaco (`Alt+Y` / `Alt+N`), or roll back an entire turn with `/rewind`. Rejecting a diff even teaches Orbital X's memory what pattern to avoid next time.
+4. **60fps Zero-Jank UI:** Streamed tokens coalesce on `requestAnimationFrame`, closed code blocks freeze incrementally, and long chats auto-fold older turns so 8 GB–16 GB laptops stay silky smooth.
+
+---
+
+## Built Live on YouTube Every Day (50+ Days)
+
+**Orbital X is built 100% in public — live on YouTube every day.**  
+Across **50+ days of unedited live streams**, every subsystem — from the Rust Virtual File System and modular AI engines to Monaco inline diffs, Virtual Memory paging, and LSP integration — has been designed, tested, and shipped live with the community.
+
+> **Watch the full 50+ day build journey:**  
 > **[Orbital X Live Build Playlist on YouTube →](https://youtube.com/playlist?list=PLIEa1ZjuqpL4&si=nJUWtpqBm_BONnl5)**
 
-### How Live Community Contributions Work
+### How Community Contributions Work
 1. **Pick an Issue or Idea:** Browse [Open Issues](https://github.com/daxp472/Orbital-X/issues) (including [`good first issue`](https://github.com/daxp472/Orbital-X/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)) or read [CONTRIBUTING.md](CONTRIBUTING.md).
-2. **Open a Pull Request:** Target `main` with clean, focused changes and verification steps.
-3. **Live Review & Merge on Stream:** Every contributor PR is **inspected, security-checked, credited, and merged live on YouTube** with the community watching — and linked issues are closed automatically once shipped.
+2. **Open a Pull Request:** Target `main` with focused, well-tested changes.
+3. **Live Review & Merge on Stream:** Every contributor PR is **reviewed, verified, credited, and merged live on YouTube** with the community watching.
 
 ---
 
 ## Performance & Ultra-Low Memory Footprint
-
-While Electron and JVM IDEs routinely consume **1–2+ GB of RAM**, Orbital X runs on **Tauri 2 + Rust** with native OS WebView2 — idling at **~100–200 MB RAM** and holding **~300–500 MB active RAM** even during full local-AI editing sessions.
 
 | IDE / Environment | Idle RAM | Active AI + Workspace RAM | Virtual Memory Context Extension |
 |---|---|---|---|
@@ -49,7 +77,7 @@ While Electron and JVM IDEs routinely consume **1–2+ GB of RAM**, Orbital X ru
 
 ![Orbital X Active Workspace Memory Benchmark — 382.2 MB in Windows Task Manager](assets/benchmarks/orbital-x-ram-benchmark.png)
 
-*Live Windows Task Manager capture: Orbital X running a full project workspace, Monaco Editor, WebView2 GPU compositing, and local-AI tooling at **382.2 MB** total memory.*
+*Live Windows Task Manager capture: Orbital X running a full workspace, Monaco Editor, WebView2 GPU compositing, and local-AI tooling at **382.2 MB** total memory.*
 
 </div>
 
@@ -58,33 +86,27 @@ While Electron and JVM IDEs routinely consume **1–2+ GB of RAM**, Orbital X ru
 ## Key Features
 
 ### Modular Rust Engine Pipeline (`src-tauri/src/engines/`)
-Deterministic Rust engines replace fragile prompt heuristics and run across every turn:
-- **`goal_engine`** — Locks an immutable `[ACTIVE MISSION ANCHOR]` so long multi-step runs never drift off-task.
-- **`convention_engine`** — Scans workspace stack & sibling files to block duplicate file creation (e.g., `patient.controller.js` when `patient.js` already owns the entity).
-- **`loop_guard_engine`** — Halts semantic repetition (`>= 80%` Jaccard trigram similarity), duplicate consecutive tool calls, and repeated identical errors.
-- **`parser_engine`** — Strips leaked control tokens, repairs malformed JSON tool arguments, and extracts `<file>` / fenced code blocks.
-- **`quality_engine`** — Rejects stub placeholders, hardcoded secrets, and unbalanced braces before files hit disk.
-- **`recovery_engine`** & **`verification_engine`** — Translates raw OS/LSP/build errors into structured `[ERROR CAUSE]` + `[FIX BLOCKS]` and reconciles completed files with task plans.
+Deterministic Rust engines keep local models accurate, fast, and grounded:
+- **`index_engine`** — Sub-15ms incremental Rust AST, symbol & BM25 workspace index with import-proximity boosting.
+- **`spec_tree_engine` & `orchestrator_engine`** — Persistent Project Specification Tree + dependency-ordered Task DAG (`Db → Types → Backend → Frontend → Tests`) so long sessions never lose progress across restarts or compactions.
+- **`memory_graph_engine`** — Hybrid BM25 knowledge graph + call/import edges (`<5ms` recall) that automatically learns from `Reject` / `Reject All` feedback and passing test commands.
+- **`speculative_engine`** — Pairs a fast local worker (`<=4B`) for `<150ms` Tab-to-Jump autocomplete & RAM prefetching with your primary coder model (`7B–32B+`).
+- **`goal_engine` & `convention_engine`** — Locks an immutable mission anchor and prevents duplicate sibling files.
+- **`loop_guard_engine`, `quality_engine` & `recovery_engine`** — Halts semantic loops, blocks placeholder stubs or leaked secrets, and turns raw compiler/test errors into structured fix actions.
+- **`sync_bus`** — Real-time event bus keeping Monaco, File Explorer, Terminal, Git Worktrees, and the **4-Tab Execution Inspector** (`/inspect`) live-synced.
 
-### Virtual File System (VFS), Checkpoints & `/rewind`
-- **Inline Red/Green Diffs & Batch Review:** Review edits inside Monaco with per-file `[✓ Accept]` / `[✕ Reject]` (`Alt+Y` / `Alt+N`) or `[✓ Accept All]` / `[✕ Reject All]`.
-- **Pre-Edit Baseline Snapshots:** Every mutation records an authoritative pre-turn baseline in Rust across all modes (`AgentPro`, `Developer`, `User`), so rejecting reverts existing files atomically and deletes newly created files cleanly.
-- **Persistent Turn Checkpoints & `/rewind`:** Every user turn saves a persistent snapshot under `C:\OrbitalX\checkpoints\` with pre-turn file baselines and conversation state — rewind via `/rewind` or the per-message `Restore` button.
-
-### 1–4 GB Virtual Memory Context Pager (`VRAM ↔ RAM`)
-- Proactively pages bulky file reads and stale tool outputs out of tight LLM VRAM at `65%` capacity into a bounded `1–4 GB` Rust System RAM pool, recalling matching chunks in `<2ms` and auto-compacting cleanly at `90%`.
-
-### Local-First AI, LSP & MCP Ecosystem
-- **Ollama + Multi-Provider Support:** Works offline-first with Ollama (`qwen3`, `qwen2.5-coder`, `llama3.2`) or cloud APIs (OpenAI, Anthropic, Gemini, OpenRouter) with keys stored in OS Keychain.
-- **Native Rust LSP (`LspManager`):** Built-in language intelligence including `typescript-language-server`, `pyright`, `rust-analyzer`, and opt-in **Rust Intelligence (`ridx`)**.
-- **Sandboxed MCP Host:** Connect external Model Context Protocol servers with per-tool approval policies and live logs.
-- **Enterprise Isolation & Audit Logs:** Win32 Job Object sandboxing (`IsolationEngine`), 4-stage diagnostic error codes (`OX-100`–`OX-500`), and daily redacted logs under `C:\OrbitalX\logs\`.
+### Safe Edits, Checkpoints & Developer Ergonomics
+- **Per-Hunk & Batch Diff Review:** Inline Red/Green Monaco diffs with `Accept` / `Reject` per hunk, per file (`Alt+Y` / `Alt+N`), or across the whole turn.
+- **Turn Checkpoints & `/rewind`:** Every user turn saves a pre-edit workspace snapshot under `C:\OrbitalX\checkpoints\` — rewind any time via `/rewind` or the `Restore` button.
+- **Git Worktrees & Smart `/commit` + `/pr`:** Run isolated agent branches with `/worktree` and generate diff-grounded conventional commits.
+- **1–4 GB RAM Context Pager (`VRAM ↔ RAM`):** Pages bulky file reads out of tight LLM VRAM at `65%` capacity into bounded system RAM (`<2ms` recall) with automatic 3-tier compaction at `90%`.
+- **Native LSP & Sandboxed MCP:** Built-in `typescript-language-server`, `pyright`, `rust-analyzer`, opt-in **Rust Intelligence (`ridx`)**, plus sandboxed MCP servers and daily redacted logs (`C:\OrbitalX\logs\`).
 
 ---
 
 ## Operating Modes
 
-Security policies are enforced inside Rust (`PolicyEngine`) — frontend actions cannot bypass them:
+Security policies are enforced inside Rust (`PolicyEngine`) — the UI cannot bypass them:
 
 | Action | Agent Pro Mode | Dev Mode (Default) | User Mode |
 |---|---|---|---|
@@ -94,21 +116,23 @@ Security policies are enforced inside Rust (`PolicyEngine`) — frontend actions
 | Arbitrary commands, git commits | Approval Required | Approval Required | Approval Required |
 | Destructive deletions | Two-Stage Confirmation | Two-Stage Confirmation | Two-Stage Confirmation |
 
-> Switch modes anytime with `Alt + M` or via the mode pill in the composer header.
+> Switch modes anytime with `Alt + M` or via the mode pill in the composer header. Use **`Ask`** type for read-only Q&A and **`Chat`** type for coding execution.
 
 ---
 
-## Quick Start with Ollama
+## Quick Start with Ollama or LM Studio
 
 ```powershell
-# Install Ollama and pull your preferred coding model:
+# 1. Install Ollama and pull a primary coding/reasoning model:
 ollama pull qwen3:latest
 
-# (Optional) Pull a fast lightweight model for inline Tab completions:
+# 2. (Optional) Pull a fast lightweight model for instant Tab-to-Jump & speculative prefetch:
 ollama pull qwen2.5-coder:1.5b
 ```
 
-Download the installer from **[GitHub Releases](https://github.com/daxp472/Orbital-X/releases/latest)** or the **[Download Center](https://daxp472.github.io/Orbital-X/download.html)** (`Windows x64`, `Portable USB`, `macOS Apple Silicon`, `Linux AppImage / .deb`).
+Using **LM Studio**? Start the local server (`http://localhost:1234/v1`), open **Settings → Models**, and click **`Detect LM Studio`** + **`⚡ Auto-Tune Hardware Profile`**.
+
+Download installers from **[GitHub Releases](https://github.com/daxp472/Orbital-X/releases/latest)** or the **[Download Center](https://daxp472.github.io/Orbital-X/download.html)** (`Windows x64`, `Portable USB`, `macOS Apple Silicon`, `Linux AppImage / .deb`).
 
 ---
 
@@ -118,6 +142,7 @@ Download the installer from **[GitHub Releases](https://github.com/daxp472/Orbit
 |---|---|
 | `Ctrl + L` | Focus agent chat composer |
 | `Ctrl + K` | Inline editor quick edit |
+| `F2` | Workspace-wide symbol rename & import updater |
 | `Alt + Y` / `Alt + N` | Accept / Reject active file diff |
 | `Alt + M` | Cycle operating mode (`AgentPro` / `Developer` / `User`) |
 | `Ctrl + \` / `Ctrl + J` | Toggle integrated terminal |
@@ -136,7 +161,7 @@ git clone https://github.com/daxp472/Orbital-X.git
 cd Orbital-X
 npm install
 
-npm run dev:tauri                  # Development mode
+npm run dev:tauri                       # Development mode
 npm run tauri build -- --bundles nsis   # Production Windows NSIS installer
 ```
 
@@ -144,7 +169,7 @@ npm run tauri build -- --bundles nsis   # Production Windows NSIS installer
 
 ## Documentation & Community
 
-- **[YouTube Live Build Series (47+ Days)](https://youtube.com/playlist?list=PLIEa1ZjuqpL4&si=nJUWtpqBm_BONnl5)** — Watch Orbital X built live & see contributor PRs merged on stream
+- **[YouTube Live Build Series (50+ Days)](https://youtube.com/playlist?list=PLIEa1ZjuqpL4&si=nJUWtpqBm_BONnl5)** — Watch Orbital X built live & see contributor PRs merged on stream
 - **[Official Website](https://daxp472.github.io/Orbital-X/)** · **[Docs](https://daxp472.github.io/Orbital-X/docs.html)** · **[Download Center](https://daxp472.github.io/Orbital-X/download.html)**
 - **[Architecture Guide](ARCHITECTURE.md)** · **[Contributing](CONTRIBUTING.md)** · **[Security Policy](SECURITY.md)** · **[Changelogs](changelogs/)**
 
