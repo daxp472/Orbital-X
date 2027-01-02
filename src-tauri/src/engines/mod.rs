@@ -1,11 +1,17 @@
 pub mod convention_engine;
 pub mod git_engine;
 pub mod goal_engine;
+pub mod index_engine;
 pub mod loop_guard_engine;
+pub mod memory_graph_engine;
+pub mod orchestrator_engine;
 pub mod parser_engine;
 pub mod quality_engine;
 pub mod recovery_engine;
 pub mod refactor_engine;
+pub mod spec_tree_engine;
+pub mod speculative_engine;
+pub mod sync_bus;
 pub mod test_engine;
 pub mod verification_engine;
 
