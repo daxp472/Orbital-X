@@ -16,6 +16,7 @@ pub fn register(reg: &ToolRegistry) {
     reg.register(Arc::new(RenameSymbolWorkspaceTool));
     reg.register(Arc::new(CreateDirectoryTool));
     reg.register(Arc::new(SearchFilesTool));
+    reg.register(Arc::new(SearchCodebaseIndexTool));
     reg.register(Arc::new(FindSymbolTool));
     reg.register(Arc::new(GetProjectStructureTool));
     reg.register(Arc::new(ListSkillsTool));
@@ -246,6 +247,12 @@ impl ToolHandler for RenameSymbolWorkspaceTool {
             .await
             .map_err(ToolError::InvalidArgs)?;
 
+            if res.staged_in_vfs {
+                for fc in &res.files {
+                    ctx.upsert_workspace_index(&fc.file_path, &fc.new_content);
+                }
+            }
+
             let app_state = ctx.app.state::<crate::AppState>();
             if let Ok(mut logger) = app_state.daily_logger.lock() {
                 logger.log_agentic(
@@ -299,6 +306,38 @@ impl ToolHandler for SearchFilesTool {
             let ws = ctx.workspace.lock().map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
             let results = ws.search_files(query, max_res.min(50))?;
             Ok(ToolOutput::new(serde_json::json!(results)))
+        })
+    }
+}
+
+struct SearchCodebaseIndexTool;
+impl ToolHandler for SearchCodebaseIndexTool {
+    fn name(&self) -> &'static str { "search_codebase_index" }
+    fn aliases(&self) -> &'static [&'static str] {
+        &["fast_index_search", "query_codebase_index"]
+    }
+    fn required_capability(&self) -> ToolCapability { ToolCapability::ReadOnly }
+    fn execute<'a>(&'a self, ctx: &'a ToolContext, args: serde_json::Value) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(async move {
+            let query = args
+                .get("query")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| ToolError::InvalidArgs("search_codebase_index requires a non-empty 'query' string".into()))?;
+            let active_file = args
+                .get("activeFile")
+                .or_else(|| args.get("active_file"))
+                .and_then(|v| v.as_str());
+            let top_k = args
+                .get("topK")
+                .or_else(|| args.get("top_k"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(5) as usize;
+
+            let engine = ctx.get_or_create_workspace_index()?;
+            let res = engine.query_fast_index(query, active_file, top_k);
+            Ok(ToolOutput::new(serde_json::to_value(res).unwrap_or_default()))
         })
     }
 }

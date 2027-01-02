@@ -130,7 +130,12 @@ pub fn git_bind_worktree_session(
         *guard = Some(root_buf.clone());
     }
     if let Ok(mut vfs_guard) = state.vfs.write() {
-        *vfs_guard = Some(crate::vfs::VfsEngine::new(root_buf));
+        *vfs_guard = Some(crate::vfs::VfsEngine::new(root_buf.clone()));
+    }
+    if let Ok(mut idx_guard) = state.workspace_index.write() {
+        let engine = crate::engines::index_engine::WorkspaceIndexEngine::new(root_buf);
+        engine.start_background_indexing();
+        *idx_guard = Some(engine);
     }
     log_git_engine(
         &state,
