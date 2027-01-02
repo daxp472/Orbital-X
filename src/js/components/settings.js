@@ -121,11 +121,13 @@ export function initSettings() {
     });
   });
 
-  // Test Connection Buttons
+  // Test Connection & Local Runtime Auto-Detection Buttons
   document.getElementById('btn-test-anthropic')?.addEventListener('click', () => testConnection('anthropic'));
   document.getElementById('btn-test-openai')?.addEventListener('click', () => testConnection('openai'));
   document.getElementById('btn-test-gemini')?.addEventListener('click', () => testConnection('gemini'));
   document.getElementById('btn-test-ollama')?.addEventListener('click', () => testConnection('ollama'));
+  document.getElementById('btn-detect-lmstudio')?.addEventListener('click', detectLocalLmServersUI);
+  document.getElementById('btn-auto-tune-hardware')?.addEventListener('click', applyHardwareAutoTuneUI);
 
   // Ollama Model Manager (pull/delete/info/running)
   setupOllamaManagerUI();
@@ -842,7 +844,13 @@ export function openSettings(targetPaneId) {
     numCtxHint.textContent = `Strict user allocation: ${val} tokens are assigned directly to the model as primary context without scaling or downscaling for device RAM/VRAM.`;
   }
   const keepAliveSel = document.getElementById('cfg-keep-alive');
-  if (keepAliveSel) keepAliveSel.value = s.keepAlive || '30m';
+  if (keepAliveSel) keepAliveSel.value = s.keepAlive || '15m';
+  invoke('get_hardware_profile').then((prof) => {
+    const tierBadge = document.getElementById('hw-profile-tier-badge');
+    if (tierBadge && prof?.tierLabel) {
+      tierBadge.textContent = `${prof.tierLabel} (${prof.totalRamGb} GB RAM)`;
+    }
+  }).catch(() => {});
   const tempInput = document.getElementById('cfg-temperature');
   if (tempInput) tempInput.value = Number.isFinite(parseFloat(s.temperature)) ? s.temperature : 0.7;
   const numPredictInput = document.getElementById('cfg-num-predict');
@@ -1539,6 +1547,96 @@ async function testConnection(provider) {
       btn.innerHTML = 'Test Connection';
     }
     await showAlertDialog('Connection Test Error', String(err));
+  }
+}
+
+async function detectLocalLmServersUI() {
+  const btn = document.getElementById('btn-detect-lmstudio');
+  if (btn) btn.innerHTML = `<span class="spinner"></span> Probing...`;
+  try {
+    const report = await invoke('detect_local_lm_servers');
+    const lm = report?.lmStudio;
+    const ol = report?.ollama;
+    const parts = [];
+    if (lm?.online) {
+      const baseUrlInput = document.getElementById('cfg-openai-baseurl');
+      const modelInput = document.getElementById('cfg-openai-model');
+      if (baseUrlInput) baseUrlInput.value = 'http://localhost:1234/v1';
+      if (modelInput && Array.isArray(lm.models) && lm.models.length > 0) {
+        modelInput.value = lm.models[0];
+      }
+      state.ai.openaiBaseUrl = 'http://localhost:1234/v1';
+      if (Array.isArray(lm.models) && lm.models.length > 0) {
+        state.ai.defaultModels.openai = lm.models[0];
+      }
+      parts.push(`✓ LM Studio online (${lm.latencyMs}ms): ${(lm.models || []).slice(0, 4).join(', ') || 'loaded'}`);
+    } else {
+      parts.push(`• LM Studio (127.0.0.1:1234): offline`);
+    }
+    if (ol?.online) {
+      parts.push(`✓ Ollama online (${ol.latencyMs}ms): ${(ol.models || []).length} model(s)`);
+    } else {
+      parts.push(`• Ollama (127.0.0.1:11434): offline`);
+    }
+    showToast(parts.join(' | '), lm?.online ? 'success' : 'info', 4200);
+  } catch (err) {
+    showToast(`Local server probe failed: ${err}`, 'error', 3000);
+  } finally {
+    if (btn) btn.textContent = 'Detect LM Studio';
+  }
+}
+
+async function applyHardwareAutoTuneUI() {
+  const btn = document.getElementById('btn-auto-tune-hardware');
+  if (btn) btn.textContent = 'Tuning...';
+  try {
+    const prof = await invoke('get_hardware_profile');
+    if (!prof) return;
+    if (!state.ai.settings) state.ai.settings = {};
+    state.ai.settings.numCtx = prof.numCtx;
+    state.ai.settings.keepAlive = prof.keepAlive || '15m';
+    state.ai.settings.ramCacheEnabled = Boolean(prof.ramCacheEnabled);
+    state.ai.settings.ramCacheGb = Number(prof.ramCacheGb || 1);
+    localStorage.setItem('orbital_num_ctx_user_set', 'true');
+    localStorage.setItem('orbital_ram_cache_enabled', String(Boolean(prof.ramCacheEnabled)));
+    localStorage.setItem('orbital_ram_cache_gb', String(Number(prof.ramCacheGb || 1)));
+
+    state.ai.parallelAgents = state.ai.parallelAgents || {};
+    state.ai.parallelAgents.maxConcurrency = Number(prof.maxConcurrentSubagents || 2);
+    try {
+      localStorage.setItem('orbital_parallel_agents', JSON.stringify(state.ai.parallelAgents));
+    } catch (_) {}
+
+    const numCtxEl = document.getElementById('cfg-num-ctx');
+    if (numCtxEl) numCtxEl.value = prof.numCtx;
+    const keepAliveEl = document.getElementById('cfg-keep-alive');
+    if (keepAliveEl) keepAliveEl.value = prof.keepAlive || '15m';
+    const tierBadge = document.getElementById('hw-profile-tier-badge');
+    if (tierBadge) tierBadge.textContent = `${prof.tierLabel} (${prof.totalRamGb} GB RAM)`;
+    const numCtxHint = document.getElementById('numctx-hint');
+    if (numCtxHint) {
+      numCtxHint.textContent = `Auto-tuned for ${prof.tierLabel}: num_ctx=${Number(prof.numCtx).toLocaleString()}, subagents=${prof.maxConcurrentSubagents}, keep_alive=${prof.keepAlive}, RAM pool=${prof.ramCacheEnabled ? `${prof.ramCacheGb} GB` : 'off'}.`;
+    }
+
+    await invoke('configure_ram_context_cache', {
+      enabled: Boolean(prof.ramCacheEnabled),
+      allocGb: Number(prof.ramCacheGb || 1),
+    }).catch(() => {});
+
+    import('../agent/state-machine.js').then((m) => m.saveGlobalAgentConfig?.({
+      num_ctx: prof.numCtx,
+      keep_alive: prof.keepAlive || '15m',
+      parallel_max_concurrency: prof.maxConcurrentSubagents,
+      ram_cache_enabled: Boolean(prof.ramCacheEnabled),
+      ram_cache_gb: Number(prof.ramCacheGb || 1),
+    })).catch(() => {});
+
+    window.dispatchEvent(new CustomEvent('orbital:ram-cache-updated'));
+    showToast(`✓ Applied ${prof.tierLabel}: num_ctx ${prof.numCtx}, ${prof.maxConcurrentSubagents} subagents, keep_alive ${prof.keepAlive}`, 'success', 3800);
+  } catch (err) {
+    showToast(`Auto-tune failed: ${err}`, 'error', 2800);
+  } finally {
+    if (btn) btn.textContent = '⚡ Auto-Tune Hardware Profile';
   }
 }
 

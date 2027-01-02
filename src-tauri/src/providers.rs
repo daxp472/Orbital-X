@@ -83,9 +83,28 @@ pub struct DispatchOptions {
 #[serde(rename_all = "camelCase")]
 pub struct GenMetrics {
     pub tokens_per_second: Option<f64>,
+    pub eval_tok_per_sec: Option<f64>,
     pub prompt_tokens_per_second: Option<f64>,
+    pub prompt_eval_ms: Option<u64>,
     pub total_duration_ms: Option<u64>,
     pub load_duration_ms: Option<u64>,
+}
+
+/// Normalizes an OpenAI-compatible base URL (LM Studio `http://localhost:1234/v1`, llama.cpp, vLLM, etc.)
+/// into a complete `/chat/completions` endpoint.
+pub fn normalize_openai_chat_endpoint(base_url: Option<String>, fallback: &str) -> String {
+    let raw = base_url.unwrap_or_default();
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return fallback.to_string();
+    }
+    if trimmed.ends_with("/chat/completions") {
+        return trimmed.to_string();
+    }
+    if trimmed.ends_with("/v1") {
+        return format!("{}/chat/completions", trimmed);
+    }
+    format!("{}/v1/chat/completions", trimmed)
 }
 
 pub struct ProviderService;
@@ -222,7 +241,9 @@ impl ProviderService {
             }
 
             "openai" => {
-                if api_key.trim().is_empty() {
+                let endpoint = normalize_openai_chat_endpoint(base_url, "https://api.openai.com/v1/chat/completions");
+                let is_local = endpoint.contains("localhost") || endpoint.contains("127.0.0.1");
+                if api_key.trim().is_empty() && !is_local {
                     return ConnectionTestResult {
                         success: false,
                         provider: "OpenAI".into(),
@@ -231,19 +252,21 @@ impl ProviderService {
                     };
                 }
 
-                let target_model = if model.is_empty() { "gpt-4o" } else { model };
+                let target_model = if model.is_empty() { if is_local { "local-model" } else { "gpt-4o" } } else { model };
                 let body = serde_json::json!({
                     "model": target_model,
                     "max_tokens": 10,
                     "messages": [{"role": "user", "content": "ping"}]
                 });
 
-                let endpoint = base_url.unwrap_or_else(|| "https://api.openai.com/v1/chat/completions".into());
+                let mut req = client.post(&endpoint).json(&body);
+                if !api_key.trim().is_empty() {
+                    req = req.header("Authorization", format!("Bearer {}", api_key.trim()));
+                } else if is_local {
+                    req = req.header("Authorization", "Bearer lm-studio");
+                }
 
-                match client
-                    .post(&endpoint)
-                    .header("Authorization", format!("Bearer {}", api_key.trim()))
-                    .json(&body)
+                match req
                     .send()
                     .await
                 {
@@ -423,7 +446,7 @@ impl ProviderService {
                         "suffix": "",
                         "raw": true,
                         "stream": false,
-                        "keep_alive": "30m",
+                        "keep_alive": "15m",
                         "options": {
                             "num_predict": 32,
                             "temperature": 0.05,
@@ -461,7 +484,7 @@ impl ProviderService {
                         { "role": "user", "content": user_prompt }
                     ],
                     "stream": false,
-                    "keep_alive": "30m",
+                    "keep_alive": "15m",
                     "options": {
                         "num_predict": 32,
                         "temperature": 0.05,
@@ -562,7 +585,7 @@ impl ProviderService {
                     "mistral" => "https://api.mistral.ai/v1/chat/completions",
                     _ => "https://api.openai.com/v1/chat/completions",
                 };
-                let endpoint = base_url.unwrap_or_else(|| default_endpoint.into());
+                let endpoint = normalize_openai_chat_endpoint(base_url, default_endpoint);
                 let default_model = match clean_provider_str {
                     "groq" => "llama-3.1-8b-instant",
                     "deepseek" => "deepseek-chat",
@@ -831,7 +854,7 @@ impl ProviderService {
             }
 
             "openai" => {
-                let endpoint = base_url.unwrap_or_else(|| "https://api.openai.com/v1/chat/completions".into());
+                let endpoint = normalize_openai_chat_endpoint(base_url, "https://api.openai.com/v1/chat/completions");
 
                 let mut openai_msgs: Vec<serde_json::Value> = Vec::new();
                 for m in &messages {
@@ -971,12 +994,27 @@ impl ProviderService {
                     }
                 });
 
+                let metrics = json.get("timings").map(|t| {
+                    let tps = t.get("predicted_per_second").and_then(|v| v.as_f64()).map(|v| (v * 10.0).round() / 10.0);
+                    let ptps = t.get("prompt_per_second").and_then(|v| v.as_f64()).map(|v| (v * 10.0).round() / 10.0);
+                    let prompt_ms = t.get("prompt_ms").and_then(|v| v.as_f64()).map(|v| v.round() as u64);
+                    let eval_ms = t.get("predicted_ms").and_then(|v| v.as_f64()).map(|v| v.round() as u64);
+                    GenMetrics {
+                        tokens_per_second: tps,
+                        eval_tok_per_sec: tps,
+                        prompt_tokens_per_second: ptps,
+                        prompt_eval_ms: prompt_ms,
+                        total_duration_ms: prompt_ms.zip(eval_ms).map(|(p, e)| p + e),
+                        load_duration_ms: None,
+                    }
+                });
+
                 Ok(ProviderResponse {
                     content,
                     tool_calls,
                     finish_reason,
                     usage,
-                    metrics: None,
+                    metrics,
                     cancelled: false,
                 })
             }
@@ -1295,9 +1333,9 @@ fn ollama_keep_alive_value(options: &DispatchOptions) -> serde_json::Value {
     match options.keep_alive.as_deref() {
         Some("forever") | Some("-1") => serde_json::json!(-1),
         Some(d) if !d.is_empty() => serde_json::json!(d),
-        // Default: release the model after 30 minutes of inactivity instead of
-        // pinning every used model in VRAM/RAM indefinitely.
-        _ => serde_json::json!("30m"),
+        // Default: keep local model warm for 15 minutes so multi-turn KV-cache
+        // stays intact without holding VRAM indefinitely on 8GB-16GB laptops.
+        _ => serde_json::json!("15m"),
     }
 }
 
@@ -1633,9 +1671,12 @@ fn metrics_from_durations(json: &serde_json::Value) -> Option<GenMetrics> {
         .filter(|d| *d > 0)
         .and_then(|d| prompt_count.map(|c| (c as f64) / (d as f64 / 1e9)));
 
+    let eval_tps = tps.map(|v| (v * 10.0).round() / 10.0);
     Some(GenMetrics {
-        tokens_per_second: tps.map(|v| (v * 10.0).round() / 10.0),
+        tokens_per_second: eval_tps,
+        eval_tok_per_sec: eval_tps,
         prompt_tokens_per_second: ptps.map(|v| (v * 10.0).round() / 10.0),
+        prompt_eval_ms: prompt_eval_ns.map(|d| d / 1_000_000),
         total_duration_ms: Some(total_ns / 1_000_000),
         load_duration_ms: json
             .get("load_duration")

@@ -957,6 +957,128 @@ pub fn recall_ram_context_chunks(
     Ok(guard.recall_with_exclusions(&query_or_path, session_id.as_deref(), limit.unwrap_or(4), &excludes))
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareTierProfile {
+    pub total_ram_gb: f64,
+    pub available_ram_gb: f64,
+    pub tier_label: String,
+    pub num_ctx: u32,
+    pub max_concurrent_subagents: u32,
+    pub ram_cache_enabled: bool,
+    pub ram_cache_gb: u32,
+    pub keep_alive: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalLmServerStatus {
+    pub name: String,
+    pub endpoint: String,
+    pub online: bool,
+    pub models: Vec<String>,
+    pub latency_ms: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalLmServersReport {
+    pub ollama: LocalLmServerStatus,
+    pub lm_studio: LocalLmServerStatus,
+}
+
+#[tauri::command]
+pub fn get_hardware_profile() -> Result<HardwareTierProfile, String> {
+    let ram = get_system_ram_info()?;
+    let (tier_label, num_ctx, max_concurrent_subagents, ram_cache_enabled, ram_cache_gb) =
+        if ram.total_ram_gb >= 24.0 {
+            (
+                "24GB+ High-Throughput".to_string(),
+                32768,
+                4,
+                true,
+                if ram.total_ram_gb >= 32.0 { 4 } else { 2 },
+            )
+        } else if ram.total_ram_gb >= 14.0 {
+            ("16GB Balanced".to_string(), 16384, 3, ram.total_ram_gb >= 20.0, 2)
+        } else {
+            ("8GB-12GB Laptop Safe".to_string(), 8192, 2, false, 1)
+        };
+    Ok(HardwareTierProfile {
+        total_ram_gb: ram.total_ram_gb,
+        available_ram_gb: ram.available_ram_gb,
+        tier_label,
+        num_ctx,
+        max_concurrent_subagents,
+        ram_cache_enabled,
+        ram_cache_gb,
+        keep_alive: "15m".to_string(),
+    })
+}
+
+async fn probe_local_lm_endpoint(
+    client: &reqwest::Client,
+    name: &str,
+    endpoint: &str,
+    models_pointer: &str,
+    name_key: &str,
+) -> LocalLmServerStatus {
+    let started = std::time::Instant::now();
+    let mut online = false;
+    let mut models = Vec::new();
+    if let Ok(resp) = client.get(endpoint).send().await {
+        if resp.status().is_success() {
+            online = true;
+            if let Ok(json) = resp.json::<serde_json::Value>().await {
+                if let Some(arr) = json.pointer(models_pointer).and_then(|v| v.as_array()) {
+                    for item in arr {
+                        if let Some(id) = item.get(name_key).and_then(|v| v.as_str()) {
+                            let trimmed = id.trim();
+                            if !trimmed.is_empty() {
+                                models.push(trimmed.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LocalLmServerStatus {
+        name: name.to_string(),
+        endpoint: endpoint.to_string(),
+        online,
+        models,
+        latency_ms: started.elapsed().as_millis() as u64,
+    }
+}
+
+#[tauri::command]
+pub async fn detect_local_lm_servers() -> Result<LocalLmServersReport, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(900))
+        .build()
+        .map_err(|e| format!("Failed to build probe HTTP client: {}", e))?;
+
+    let (ollama, lm_studio) = tokio::join!(
+        probe_local_lm_endpoint(
+            &client,
+            "Ollama",
+            "http://127.0.0.1:11434/api/tags",
+            "/models",
+            "name"
+        ),
+        probe_local_lm_endpoint(
+            &client,
+            "LM Studio",
+            "http://127.0.0.1:1234/v1/models",
+            "/data",
+            "id"
+        ),
+    );
+
+    Ok(LocalLmServersReport { ollama, lm_studio })
+}
+
 #[tauri::command(rename_all = "camelCase")]
 pub fn record_vm_vram_saved(
     tokens_saved: u64,
