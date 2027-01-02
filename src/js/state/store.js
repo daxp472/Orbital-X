@@ -60,7 +60,7 @@ export const state = {
     // Inference settings applied to every dispatch (see providers.rs DispatchOptions)
     settings: {
       numCtx: 16384,       // local model context window (default 16k)
-      keepAlive: '30m',    // '5m' | '30m' | '2h' | 'forever'
+      keepAlive: '15m',    // '5m' | '15m' | '30m' | '2h' | 'forever'
       temperature: 0.7,
       numPredict: 2048,    // max generated tokens per turn
       maxIterations: 30,   // agent loop step cap

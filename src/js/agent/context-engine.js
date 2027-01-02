@@ -223,6 +223,7 @@ export function filterSchemasForTurn({
       'read_file',
       'read_file_lines',
       'search_files',
+      'search_codebase_index',
       'find_symbol',
       'query_code_graph',
       'get_project_structure',
@@ -231,9 +232,11 @@ export function filterSchemasForTurn({
     allow = [
       'write_file',
       'patch_file',
+      'edit_symbol_body',
       'read_file',
       'list_files',
       'search_files',
+      'search_codebase_index',
       'run_command',
       'run_project_tests',
     ];
@@ -247,9 +250,11 @@ export function filterSchemasForTurn({
       'read_file_lines',
       'write_file',
       'patch_file',
+      'edit_symbol_body',
       'delete_file',
       'create_directory',
       'search_files',
+      'search_codebase_index',
       'find_symbol',
       'query_code_graph',
       'get_project_structure',
@@ -287,7 +292,7 @@ export function filterSchemasForTurn({
     }
   }
 
-  const deduped = [...new Set(allow)];
+  const deduped = [...new Set(allow)].sort();
   // Compact schema footprint (~78 tok average per focused tool schema)
   const estimatedSchemaTokens = deduped.length * 78;
   return {
@@ -301,6 +306,121 @@ export function filterSchemasForTurn({
       hasGit: !isReadOnlyMode && wantsGit,
     },
   };
+}
+
+/**
+ * Immutable byte-identical system prompt prefix placed at `messages[0]`.
+ * Zero dynamic timestamps, random IDs, step counters, active editor names, live TODO state,
+ * or per-step RAG slices are allowed inside this prefix so Ollama & LM Studio preserve KV-cache hits.
+ */
+export function assembleStaticSystemPrefix({
+  mode = 'dev',
+  workspaceRoot = 'None',
+  personaBlock = '',
+  activeSkillDirectives = '',
+  skillsDigest = '',
+  mcpCapabilitiesBlock = '',
+  promptPackText = '',
+  taskPromptSection = '',
+  modeInstructions = '',
+  feedbackDirectives = '',
+  schemaTokens = 0,
+  parallelAgentsEnabled = true,
+  isBrainstorm = false,
+  isUltracode = false,
+} = {}) {
+  const parallelSubagentRule = parallelAgentsEnabled
+    ? '\n- Parallel Subagents: When exploring a broad codebase, auditing multiple subsystems (Frontend + Backend + Security + DB), or touching 3+ independent modules, fan out 2–4 isolated workers with `spawn_parallel_subagents` instead of slow sequential reads.'
+    : '';
+  const brainstormDirective = isBrainstorm
+    ? '\n\n## [BRAINSTORM MODE: PLAN-ONLY]\nBrainstorm mode is ON: plan-only, propose changes but do not write files. Use read-only tools (read_file, search_files, list_files, find_symbol, get_project_structure) and present your plan. File mutations are disabled.'
+    : '';
+  const ultracodeDirective = isUltracode
+    ? '\n\n## [ULTRADEEP MODE: DEEP MULTI-FILE LOOP]\nUltracode mode is ON: execute deep multi-file edits with LSP diagnostics + VFS checkpoint verification before finishing. Maximize iteration budget for thorough multi-file changes. Verify each change with validate_changes and diagnostics before proceeding.'
+    : '';
+
+  const prefixText = `You are Orbital X, a fast Rust/Tauri AI coding IDE by Dax Patel & the Orbital X Team.
+Mode: ${String(mode).toUpperCase()} | Workspace: ${workspaceRoot || 'None'}.
+
+${modeInstructions}
+${feedbackDirectives}
+
+## [PRINCIPAL ENGINEER PROTOCOL]
+Engineer production-ready code without rushing or cutting corners across all required layers:
+1. Frontend: real state, loading/empty/error UI, validation, accessibility, \`package.json\`-accurate syntax.
+2. Backend: clean routes/services, structured errors, idempotency, explicit contracts.
+3. Backend Security: auth/authz on protected routes, input sanitization, CSRF/XSS/injection defenses, rate limiting, zero hardcoded secrets.
+4. Isolation: tenant/user data isolation, least privilege, sandboxed boundaries.
+5. Database & Security: normalized schemas, indexes, constraints, parameterized SQL only, safe migrations, row-level access control.
+
+Rules:
+- Act via tools (\`edit_symbol_body\`, \`patch_file\`, \`write_file\`, \`delete_file\`); if native tool calling is unavailable, wrap each complete file in \`<file path="relative/path/to/file.ext">...</file>\` XML tags. Never dump raw untagged multi-file code in prose; keep commentary crisp (2–4 sentences).
+- Explore \`package.json\`/\`Cargo.toml\` and read targets before editing; preserve real logic. When modifying an existing function, class, method, or component, prefer \`edit_symbol_body\` (exact \`symbolName\` + complete replacement \`newBody\`) or \`patch_file\` instead of rewriting entire existing files with \`write_file\`.
+- Verify multi-file edits (\`>=2\`) with build/type/test/LSP checks before concluding, and self-heal errors.
+- Respect \`Ask\`/\`Brainstorm\` discussion intents by explaining cleanly without forcing mutations.
+- Plan 3+ step/layer tasks with \`update_task_plan\`. Explore AST-first: \`get_project_structure\` -> \`find_symbol\`/\`query_code_graph\`/\`search_codebase_index\`/\`search_files\` -> \`read_file_lines\` (>250L).${parallelSubagentRule}
+- Test-Driven Verification: Whenever writing tests, fixing failing tests, or implementing core logic in a repo with a test runner, call \`run_project_tests\`. If failures return, read \`file_path\` around \`line_number\`, apply a surgical \`edit_symbol_body\` / \`patch_file\` fix, and re-run \`run_project_tests\` until all tests pass.
+- Progressive Discovery: call \`read_skill\` before matching tasks; call \`inspect_mcp_server\` when MCPs apply; ground unconfirmed paths/APIs with \`search_files\`/\`read_file\`/\`recall_ram_context\`.
+
+## [ORBITAL X ERROR & RECOVERY REFERENCE]
+- Read-Before-Write: Call \`read_file(path)\` first, then retry \`edit_symbol_body\` / \`patch_file\`.
+- Policy / Type Restriction: If \`Type == Ask\`, inform the user to switch to \`Chat\`; if \`Mode == User\`, explain why confirmation is needed.
+- Patch Anchor Mismatch: Use \`edit_symbol_body\` for clean symbol replacement or use the 35 numbered lines returned in the error to call \`patch_file\` with exact matching lines.
+- Quality / Stub Gate: Replace placeholder comments (\`// ... go here\`) with complete SQL/JS/Rust logic and retry \`write_file\` / \`edit_symbol_body\`.
+- Build / Runtime / Library Error: Call \`web_search("<error> <framework>")\` to verify modern API syntax, fix with \`edit_symbol_body\` / \`patch_file\`, and re-test.${mcpCapabilitiesBlock ? mcpCapabilitiesBlock : '\n- Built-in Tools Only: never call `mcp__*`.'}${skillsDigest}${promptPackText}${personaBlock}${activeSkillDirectives}${taskPromptSection}${brainstormDirective}${ultracodeDirective}`;
+
+  const activeSkillsTokens = estimateTokens(`${skillsDigest}${activeSkillDirectives}`);
+  const mcpSchemasTokens = estimateTokens(mcpCapabilitiesBlock);
+  const totalStaticTokens = estimateTokens(prefixText);
+  const toolSchemasTokens = Math.max(0, Number(schemaTokens) || 0);
+  lastPromptBreakdown = {
+    coreSystemTokens: Math.max(0, totalStaticTokens - activeSkillsTokens - mcpSchemasTokens),
+    activeSkillsTokens,
+    mcpSchemasTokens,
+    toolSchemasTokens,
+    projectMemoryTokens: 0,
+  };
+  return prefixText;
+}
+
+/**
+ * Append-only dynamic context tail placed AFTER conversation history
+ * so per-turn/per-step volatile blocks do not invalidate the cached prefix at `messages[0]`.
+ */
+export function assembleDynamicTailContext({
+  missionAnchorBlock = '',
+  activeEditorContext = '',
+  verifiedKnowledgeBlock = '',
+  liveTodoBlock = '',
+  memoryContext = '',
+  completedActionsBlock = '',
+  userDecisionsBlock = '',
+  continuityBlock = '',
+  laneDirective = '',
+  pageInBlock = '',
+} = {}) {
+  const parts = [
+    missionAnchorBlock,
+    activeEditorContext,
+    verifiedKnowledgeBlock,
+    liveTodoBlock,
+    memoryContext,
+    completedActionsBlock,
+    userDecisionsBlock,
+    continuityBlock,
+    laneDirective,
+    pageInBlock,
+  ]
+    .map((p) => String(p || '').trim())
+    .filter(Boolean);
+
+  if (parts.length === 0) return '';
+
+  const tailText = `## [LIVE EXECUTION CONTEXT — DYNAMIC TAIL]\n${parts.join('\n\n')}`;
+  if (lastPromptBreakdown) {
+    lastPromptBreakdown.projectMemoryTokens = estimateTokens(`${memoryContext}${verifiedKnowledgeBlock}${pageInBlock}`);
+  }
+  return tailText;
 }
 
 export function assembleStructuredPrompt({
@@ -323,53 +443,41 @@ export function assembleStructuredPrompt({
   verifiedKnowledgeBlock = '',
   schemaTokens = 0,
   parallelAgentsEnabled = true,
-}) {
-  const parallelSubagentRule = parallelAgentsEnabled
-    ? '\n- Parallel Subagents: When exploring a broad codebase, auditing multiple subsystems (Frontend + Backend + Security + DB), or touching 3+ independent modules, fan out 2–4 isolated workers with `spawn_parallel_subagents` instead of slow sequential reads.'
-    : '';
-  const promptText = `You are Orbital X, a fast Rust/Tauri AI coding IDE by Dax Patel & the Orbital X Team.
-Mode: ${String(mode).toUpperCase()} | Workspace: ${workspaceRoot || 'None'}.${activeEditorContext}
-
-${modeInstructions}
-${feedbackDirectives}
-
-## [PRINCIPAL ENGINEER PROTOCOL]
-Engineer production-ready code without rushing or cutting corners across all required layers:
-1. Frontend: real state, loading/empty/error UI, validation, accessibility, \`package.json\`-accurate syntax.
-2. Backend: clean routes/services, structured errors, idempotency, explicit contracts.
-3. Backend Security: auth/authz on protected routes, input sanitization, CSRF/XSS/injection defenses, rate limiting, zero hardcoded secrets.
-4. Isolation: tenant/user data isolation, least privilege, sandboxed boundaries.
-5. Database & Security: normalized schemas, indexes, constraints, parameterized SQL only, safe migrations, row-level access control.
-
-Rules:
-- Act via tools (\`write_file\`, \`patch_file\`, \`delete_file\`); if native tool calling is unavailable, wrap each complete file in \`<file path="relative/path/to/file.ext">...</file>\` XML tags. Never dump raw untagged multi-file code in prose; keep commentary crisp (2–4 sentences).
-- Explore \`package.json\`/\`Cargo.toml\` and read targets before editing; preserve real logic, use \`patch_file\` for edits and \`write_file\` for new files.
-- Verify multi-file edits (\`>=2\`) with build/type/test/LSP checks before concluding, and self-heal errors.
-- Respect \`Ask\`/\`Brainstorm\` discussion intents by explaining cleanly without forcing mutations.
-- Plan 3+ step/layer tasks with \`update_task_plan\`. Explore AST-first: \`get_project_structure\` -> \`find_symbol\`/\`query_code_graph\`/\`search_files\` -> \`read_file_lines\` (>250L).${parallelSubagentRule}
-- Test-Driven Verification: Whenever writing tests, fixing failing tests, or implementing core logic in a repo with a test runner, call \`run_project_tests\`. If failures return, read \`file_path\` around \`line_number\`, apply a surgical \`patch_file\` fix, and re-run \`run_project_tests\` until all tests pass.
-- Progressive Discovery: call \`read_skill\` before matching tasks; call \`inspect_mcp_server\` when MCPs apply; ground unconfirmed paths/APIs with \`search_files\`/\`read_file\`/\`recall_ram_context\`.
-
-## [ORBITAL X ERROR & RECOVERY REFERENCE]
-- Read-Before-Write: Call \`read_file(path)\` first, then retry \`patch_file\`.
-- Policy / Type Restriction: If \`Type == Ask\`, inform the user to switch to \`Chat\`; if \`Mode == User\`, explain why confirmation is needed.
-- Patch Anchor Mismatch: Use the 35 numbered lines returned in the error to call \`patch_file\` with exact matching lines.
-- Quality / Stub Gate: Replace placeholder comments (\`// ... go here\`) with complete SQL/JS/Rust logic and retry \`write_file\`.
-- Build / Runtime / Library Error: Call \`web_search("<error> <framework>")\` to verify modern API syntax, fix with \`patch_file\`, and re-test.${verifiedKnowledgeBlock}${mcpCapabilitiesBlock ? mcpCapabilitiesBlock : '\n- Built-in Tools Only: never call `mcp__*`.'}${skillsDigest}${promptPackText}${personaBlock}${activeSkillDirectives}${liveTodoBlock}${memoryContext}${completedActionsBlock}${userDecisionsBlock}${continuityBlock}${taskPromptSection}`;
-
-  const activeSkillsTokens = estimateTokens(`${skillsDigest}${activeSkillDirectives}`);
-  const mcpSchemasTokens = estimateTokens(mcpCapabilitiesBlock);
-  const projectMemoryTokens = estimateTokens(`${memoryContext}${verifiedKnowledgeBlock}`);
-  const totalSysTokens = estimateTokens(promptText);
-  const toolSchemasTokens = Math.max(0, Number(schemaTokens) || 0);
-  lastPromptBreakdown = {
-    coreSystemTokens: Math.max(0, totalSysTokens - activeSkillsTokens - mcpSchemasTokens - projectMemoryTokens),
-    activeSkillsTokens,
-    mcpSchemasTokens,
-    toolSchemasTokens,
-    projectMemoryTokens,
-  };
-  return promptText;
+  isBrainstorm = false,
+  isUltracode = false,
+  missionAnchorBlock = '',
+  laneDirective = '',
+  pageInBlock = '',
+} = {}) {
+  const staticPrefix = assembleStaticSystemPrefix({
+    mode,
+    workspaceRoot,
+    personaBlock,
+    activeSkillDirectives,
+    skillsDigest,
+    mcpCapabilitiesBlock,
+    promptPackText,
+    taskPromptSection,
+    modeInstructions,
+    feedbackDirectives,
+    schemaTokens,
+    parallelAgentsEnabled,
+    isBrainstorm,
+    isUltracode,
+  });
+  const dynamicTail = assembleDynamicTailContext({
+    missionAnchorBlock,
+    activeEditorContext,
+    verifiedKnowledgeBlock,
+    liveTodoBlock,
+    memoryContext,
+    completedActionsBlock,
+    userDecisionsBlock,
+    continuityBlock,
+    laneDirective,
+    pageInBlock,
+  });
+  return dynamicTail ? `${staticPrefix}\n\n${dynamicTail}` : staticPrefix;
 }
 
 
@@ -459,7 +567,7 @@ export async function buildParallelTurnContext({
 
   const execMode = (state.agentMode === 'agent_pro' || state.agentMode === 'dev' || state.agentMode === 'user') ? state.agentMode : 'dev';
   const retrievalStarted = performance.now();
-  const [memRes, infoRes, ramRes, graphRes] = await Promise.allSettled([
+  const [memRes, infoRes, ramRes, graphRes, hybridRes, specRes] = await Promise.allSettled([
     workspaceRoot
       ? withBudget(invoke('execute_tool', { name: 'search_project_memory', arguments: { query: queryStr }, mode: execMode }), [])
       : Promise.resolve([]),
@@ -469,6 +577,12 @@ export async function buildParallelTurnContext({
     withBudget(invoke('recall_ram_context_chunks', { queryOrPath: queryStr, sessionId, limit: 3 }), []),
     workspaceRoot && entities[0]
       ? withBudget(invoke('execute_tool', { name: 'query_code_graph', arguments: { symbol: entities[0] }, mode: execMode }), null)
+      : Promise.resolve(null),
+    workspaceRoot
+      ? withBudget(invoke('query_hybrid_memory', { query: queryStr, activeFile: state.activeTab || null, topK: 5 }), null)
+      : Promise.resolve(null),
+    workspaceRoot
+      ? withBudget(invoke('get_spec_tree_snapshot'), null)
       : Promise.resolve(null),
   ]);
 
@@ -494,6 +608,24 @@ export async function buildParallelTurnContext({
   }
 
   const ramHits = ramRes.status === 'fulfilled' && Array.isArray(ramRes.value) ? ramRes.value : [];
+  const hybridVal = hybridRes.status === 'fulfilled' ? hybridRes.value : null;
+  const specVal = specRes.status === 'fulfilled' ? specRes.value : null;
+  const hybridHits = Array.isArray(hybridVal?.hits) ? hybridVal.hits : [];
+  for (const h of hybridHits.slice(0, 5)) {
+    const e = h?.entry;
+    if (!e?.title) continue;
+    const key = `hybrid:${String(e.title).toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    lines.push(`- [Hybrid/${e.class}] ${e.title}: ${String(e.content || '').replace(/\s+/g, ' ').slice(0, 180)}`);
+  }
+  const relEdges = Array.isArray(hybridVal?.relatedEdges) ? hybridVal.relatedEdges : [];
+  if (relEdges.length > 0) {
+    lines.push(`- [Dependency Edges] ${relEdges.slice(0, 6).map(e => `${e.sourceFile} -(${e.kind})-> ${e.targetFileOrSymbol}`).join(' | ')}`);
+  }
+  if (specVal?.promptSummary) {
+    lines.push(specVal.promptSummary);
+  }
   if (ramHits.length > 0) {
     recordExecutionRamActivity({
       hitsDelta: ramHits.length,
@@ -506,7 +638,7 @@ export async function buildParallelTurnContext({
     stage: 'parallel_retrieval',
     status: 'passed',
     latencyMs: Math.round(performance.now() - retrievalStarted),
-    details: `${mems.length} memories, ${infoRecords.length} knowledge, ${ramHits.length} RAM hits`,
+    details: `${mems.length} memories, ${hybridHits.length} hybrid (${typeof hybridVal?.elapsedMs === 'number' ? `${hybridVal.elapsedMs.toFixed(1)}ms` : '0ms'}), ${infoRecords.length} knowledge, ${ramHits.length} RAM hits`,
   });
   for (const h of ramHits.slice(0, 3)) {
     const label = h.filePath || h.chunkId;
@@ -1733,11 +1865,50 @@ export const EXT_LANGUAGE = {
 
 export async function buildPreFlightContextPack({ promptText = '', activeTab = null } = {}) {
   const sections = [];
-  const targetFiles = new Set();
-  if (activeTab?.relativePath || activeTab?.name) {
-    targetFiles.add(activeTab.relativePath || activeTab.name);
+  const cleanPrompt = String(promptText || '').trim();
+  const activeRel = activeTab?.relativePath || activeTab?.name || null;
+
+  // 1. Sub-15ms Incremental Rust AST & BM25 Retrieval: inject top 3-4 exact symbol slices before Turn 1
+  if (cleanPrompt.length >= 3) {
+    try {
+      const idxRes = await Promise.race([
+        invoke('fast_index_search', {
+          query: cleanPrompt.slice(0, 260),
+          activeFile: activeRel,
+          topK: 4,
+        }),
+        new Promise((resolve) => setTimeout(() => resolve(null), 60)),
+      ]);
+
+      const hits = Array.isArray(idxRes?.hits) ? idxRes.hits : [];
+      if (hits.length > 0) {
+        const msStr = typeof idxRes.elapsedMs === 'number' ? idxRes.elapsedMs.toFixed(2) : '?';
+        recordExecutionEngineNode({
+          name: 'AST Index Engine',
+          stage: 'pre_flight_bm25',
+          status: 'passed',
+          latencyMs: Math.round(Number(idxRes.elapsedMs) || 0),
+          details: `${hits.length} exact slice(s) retrieved in ${msStr}ms (${idxRes.totalSymbolsIndexed || 0} symbols across ${idxRes.totalFilesIndexed || 0} files)`,
+        });
+        for (const h of hits.slice(0, 4)) {
+          const sym = h?.symbol;
+          if (!sym || !h?.snippet) continue;
+          const rangeLabel = `L${h.sliceStartLine}-L${h.sliceEndLine}`;
+          const docNote = sym.docComment ? ` — ${String(sym.docComment).slice(0, 90)}` : '';
+          sections.push(
+            `### Indexed ${sym.kind}: \`${sym.name}\` in \`${sym.filePath}\` (${rangeLabel} · ${h.matchedBy})${docNote}\n\`\`\`\n${h.snippet.trimEnd()}\n\`\`\``
+          );
+        }
+      }
+    } catch (_) {}
   }
-  const fileMatches = String(promptText || '').match(/[A-Za-z0-9_.\-\\/]+?\.(?:js|jsx|ts|tsx|rs|py|css|html|json)/g) || [];
+
+  // 2. Active-tab / mentioned file direct dependency inspection
+  const targetFiles = new Set();
+  if (activeRel) {
+    targetFiles.add(activeRel);
+  }
+  const fileMatches = cleanPrompt.match(/[A-Za-z0-9_.\-\\/]+?\.(?:js|jsx|ts|tsx|rs|py|go|c|cpp|css|html|json)/g) || [];
   for (const m of fileMatches.slice(0, 3)) {
     targetFiles.add(m.replace(/\\/g, '/'));
   }
@@ -1781,17 +1952,37 @@ export async function recordVerifiedCommandMemory(toolName, args, output) {
         title: `Verified Test Runner (${output.framework || 'auto'})`,
         content: `Verified passing test command: \`${output.command}\` (${output.summary?.total || 0} tests).`,
       });
+      await invoke('upsert_hybrid_memory', {
+        class: 'verified_command',
+        title: `Verified Test Runner (${output.framework || 'auto'})`,
+        content: `Verified passing test command: \`${output.command}\` (${output.summary?.total || 0} tests).`,
+        importance: 5,
+        pinned: true,
+      });
     } else if (toolName === 'verify_build' && output?.success === true && output?.command) {
       await invoke('save_memory_entry', {
         category: 'convention',
         title: 'Verified Build Command',
         content: `Verified passing build command: \`${output.command}\`.`,
       });
+      await invoke('upsert_hybrid_memory', {
+        class: 'verified_command',
+        title: 'Verified Build Command',
+        content: `Verified passing build command: \`${output.command}\`.`,
+        importance: 5,
+        pinned: true,
+      });
     } else if (toolName === 'run_command' && output?.exit_code === 0 && args?.command && /\b(test|build|check|lint)\b/i.test(args.command)) {
       await invoke('save_memory_entry', {
         category: 'convention',
         title: 'Verified CLI Command',
         content: `Verified exit-0 command: \`${args.command.slice(0, 120)}\`.`,
+      });
+      await invoke('upsert_hybrid_memory', {
+        class: 'verified_command',
+        title: `Verified CLI Command (${args.command.slice(0, 48)})`,
+        content: `Verified exit-0 command: \`${args.command.slice(0, 160)}\`.`,
+        importance: 4,
       });
     }
   } catch (_) {}
