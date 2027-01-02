@@ -470,7 +470,7 @@ mod tests {
         let mut store = RamContextStore::new(true, 1);
         assert!(store.is_enabled());
         // Override small budget directly to exercise importance-weighted LRU eviction deterministically
-        store.budget_bytes = 250;
+        store.budget_bytes = 320;
         assert!(store.store_chunk(
             "s1".into(),
             "c_low".into(),

@@ -1504,6 +1504,21 @@ monaco.editor.defineTheme('orbital-cobalt-high-contrast', {
     }
   });
 
+  // Idle-time worker & tokenizer pre-warm so opening the first file has zero cold-start stutter
+  const scheduleIdle = typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function'
+    ? (fn) => window.requestIdleCallback(fn, { timeout: 1500 })
+    : (fn) => setTimeout(fn, 250);
+  scheduleIdle(() => {
+    try {
+      monaco.editor.tokenize('const _warm = 1;', 'javascript');
+      monaco.editor.tokenize('const _warm: number = 1;', 'typescript');
+      monaco.editor.tokenize('fn _warm() -> usize { 1 }', 'rust');
+      monaco.editor.tokenize('def _warm() -> int:\n    return 1', 'python');
+      monaco.languages.typescript?.getTypeScriptWorker?.().catch(() => {});
+      monaco.languages.typescript?.getJavaScriptWorker?.().catch(() => {});
+    } catch (_) {}
+  });
+
   return editors.left;
 }
 
@@ -4468,6 +4483,7 @@ export async function saveTab(tab, panel = 'left') {
     tabDirtyMap.set(tab.id, false);
     renderTabs(panel);
     window.dispatchEvent(new CustomEvent('orbital:file-written', { detail: { path: tab.path } }));
+    window.dispatchEvent(new CustomEvent('orbital:user-saved-file', { detail: { path: tab.path, content: currentContent } }));
     import('../components/lsp.js').then(m => m.notifyLspDidSave(tab.path)).catch(() => {});
     console.log('File saved successfully:', tab.path, diff);
   } catch (e) {
@@ -5562,6 +5578,9 @@ export async function acceptVfsFile(filePath, fallbackMeta = null) {
   renderTabs('right');
 
   if (reviewKey) pendingVfsReviews.delete(reviewKey);
+  if (typeof contentToSave === 'string') {
+    import('../services/state-sync.js').then(s => s.trackAcceptedAiEdit?.(filePath, contentToSave)).catch(() => {});
+  }
   updateVfsReviewBarUI();
   import('../services/changed-files.js').then(c => c.resolveFileMutation(filePath)).catch(() => {});
   window.dispatchEvent(new CustomEvent('orbital:vfs-file-resolved', { detail: { path: filePath, action: 'accepted' } }));
@@ -5613,6 +5632,13 @@ export async function rejectVfsFile(filePath, fallbackMeta = null) {
     try { await invoke('vfs_rollback_file', { path: filePath }); } catch (_) {}
   }
 
+  invoke('record_user_rejection_feedback', {
+    filePath,
+    action: isNew ? 'rejected newly created file' : 'rejected',
+    rejectedContent: String(review?.newContent ?? fallbackMeta?.newContent ?? ''),
+    preferredContent: typeof originalContent === 'string' ? originalContent : null,
+  }).catch(() => {});
+
   if (revertRes?.deleted || isNew) {
     closeDeletedFileTabs(filePath);
   } else if (typeof originalContent === 'string') {
@@ -5637,6 +5663,9 @@ export async function rejectVfsFile(filePath, fallbackMeta = null) {
   }
 
   if (reviewKey) pendingVfsReviews.delete(reviewKey);
+  if (typeof contentToSave === 'string') {
+    import('../services/state-sync.js').then(s => s.trackAcceptedAiEdit?.(filePath, contentToSave)).catch(() => {});
+  }
   updateVfsReviewBarUI();
   import('../services/changed-files.js').then(c => c.resolveFileMutation(filePath)).catch(() => {});
   window.dispatchEvent(new CustomEvent('orbital:vfs-file-resolved', { detail: { path: filePath, action: 'rejected' } }));
@@ -5702,11 +5731,17 @@ export async function rejectAllVfsFiles(extraFiles = []) {
     const fPath = item?.path;
     if (!fPath) continue;
     const rk = findReviewKey(fPath);
+    const revSnapshot = rk ? pendingVfsReviews.get(rk) : null;
     if (rk) {
-      const rev = pendingVfsReviews.get(rk);
-      if (rev) clearReviewVisuals(rev);
+      if (revSnapshot) clearReviewVisuals(revSnapshot);
       pendingVfsReviews.delete(rk);
     }
+    invoke('record_user_rejection_feedback', {
+      filePath: fPath,
+      action: item.action === 'deleted' ? 'rejected all (deleted new file)' : 'rejected all',
+      rejectedContent: String(revSnapshot?.newContent || ''),
+      preferredContent: typeof item.content === 'string' ? item.content : null,
+    }).catch(() => {});
     if (item.action === 'deleted') {
       closeDeletedFileTabs(fPath);
     } else if (typeof item.content === 'string') {
